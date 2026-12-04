@@ -771,7 +771,8 @@ mod tests {
             status: 503,
             headers: vec![(
                 "Retry-After".into(),
-                jiff::fmt::rfc2822::to_string(&future.to_zoned(jiff::tz::TimeZone::UTC)).unwrap(),
+                jiff::fmt::rfc2822::to_string(&future.to_zoned_datetime(jiff::tz::TimeZone::UTC))
+                    .unwrap(),
             )],
             body: String::new(),
         };
