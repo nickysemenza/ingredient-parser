@@ -45,10 +45,6 @@
         "pinDigest",
         "lockFileMaintenance"
       ]
-    },
-    {
-      "matchUpdateTypes": ["patch", "digest"],
-      "enabled": false
     }
   ]
 }
