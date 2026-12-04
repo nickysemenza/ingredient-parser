@@ -1,8 +1,6 @@
 {
   "extends": ["github>nickysemenza/renovate-config"],
   "schedule": ["before 9am on monday"],
-  "prConcurrentLimit": 4,
-  "prHourlyLimit": 2,
   "packageRules": [
     {
       "groupName": "tauri",
