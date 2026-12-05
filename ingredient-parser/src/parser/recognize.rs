@@ -6,7 +6,8 @@ use super::ir::{ModifierPart, ParsedIngredient};
 use crate::IngredientParser;
 use crate::parser::token::matching_close_paren;
 use crate::parser::{MeasurementMode, MeasurementParser};
-use crate::unit::{self, Measure};
+use crate::quantity::AmountExpr;
+use crate::unit;
 use std::ops::Range;
 
 struct Shape<'a> {
@@ -19,7 +20,7 @@ enum Effect {
         span: Range<usize>,
     },
     Trailing {
-        amounts: Vec<Measure>,
+        equivalents: Vec<AmountExpr>,
         spans: Vec<Range<usize>>,
         descriptions: Vec<Range<usize>>,
     },
@@ -57,15 +58,15 @@ impl IngredientParser {
         let mut parsed = parse_core(current);
         // Keep amount groups separate while unwinding: prepending each group to
         // a growing vector would make deeply nested trailing forms quadratic.
-        let mut trailing = Vec::<Vec<Measure>>::new();
+        let mut trailing = Vec::<Vec<AmountExpr>>::new();
         for (source, effect) in layers.into_iter().rev() {
             let valid = parsed.as_ref().is_some_and(|inner| match &effect {
                 Effect::Optional => {
-                    !inner.name.is_empty() || !inner.amounts.is_empty() || !trailing.is_empty()
+                    !inner.name.is_empty() || !inner.equivalents.is_empty() || !trailing.is_empty()
                 }
                 Effect::Component { .. } => {
                     !inner.name.trim().is_empty()
-                        && (!inner.amounts.is_empty() || !trailing.is_empty())
+                        && (!inner.equivalents.is_empty() || !trailing.is_empty())
                 }
                 Effect::Trailing { .. } | Effect::Description { .. } => true,
             });
@@ -81,12 +82,12 @@ impl IngredientParser {
             match effect {
                 Effect::Optional => inner.optional = true,
                 Effect::Trailing {
-                    amounts,
+                    equivalents,
                     spans,
                     descriptions,
                 } => {
-                    if !amounts.is_empty() {
-                        trailing.push(amounts);
+                    if !equivalents.is_empty() {
+                        trailing.push(equivalents);
                     }
                     inner.measure_spans.extend(
                         spans
@@ -110,9 +111,9 @@ impl IngredientParser {
             }
         }
         parsed.map(|mut parsed| {
-            let mut amounts: Vec<Measure> = trailing.into_iter().rev().flatten().collect();
-            amounts.append(&mut parsed.amounts);
-            parsed.amounts = amounts;
+            let mut equivalents: Vec<AmountExpr> = trailing.into_iter().rev().flatten().collect();
+            equivalents.append(&mut parsed.equivalents);
+            parsed.equivalents = equivalents;
             parsed
         })
     }
@@ -152,20 +153,30 @@ impl IngredientParser {
             let name_part = &input[..pos];
             let amount_part = &input[pos + sep.len()..];
 
-            let Ok((remaining, amounts)) = mp.parse_measurement_list(amount_part) else {
+            let Ok((remaining, exprs)) = mp.parse_amount_expr_list(amount_part) else {
                 continue;
             };
 
-            if amounts.is_empty() || !remaining.trim().is_empty() {
+            if exprs.is_empty() || !remaining.trim().is_empty() {
                 continue;
             }
 
+            let all_descriptive = exprs.iter().all(|e| {
+                e.terms
+                    .iter()
+                    .all(|t| is_descriptive_unit(t.measure.unit()))
+            });
+            let any_descriptive = exprs.iter().any(|e| {
+                e.terms
+                    .iter()
+                    .any(|t| is_descriptive_unit(t.measure.unit()))
+            });
+
             let span = pos + sep.len()..input.len();
-            let effect = if amounts.iter().all(|m| is_descriptive_unit(m.unit())) {
+            let effect = if all_descriptive {
                 Effect::Description { span }
             } else {
-                let descriptions: Vec<_> = if amounts.iter().any(|m| is_descriptive_unit(m.unit()))
-                {
+                let descriptions: Vec<_> = if any_descriptive {
                     super::segment::dimensional_spans(amount_part)
                         .into_iter()
                         .map(|range| span.start + range.start..span.start + range.end)
@@ -184,12 +195,16 @@ impl IngredientParser {
                 if cursor < span.end {
                     spans.push(cursor..span.end);
                 }
-                let amounts = amounts
+                let equivalents = exprs
                     .into_iter()
-                    .filter(|m| !is_descriptive_unit(m.unit()))
+                    .filter(|e| {
+                        !e.terms
+                            .iter()
+                            .all(|t| is_descriptive_unit(t.measure.unit()))
+                    })
                     .collect();
                 Effect::Trailing {
-                    amounts,
+                    equivalents,
                     spans,
                     descriptions,
                 }
@@ -283,7 +298,7 @@ crate::define_stage_pipeline! {
 fn is_descriptive_unit(unit: &unit::Unit) -> bool {
     matches!(
         unit,
-        unit::Unit::Inch | unit::Unit::Fahrenheit | unit::Unit::Celsius
+        unit::Unit::Inch | unit::Unit::Fahrenheit | unit::Unit::Celsius | unit::Unit::Degree
     ) || matches!(unit, unit::Unit::Other(name) if crate::parser::is_distance_unit(name))
 }
 
@@ -291,6 +306,7 @@ fn is_descriptive_unit(unit: &unit::Unit) -> bool {
 mod tests {
     #![allow(clippy::expect_used)]
     use super::*;
+    use crate::unit::Measure;
     use rstest::rstest;
 
     /// Generated nesting checks algorithmic depth and ownership, rather than
@@ -310,7 +326,7 @@ mod tests {
             .parse_shape(&source)
             .expect("generated shape should resolve");
         assert_eq!(parsed.optional, optional);
-        assert_eq!(parsed.amounts.len(), if optional { 0 } else { depth });
+        assert_eq!(parsed.equivalents.len(), if optional { 0 } else { depth });
         assert!(parsed.ownership().iter().all(|(range, _)| {
             range.end <= source.len()
                 && source.is_char_boundary(range.start)
@@ -325,8 +341,11 @@ mod tests {
             .parse_shape("flour — 1 cup — 2 tablespoons")
             .expect("nested trailing shape should resolve");
         assert_eq!(
-            parsed.amounts,
-            vec![Measure::new("tablespoon", 2.0), Measure::new("cup", 1.0)]
+            parsed.equivalents,
+            vec![
+                AmountExpr::single(Measure::new("tablespoon", 2.0)),
+                AmountExpr::single(Measure::new("cup", 1.0)),
+            ]
         );
     }
 }

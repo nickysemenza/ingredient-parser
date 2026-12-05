@@ -24,7 +24,7 @@ impl<'a> MeasurementParser<'a> {
     ///
     /// Also handles format: "4 (13-millimeter/½-inch) slices" where a parenthesized
     /// description appears between the number and unit.
-    pub(super) fn parse_single_measurement<'b>(&self, input: &'b str) -> Res<&'b str, Measure> {
+    pub(crate) fn parse_single_measurement<'b>(&self, input: &'b str) -> Res<&'b str, Measure> {
         let measurement_parser = (
             |i| self.leading_qualifier(i),
             opt(|a| self.parse_multiplier(a)),
@@ -359,18 +359,28 @@ fn rich_text_fixed_unit(input: &str) -> Option<(&str, &'static str)> {
     })
 }
 
-/// Recognize the spellings of the fluid-ounce unit ("fl oz", "fl. oz.", "fluid
-/// ounce(s)", "fluid oz"). Longest forms first so a prefix isn't matched short.
-/// Returns the consumed span; the caller normalizes it to canonical "fl oz".
+/// Recognize the spellings of the fluid-ounce unit ("fl oz", "fl. oz.", "fl. oz",
+/// "fl oz.", "floz", "fluid ounce(s)", "fluid oz"). Longest forms first so a prefix
+/// isn't matched short. Returns the consumed span; the caller normalizes it to
+/// canonical "fl oz".
 fn fluid_ounce_text(input: &str) -> Res<&str, &str> {
-    alt((
+    let (rest, matched) = alt((
         tag_no_case("fluid ounces"),
         tag_no_case("fluid ounce"),
         tag_no_case("fluid oz"),
         tag_no_case("fl. oz."),
+        tag_no_case("fl. oz"),
+        tag_no_case("fl oz."),
         tag_no_case("fl oz"),
+        tag_no_case("floz"),
     ))
-    .parse(input)
+    .parse(input)?;
+    // Require a non-alphabetic boundary after the spelling so "floz..." doesn't
+    // steal the prefix of a longer word.
+    if rest.chars().next().is_some_and(char::is_alphabetic) {
+        return Err(reject_measurement(input));
+    }
+    Ok((rest, matched))
 }
 
 /// Match a standalone single-letter spoon abbreviation: lowercase "t" ->

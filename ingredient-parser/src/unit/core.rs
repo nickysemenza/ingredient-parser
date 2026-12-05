@@ -30,16 +30,22 @@ pub(crate) fn is_addon_unit(units: &HashSet<String>, s: &str) -> bool {
 // constructions through an in-crate constructor; deferred as out of scope.
 #[derive(Clone, PartialEq, PartialOrd, Debug, Eq, Hash, Serialize, Deserialize)]
 pub enum Unit {
+    Milligram,
     Gram,
     Kilogram,
     Liter,
+    Deciliter,
+    Centiliter,
     Milliliter,
     Teaspoon,
+    Dessertspoon,
     Tablespoon,
     Cup,
+    Pint,
     Quart,
     Gallon,
     FluidOunce,
+    Stick,
     Ounce,
     Pound,
     Cent,
@@ -53,9 +59,19 @@ pub enum Unit {
     // temperature
     Fahrenheit,
     Celsius,
-    //distance
+    /// Context-neutral degree (`°` or `"degrees"` without explicit F/C).
+    Degree,
+    // distance
     Inch,
+    /// A bare natural item count (e.g. `"2 eggs"`, `"1 whole chicken"`).
+    /// Distinct from [`Unit::Each`], which denotes an explicit retail/packaged
+    /// `"each"` unit.
     Whole,
+    /// An explicit `"each"` / `"ea"` count unit (e.g. retail/package unit),
+    /// kept distinct from [`Unit::Whole`].
+    Each,
+    /// A recipe batch or sub-recipe count (`"batch"`, `"batches"`, `"recipe"`, `"recipes"`).
+    Batch,
     // https://stackoverflow.com/a/77723851
     #[serde(untagged)]
     Other(String),
@@ -88,16 +104,22 @@ impl Unit {
     /// output paths avoid a per-call `String` for the common case.
     pub fn to_str(&self) -> Cow<'static, str> {
         match self {
+            Unit::Milligram => Cow::Borrowed("mg"),
             Unit::Gram => Cow::Borrowed("g"),
             Unit::Kilogram => Cow::Borrowed("kg"),
             Unit::Liter => Cow::Borrowed("l"),
+            Unit::Deciliter => Cow::Borrowed("dl"),
+            Unit::Centiliter => Cow::Borrowed("cl"),
             Unit::Milliliter => Cow::Borrowed("ml"),
             Unit::Teaspoon => Cow::Borrowed("tsp"),
+            Unit::Dessertspoon => Cow::Borrowed("dsp"),
             Unit::Tablespoon => Cow::Borrowed("tbsp"),
             Unit::Cup => Cow::Borrowed("cup"),
+            Unit::Pint => Cow::Borrowed("pint"),
             Unit::Quart => Cow::Borrowed("quart"),
             Unit::Gallon => Cow::Borrowed("gallon"),
             Unit::FluidOunce => Cow::Borrowed("fl oz"),
+            Unit::Stick => Cow::Borrowed("stick"),
             Unit::Ounce => Cow::Borrowed("oz"),
             Unit::Pound => Cow::Borrowed("lb"),
             Unit::Cent => Cow::Borrowed("cent"),
@@ -109,8 +131,11 @@ impl Unit {
             Unit::Day => Cow::Borrowed("day"),
             Unit::Fahrenheit => Cow::Borrowed("fahrenheit"),
             Unit::Celsius => Cow::Borrowed("celsius"),
+            Unit::Degree => Cow::Borrowed("degree"),
             Unit::Inch => Cow::Borrowed("\""),
             Unit::Whole => Cow::Borrowed("whole"),
+            Unit::Each => Cow::Borrowed("each"),
+            Unit::Batch => Cow::Borrowed("batch"),
             Unit::Other(s) => Cow::Owned(singular(s).into_owned()),
         }
     }
@@ -122,17 +147,24 @@ impl Unit {
     pub fn kind(&self) -> MeasureKind {
         match self {
             // Weight units
-            Unit::Gram | Unit::Kilogram | Unit::Ounce | Unit::Pound => MeasureKind::Weight,
+            Unit::Milligram | Unit::Gram | Unit::Kilogram | Unit::Ounce | Unit::Pound => {
+                MeasureKind::Weight
+            }
 
             // Volume units
             Unit::Milliliter
+            | Unit::Centiliter
+            | Unit::Deciliter
             | Unit::Liter
             | Unit::Teaspoon
+            | Unit::Dessertspoon
             | Unit::Tablespoon
             | Unit::Cup
+            | Unit::Pint
             | Unit::Quart
             | Unit::Gallon
-            | Unit::FluidOunce => MeasureKind::Volume,
+            | Unit::FluidOunce
+            | Unit::Stick => MeasureKind::Volume,
 
             // Money units
             Unit::Cent | Unit::Dollar => MeasureKind::Money,
@@ -141,7 +173,7 @@ impl Unit {
             Unit::Second | Unit::Minute | Unit::Hour | Unit::Day => MeasureKind::Time,
 
             // Temperature units
-            Unit::Fahrenheit | Unit::Celsius => MeasureKind::Temperature,
+            Unit::Fahrenheit | Unit::Celsius | Unit::Degree => MeasureKind::Temperature,
 
             // Energy units
             Unit::KCal => MeasureKind::Calories,
@@ -151,6 +183,8 @@ impl Unit {
 
             // Other/custom units
             Unit::Whole => MeasureKind::Other("whole".to_string()),
+            Unit::Each => MeasureKind::Other("each".to_string()),
+            Unit::Batch => MeasureKind::Other("batch".to_string()),
             Unit::Other(s) => {
                 if is_length_unit(s) {
                     return MeasureKind::Length;
@@ -167,6 +201,8 @@ impl Unit {
 }
 
 static UNIT_MAPPINGS: &[(&str, Unit)] = &[
+    ("mg", Unit::Milligram),
+    ("milligram", Unit::Milligram),
     ("g", Unit::Gram),
     ("gram", Unit::Gram),
     ("kg", Unit::Kilogram),
@@ -174,21 +210,40 @@ static UNIT_MAPPINGS: &[(&str, Unit)] = &[
     ("l", Unit::Liter),
     ("liter", Unit::Liter),
     ("litre", Unit::Liter),
+    ("dl", Unit::Deciliter),
+    ("deciliter", Unit::Deciliter),
+    ("decilitre", Unit::Deciliter),
+    ("cl", Unit::Centiliter),
+    ("centiliter", Unit::Centiliter),
+    ("centilitre", Unit::Centiliter),
     ("ml", Unit::Milliliter),
     ("milliliter", Unit::Milliliter),
     ("millilitre", Unit::Milliliter),
     ("tsp", Unit::Teaspoon),
     ("teaspoon", Unit::Teaspoon),
+    ("dsp", Unit::Dessertspoon),
+    ("dessertspoon", Unit::Dessertspoon),
     ("tbsp", Unit::Tablespoon),
+    ("tbs", Unit::Tablespoon),
+    ("tbl", Unit::Tablespoon),
     ("tablespoon", Unit::Tablespoon),
     ("cup", Unit::Cup),
     ("c", Unit::Cup),
+    ("pt", Unit::Pint),
+    ("pint", Unit::Pint),
     ("quart", Unit::Quart),
+    ("qt", Unit::Quart),
     ("q", Unit::Quart),
     ("gallon", Unit::Gallon),
     ("gal", Unit::Gallon),
     ("fl oz", Unit::FluidOunce),
+    ("fl. oz", Unit::FluidOunce),
+    ("fl. oz.", Unit::FluidOunce),
+    ("fl oz.", Unit::FluidOunce),
+    ("floz", Unit::FluidOunce),
     ("fluid oz", Unit::FluidOunce),
+    ("fluid ounce", Unit::FluidOunce),
+    ("stick", Unit::Stick),
     ("oz", Unit::Ounce),
     ("ounce", Unit::Ounce),
     ("lb", Unit::Pound),
@@ -211,17 +266,21 @@ static UNIT_MAPPINGS: &[(&str, Unit)] = &[
     // temperature
     ("fahrenheit", Unit::Fahrenheit),
     ("f", Unit::Fahrenheit),
-    ("°", Unit::Fahrenheit),
     ("°f", Unit::Fahrenheit),
-    ("degrees", Unit::Fahrenheit),
     ("celsius", Unit::Celsius),
     ("celcius", Unit::Celsius),
     ("°c", Unit::Celsius),
+    ("°", Unit::Degree),
+    ("degree", Unit::Degree),
+    // distance
     ("\"", Unit::Inch),
-    //distance
     ("inch", Unit::Inch),
+    // count / batch
     ("whole", Unit::Whole),
-    ("each", Unit::Whole),
+    ("each", Unit::Each),
+    ("ea", Unit::Each),
+    ("batch", Unit::Batch),
+    ("recipe", Unit::Batch),
 ];
 
 /// O(1) lookup from string to Unit
@@ -268,10 +327,78 @@ impl fmt::Display for Unit {
     }
 }
 
-/// Strip a plural suffix from an (already-singular-or-plural) unit word.
-/// "-es" after a sibilant ("bunches", "boxes", "dishes") strips to the base;
-/// otherwise a bare trailing "s" is stripped ("cups", "slices", "recipes").
-fn strip_plural(s: &str) -> &str {
+/// Strip a plural suffix from an already-lowercase (singular or plural) unit
+/// or count-noun word.
+///
+/// Handles irregulars (`leaves` -> `leaf`, `loaves` -> `loaf`, `halves` ->
+/// `half`, `tomatoes` -> `tomato`, `potatoes` -> `potato`), sibilant `-es`
+/// (`glasses` -> `glass`, `bunches` -> `bunch`, `boxes` -> `box`, `batches` ->
+/// `batch`, `dishes` -> `dish`), `-ies` culinary nouns (`berries` -> `berry`,
+/// `pastries` -> `pastry`, `patties` -> `patty`, `cherries` -> `cherry`,
+/// `anchovies` -> `anchovy` while keeping `cookies` -> `cookie`), and guards
+/// against stripping singular words ending in `-ss`, `-us`, `-is`, or known
+/// invariant abbreviations (`tbs`, `celsius`, `glass`, `hummus`, `molasses`).
+fn strip_plural(s: &str) -> Cow<'_, str> {
+    // Known irregular culinary/unit plurals.
+    let irregular = match s {
+        "leaves" => Some("leaf"),
+        "loaves" => Some("loaf"),
+        "halves" => Some("half"),
+        "knives" => Some("knife"),
+        "tomatoes" => Some("tomato"),
+        "potatoes" => Some("potato"),
+        "mangoes" => Some("mango"),
+        "anchovies" => Some("anchovy"),
+        "berries" => Some("berry"),
+        "pastries" => Some("pastry"),
+        "patties" => Some("patty"),
+        "cherries" => Some("cherry"),
+        "strawberries" => Some("strawberry"),
+        "blueberries" => Some("blueberry"),
+        "raspberries" => Some("raspberry"),
+        "cranberries" => Some("cranberry"),
+        "blackberries" => Some("blackberry"),
+        "boysenberries" => Some("boysenberry"),
+        "gooseberries" => Some("gooseberry"),
+        "elderberries" => Some("elderberry"),
+        "mulberries" => Some("mulberry"),
+        "chilies" => Some("chili"),
+        "chillies" => Some("chilli"),
+        "bellies" => Some("belly"),
+        _ => None,
+    };
+    if let Some(fixed) = irregular {
+        return Cow::Borrowed(fixed);
+    }
+
+    // Known invariant words & abbreviations that end in `s`.
+    if matches!(
+        s,
+        "tbs"
+            | "celsius"
+            | "celcius"
+            | "molasses"
+            | "coulis"
+            | "hummus"
+            | "couscous"
+            | "asparagus"
+            | "citrus"
+            | "series"
+            | "species"
+            | "oats"
+            | "grits"
+            | "greens"
+            | "nibs"
+            | "swiss"
+            | "bass"
+            | "octopus"
+            | "hibiscus"
+    ) {
+        return Cow::Borrowed(s);
+    }
+
+    // Sibilant "-es" plurals ("glasses" -> "glass", "bunches" -> "bunch",
+    // "boxes" -> "box", "batches" -> "batch", "dishes" -> "dish").
     if let Some(base) = s.strip_suffix("es")
         && (base.ends_with("ch")
             || base.ends_with("sh")
@@ -279,30 +406,38 @@ fn strip_plural(s: &str) -> &str {
             || base.ends_with('x')
             || base.ends_with('z'))
     {
-        return base;
+        return Cow::Borrowed(base);
     }
+
+    // Preserve singular nouns ending in "-ss" ("glass", "cress", "watercress"),
+    // "-us" ("citrus", "hummus"), or "-is" ("coulis").
+    if s.ends_with("ss") || s.ends_with("us") || s.ends_with("is") {
+        return Cow::Borrowed(s);
+    }
+
+    // Preserve lone "s" from matching as a 0-char stem, while still stripping
+    // regular plural "-s" on multi-char words ("cups" -> "cup", "cookies" ->
+    // "cookie", "pancakes" -> "pancake", "lbs" -> "lb").
     match s.strip_suffix('s') {
-        // These accepted temperature names are already singular. Check this
-        // exception only when a plural suffix would otherwise be removed.
-        Some(_) if matches!(s, "celsius" | "celcius") => s,
-        Some(base) => base,
-        None => s,
+        Some(base) if !base.is_empty() => Cow::Borrowed(base),
+        _ => Cow::Borrowed(s),
     }
 }
 
 /// Lowercase + strip a plural suffix from a unit word ("Scoops" -> "scoop",
-/// "pouches" -> "pouch"). Public because downstream boundary code
-/// must relabel units with exactly
-/// the form this parser would read off a recipe line — reimplementing the
-/// rule there would drift.
+/// "pouches" -> "pouch", "glasses" -> "glass", "glass" -> "glass"). Public
+/// because downstream boundary code must relabel units with exactly the form
+/// this parser would read off a recipe line — reimplementing the rule there
+/// would drift.
 pub fn singular(s: &str) -> Cow<'_, str> {
-    // Fast path: if already lowercase ASCII, borrow directly
+    // Fast path: if already lowercase ASCII, borrow directly when no irregular
+    // rewrite allocates.
     if s.bytes().all(|b| !b.is_ascii_uppercase()) {
-        Cow::Borrowed(strip_plural(s))
+        strip_plural(s)
     } else {
         // Slow path: needs lowercasing
         let lowered = s.to_lowercase();
-        Cow::Owned(strip_plural(&lowered).to_string())
+        Cow::Owned(strip_plural(&lowered).into_owned())
     }
 }
 
@@ -316,15 +451,30 @@ mod tests {
         assert_eq!(singular("cups"), "cup");
         assert_eq!(singular("slices"), "slice");
         assert_eq!(singular("recipes"), "recipe");
+        assert_eq!(singular("pancakes"), "pancake");
+        assert_eq!(singular("cookies"), "cookie");
         // Sibilant "-es" plurals strip the whole suffix ("bunche" was wrong)
         assert_eq!(singular("bunches"), "bunch");
         assert_eq!(singular("pinches"), "pinch");
         assert_eq!(singular("boxes"), "box");
-        // Already singular stays put
+        assert_eq!(singular("glasses"), "glass");
+        assert_eq!(singular("batches"), "batch");
+        assert_eq!(singular("dishes"), "dish");
+        // Irregulars
+        assert_eq!(singular("leaves"), "leaf");
+        assert_eq!(singular("loaves"), "loaf");
+        assert_eq!(singular("halves"), "half");
+        assert_eq!(singular("berries"), "berry");
+        // Already singular & invariants stay put
+        assert_eq!(singular("glass"), "glass");
+        assert_eq!(singular("Glass"), "glass");
+        assert_eq!(singular("tbs"), "tbs");
         assert_eq!(singular("bunch"), "bunch");
         assert_eq!(singular("box"), "box");
         assert_eq!(singular("Celsius"), "celsius");
         assert_eq!(singular("celcius"), "celcius");
+        assert_eq!(singular("hummus"), "hummus");
+        assert_eq!(singular("asparagus"), "asparagus");
     }
 
     #[test]

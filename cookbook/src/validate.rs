@@ -8,12 +8,24 @@
 use std::fmt;
 
 use crate::chunk::Chunk;
-use crate::contract::{Kind, Lowered};
+use crate::contract::{Invalid, Kind, LineSpan, Lowered};
 use crate::lines::{BookLines, looks_like_quantity_text, looks_like_yield};
 use crate::report::Flag;
 
+/// Validate that a single chunk-local [`LineSpan`] is non-reversed and falls
+/// strictly within `0..line_count`.
+pub fn validate_span(span: LineSpan, line_count: usize, field: &str) -> Result<(), Invalid> {
+    span.validate_bounds(line_count, field)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HardFault {
+    /// A line index lies outside the chunk's `[start, end)` bounds.
+    LineOutOfRange {
+        line: usize,
+        start: usize,
+        end: usize,
+    },
     /// A title line sits in a figure or caption.
     TitleIsCaption { local: usize, title: String },
     /// `kind: recipe` with no ingredient lines.
@@ -83,9 +95,9 @@ fn has_unit_amount(text: &str) -> bool {
         return false;
     }
     let parsed = ingredient::from_str(text);
-    !parsed.name.trim().is_empty()
+    !parsed.primary_name().trim().is_empty()
         && parsed
-            .amounts
+            .effective_measures()
             .iter()
             .any(|m| !matches!(m.unit(), ingredient::unit::Unit::Whole))
 }
@@ -244,6 +256,10 @@ fn is_metadata_label(text: &str) -> bool {
 impl fmt::Display for HardFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            HardFault::LineOutOfRange { line, start, end } => write!(
+                f,
+                "line {line} is outside this chunk's range ({start}..{end}); select only valid chunk-local spans"
+            ),
             HardFault::TitleIsCaption { local, title } => write!(
                 f,
                 "line {local} ({title:?}) is a photo caption, not a title; put it in photos or captions and select the item's real title line"
@@ -326,6 +342,37 @@ const IGNORED_QUANTITY_LINES: usize = 4;
 
 pub fn validate(chunk: &Chunk, book: &BookLines, lowered: &Lowered) -> Validation {
     let mut v = Validation::default();
+
+    for &line in lowered
+        .captions
+        .iter()
+        .chain(&lowered.chapter_headings)
+        .chain(&lowered.ignored)
+        .chain(lowered.items.iter().flat_map(|item| {
+            item.title_lines
+                .iter()
+                .chain(item.description.iter().map(|t| &t.line))
+                .chain(item.notes.iter().map(|t| &t.line))
+                .chain(item.equipment.iter().map(|t| &t.line))
+                .chain(item.category.iter().map(|t| &t.line))
+                .chain(item.page.iter().map(|t| &t.line))
+                .chain(item.photos.iter())
+                .chain(item.sections.iter().flat_map(|s| {
+                    s.name_lines
+                        .iter()
+                        .chain(s.ingredients.iter().map(|t| &t.line))
+                        .chain(s.steps.iter().map(|t| &t.line))
+                }))
+        }))
+    {
+        if !chunk.contains(line) {
+            v.hard.push(HardFault::LineOutOfRange {
+                line,
+                start: chunk.start,
+                end: chunk.end,
+            });
+        }
+    }
 
     for (index, item) in lowered.items.iter().enumerate() {
         for &line in &item.title_lines {
@@ -489,7 +536,7 @@ pub fn validate(chunk: &Chunk, book: &BookLines, lowered: &Lowered) -> Validatio
     if ingredient_lines.len() >= AMOUNT_RATE_MIN_LINES {
         let with_amount = ingredient_lines
             .iter()
-            .filter(|t| !ingredient::from_str(t).amounts.is_empty())
+            .filter(|t| !ingredient::from_str(t).effective_measures().is_empty())
             .count();
         let rate = with_amount as f32 / ingredient_lines.len() as f32;
         if rate < AMOUNT_RATE_FLOOR {

@@ -106,13 +106,13 @@
 {"input": "(1 egg)", "name": "egg", "amounts": [{"unit": "whole", "value": 1.0}], "optional": true}
 {"input": "pinch nutmeg", "name": "nutmeg", "amounts": [{"unit": "pinch", "value": 1.0}]}
 {"input": "100 grams whole wheat flour", "name": "whole wheat flour", "amounts": [{"unit": "g", "value": 100.0}]}
-{"input": "500 grams (3 ¾ cups) bread or all-purpose flour", "name": "bread or all-purpose flour", "amounts": [{"unit": "g", "value": 500.0}, {"unit": "cup", "value": 3.75}]}
+{"input": "500 grams (3 ¾ cups) bread or all-purpose flour", "name": "bread flour or all-purpose flour", "items": ["bread flour", "all-purpose flour"], "items_relation": "alternate", "amounts": [{"unit": "g", "value": 500.0}, {"unit": "cup", "value": 3.75}]}
 {"input": "1 clove garlic, grated", "name": "garlic", "amounts": [{"unit": "clove", "value": 1.0}], "modifier": "grated"}
 {"input": "12 cloves of garlic, peeled", "name": "garlic", "amounts": [{"unit": "clove", "value": 12.0}], "modifier": "peeled"}
-{"input": "4 ounces raw or roasted and salted shelled sunflower seeds (about ¾ cup)", "name": "raw or roasted and salted shelled sunflower seeds", "amounts": [{"unit": "oz", "value": 4.0}, {"unit": "cup", "value": 0.75}]}
+{"input": "4 ounces raw or roasted and salted shelled sunflower seeds (about ¾ cup)", "name": "raw shelled sunflower seeds or roasted and salted shelled sunflower seeds", "items": ["raw shelled sunflower seeds", "roasted and salted shelled sunflower seeds"], "items_relation": "alternate", "amounts": [{"unit": "oz", "value": 4.0}, {"unit": "cup", "value": 0.75}]}
 {"input": "12 cups all purpose flour, lightly sifted", "name": "all purpose flour", "amounts": [{"unit": "cup", "value": 12.0}], "modifier": "lightly sifted"}
 {"input": "1¼  cups / 155.5 grams flour", "name": "flour", "amounts": [{"unit": "cup", "value": 1.25}, {"unit": "g", "value": 155.5}]}
-{"input": "0.25 ounces (1 packet, about 2 teaspoons) instant or rapid rise yeast", "name": "instant or rapid rise yeast", "amounts": [{"unit": "oz", "value": 0.25}, {"unit": "packet", "value": 1.0}, {"unit": "tsp", "value": 2.0}]}
+{"input": "0.25 ounces (1 packet, about 2 teaspoons) instant or rapid rise yeast", "name": "instant yeast or rapid rise yeast", "items": ["instant yeast", "rapid rise yeast"], "items_relation": "alternate", "amounts": [{"unit": "oz", "value": 0.25}, {"unit": "packet", "value": 1.0}, {"unit": "tsp", "value": 2.0}]}
 {"input": "6 ounces unsalted butter (1½ sticks; 168.75g)", "name": "unsalted butter", "amounts": [{"unit": "oz", "value": 6.0}, {"unit": "stick", "value": 1.5}, {"unit": "g", "value": 168.75}]}
 {"input": "½ pound 2 sticks; 227 g unsalted butter, room temperature", "name": "unsalted butter", "amounts": [{"unit": "lb", "value": 0.5}, {"unit": "stick", "value": 2.0}, {"unit": "g", "value": 227.0}], "modifier": "room temperature"}
 {"input": "4 (13-millimeter/½-inch) slices PORK BELLY CHASHU, warmed", "name": "PORK BELLY CHASHU", "amounts": [{"unit": "slice", "value": 4.0}], "modifier": "13-millimeter/½-inch, warmed"}
@@ -158,7 +158,7 @@
 {"input": "1 can tomatoes", "name": "tomatoes", "amounts": [{"unit": "can", "value": 1.0}]}
 {"input": "1 bunch parsley", "name": "parsley", "amounts": [{"unit": "bunch", "value": 1.0}]}
 {"input": "1 head garlic", "name": "garlic", "amounts": [{"unit": "head", "value": 1.0}]}
-{"input": "2 leaves basil", "name": "basil", "amounts": [{"unit": "leave", "value": 2.0}]}
+{"input": "2 leaves basil", "name": "basil", "amounts": [{"unit": "leaf", "value": 2.0}]}
 {"input": "1 large egg", "name": "egg", "amounts": [{"unit": "large", "value": 1.0}]}
 {"input": "2 medium onions", "name": "onions", "amounts": [{"unit": "medium", "value": 2.0}]}
 {"input": "3 small potatoes", "name": "potatoes", "amounts": [{"unit": "small", "value": 3.0}]}
@@ -245,7 +245,7 @@
 {"input": "2 and 1/4 cups water", "name": "water", "amounts": [{"unit": "cup", "value": 2.25}]}
 {"input": "half a cup of milk", "name": "milk", "amounts": [{"unit": "cup", "value": 0.5}]}
 {"input": "half a teaspoon salt", "name": "salt", "amounts": [{"unit": "tsp", "value": 0.5}]}
-{"input": "2 (14.5 oz) cans diced tomatoes", "name": "tomatoes", "amounts": [{"unit": "can", "value": 2}, {"unit": "oz", "value": 14.5}], "modifier": "diced"}
+{"input": "2 (14.5 oz) cans diced tomatoes", "name": "tomatoes", "amounts": [{"unit": "can", "value": 2}, {"unit": "oz", "value": 29}], "modifier": "diced"}
 {"input": "2/3 cup (85 grams) finely chopped, raw pistachios", "name": "raw pistachios", "amounts": [{"unit": "cup", "value": "2/3"}, {"unit": "g", "value": 85}], "modifier": "finely chopped"}
 {"input": "1 cup sifted, cake flour", "name": "cake flour", "amounts": [{"unit": "cup", "value": 1}], "modifier": "sifted"}
 //
@@ -286,7 +286,7 @@
 {"input": "Brimming 1 tablespoon oyster sauce", "name": "oyster sauce", "amounts": [{"unit": "tbsp", "value": 1.0}]}
 {"input": "Less than 1 g / ¼ teaspoon kosher salt", "name": "kosher salt", "amounts": [{"unit": "g", "value": 1.0}, {"unit": "tsp", "value": 0.25}]}
 {"input": "One ¼-ounce packet unflavored gelatin", "name": "unflavored gelatin", "amounts": [{"unit": "packet", "value": 1.0}, {"unit": "oz", "value": 0.25}]}
-{"input": "4 (4- to 6-ounce) halibut fillets", "name": "halibut", "amounts": [{"unit": "fillet", "value": 4.0}, {"unit": "oz", "value": 4.0, "upper_value": 6.0}]}
+{"input": "4 (4- to 6-ounce) halibut fillets", "name": "halibut", "amounts": [{"unit": "fillet", "value": 4.0}, {"unit": "oz", "value": 16.0, "upper_value": 24.0}]}
 //
 // --- harvested follow-ups: footnote markers, tube/envelope, seeds/leaves-from (2026-05-31) ---
 {"input": "2 teaspoons Chinese 5-spice powder ③", "name": "Chinese 5-spice powder", "amounts": [{"unit": "tsp", "value": 2.0}]}
@@ -309,7 +309,7 @@
 {"input": "Pinch of cayenne pepper, or more to taste", "name": "cayenne pepper", "amounts": [{"unit": "pinch", "value": 1.0}], "modifier": "or more to taste", "usage": "seasoning"}
 // TODO(parse_multi): really two ingredients — "pitted sweet cherries" (fresh implied)
 // + "frozen pitted sweet cherries". Kept as one (fresh-or contrast guard) until parse_multi.
-{"input": "12 ounces (340g) fresh or frozen pitted sweet cherries (about 2½ cups)", "name": "fresh or frozen pitted sweet cherries", "amounts": [{"unit": "oz", "value": 12.0}, {"unit": "g", "value": 340.0}, {"unit": "cup", "value": 2.5}]}
+{"input": "12 ounces (340g) fresh or frozen pitted sweet cherries (about 2½ cups)", "name": "fresh pitted sweet cherries or frozen pitted sweet cherries", "items": ["fresh pitted sweet cherries", "frozen pitted sweet cherries"], "items_relation": "alternate", "amounts": [{"unit": "oz", "value": 12.0}, {"unit": "g", "value": 340.0}, {"unit": "cup", "value": 2.5}]}
 {"input": "5 to 10 dried Thai chiles, fried", "name": "dried Thai chiles", "amounts": [{"unit": "whole", "value": 5.0, "upper_value": 10.0}], "modifier": "fried"}
 {"input": "¼ teaspoon plus ⅛ teaspoon ground turmeric", "name": "ground turmeric", "amounts": [{"unit": "tsp", "value": 0.375}]}
 //
@@ -326,12 +326,12 @@
 // Mixed size/count alternatives retain the opaque food phrase rather than inventing a shared noun.
 {"input": "1 cinnamon stick or ¼ teaspoon ground cinnamon", "name": "cinnamon stick", "amounts": [{"unit": "whole", "value": 1.0}], "modifier": "or ¼ teaspoon ground cinnamon"}
 {"input": "2 teaspoons coriander seed or ½ teaspoon ground", "name": "coriander seed", "amounts": [{"unit": "tsp", "value": 2.0}], "modifier": "or ½ teaspoon ground"}
-{"input": "Two 18-ounce arctic char fillets, skin on", "name": "arctic char fillets", "amounts": [{"unit": "whole", "value": 2.0}, {"unit": "oz", "value": 18.0}], "modifier": "skin on"}
+{"input": "Two 18-ounce arctic char fillets, skin on", "name": "arctic char fillets", "amounts": [{"unit": "whole", "value": 2.0}, {"unit": "oz", "value": 36.0}], "modifier": "skin on"}
 {"input": "One 3-ounce celery stalk, coarsely chopped", "name": "celery", "amounts": [{"unit": "stalk", "value": 1.0}, {"unit": "oz", "value": 3.0}], "modifier": "coarsely chopped"}
 {"input": "One 10-ounce yellow onion, halved and thickly sliced", "name": "yellow onion", "amounts": [{"unit": "whole", "value": 1.0}, {"unit": "oz", "value": 10.0}], "modifier": "halved and thickly sliced"}
 {"input": "1 (3½- to 4-pound) chicken", "name": "chicken", "amounts": [{"unit": "whole", "value": 1}, {"unit": "lb", "value": 3.5, "upper_value": 4}]}
 {"input": "1 whole 3-pound fish, or two 1½-pound fishes", "name": "fish", "amounts": [{"unit": "whole", "value": 1.0}, {"unit": "lb", "value": 3.0}], "modifier": "or two 1½-pound fishes"}
-{"input": "2 (8-ounce) swordfish steaks, preferably center cut", "name": "swordfish steaks", "amounts": [{"unit": "whole", "value": 2}, {"unit": "oz", "value": 8}], "modifier": "preferably center cut"}
+{"input": "2 (8-ounce) swordfish steaks, preferably center cut", "name": "swordfish steaks", "amounts": [{"unit": "whole", "value": 2}, {"unit": "oz", "value": 16}], "modifier": "preferably center cut"}
 {"input": "3½- to 4-pound chicken", "name": "chicken", "amounts": [{"unit": "lb", "value": 3.5, "upper_value": 4.0}]}
 {"input": "4½- to 5½-pound bone-in leg of lamb", "name": "bone-in leg of lamb", "amounts": [{"unit": "lb", "value": 4.5, "upper_value": 5.5}]}
 {"input": "3½- to 4-pound boneless beef brisket, fat trimmed", "name": "boneless beef brisket", "amounts": [{"unit": "lb", "value": 3.5, "upper_value": 4.0}], "modifier": "fat trimmed"}
@@ -351,7 +351,7 @@
 {"input": "½ cup minus 1 tablespoon flour", "name": "flour", "amounts": [{"unit": "cup", "value": 0.5, "upper_value": null}], "modifier": "minus 1 tablespoon"}
 {"input": "15 tablespoons (2 sticks minus 1 tablespoon) unsalted butter", "name": "unsalted butter", "amounts": [{"unit": "tbsp", "value": 15}]}
 {"input": "2 teaspoons to 2 tablespoons Toasted-chile powder", "name": "Toasted-chile powder", "amounts": [{"unit": "tsp", "value": 2.0}, {"unit": "tbsp", "value": 2.0}]}
-{"input": "1½ teaspoons to 1½ tablespoons packed light or dark brown sugar", "name": "light or dark brown sugar", "amounts": [{"unit": "tsp", "value": 1.5, "upper_value": null}, {"unit": "tbsp", "value": 1.5, "upper_value": null}], "modifier": "packed"}
+{"input": "1½ teaspoons to 1½ tablespoons packed light or dark brown sugar", "name": "light brown sugar or dark brown sugar", "items": ["light brown sugar", "dark brown sugar"], "items_relation": "alternate", "amounts": [{"unit": "tsp", "value": 1.5, "upper_value": null}, {"unit": "tbsp", "value": 1.5, "upper_value": null}], "modifier": "packed"}
 {"input": "Grated zest of 1 lemon or ½ orange (optional)", "name": "lemon", "amounts": [{"unit": "whole", "value": 1.0}], "modifier": "Grated zest of, or ½ orange", "optional": true}
 //
 // --- harvested (parsed-review pass 2, 2026-06-02): re-parse of prior extraction + Nomad ---
@@ -360,16 +360,16 @@
 {"input": "⅓ cup strained apricot jam (optional), warmed, for glazing", "name": "strained apricot jam", "amounts": [{"unit": "cup", "value": "1/3"}], "modifier": "warmed, for glazing", "optional": true}
 {"input": "1 ripe medium Fuyu persimmon (optional), cut into about 8 very thin rounds", "name": "ripe medium Fuyu persimmon", "amounts": [{"unit": "whole", "value": 1.0}], "modifier": "cut into about 8 very thin rounds", "optional": true}
 {"input": "½ medium white onion, cut into ¼-inch-thick slices", "name": "white onion", "amounts": [{"unit": "medium", "value": 0.5}], "modifier": "cut into ¼-inch-thick slices"}
-{"input": "2 teaspoons finely grated lemon or orange zest", "name": "lemon or orange zest", "amounts": [{"unit": "tsp", "value": 2.0}], "modifier": "finely grated"}
+{"input": "2 teaspoons finely grated lemon or orange zest", "name": "lemon zest or orange zest", "items": ["lemon zest", "orange zest"], "items_relation": "alternate", "amounts": [{"unit": "tsp", "value": 2.0}], "modifier": "finely grated"}
 // dimension-thick descriptors, equivalence parentheticals, trailing weight asides
 {"input": "1 (1½-inch-thick) bone-in pork chop (about 1¼ pounds)", "name": "bone-in pork chop", "amounts": [{"unit": "whole", "value": 1.0}, {"unit": "lb", "value": 1.25}], "modifier": "1½-inch-thick"}
 {"input": "Four ½-inch-thick boneless pork shoulder steaks (2 pounds total)", "name": "boneless pork shoulder steaks", "amounts": [{"unit": "whole", "value": 4.0}, {"unit": "lb", "value": 2.0}], "modifier": "½-inch-thick"}
 {"input": "1 recipe (2 disks) The Only Piecrust", "name": "The Only Piecrust", "amounts": [{"unit": "recipe", "value": 1.0}, {"unit": "disk", "value": 2.0}]}
 {"input": "½ cup unsalted roasted almonds (optional), coarsely chopped (2.1 oz / 60g)", "name": "unsalted roasted almonds", "amounts": [{"unit": "cup", "value": 0.5}, {"unit": "oz", "value": 2.1}, {"unit": "g", "value": 60.0}], "modifier": "coarsely chopped", "optional": true}
 {"input": "¾ ounce Pierre Ferrand 1840 Cognac", "name": "Pierre Ferrand 1840 Cognac", "amounts": [{"unit": "oz", "value": 0.75}]}
-{"input": "1 red or white onion", "name": "red or white onion", "amounts": [{"unit": "whole", "value": 1.0}]}
+{"input": "1 red or white onion", "name": "red onion or white onion", "items": ["red onion", "white onion"], "items_relation": "alternate", "amounts": [{"unit": "whole", "value": 1.0}]}
 {"input": "2 cups flour or cornmeal", "name": "flour or cornmeal", "amounts": [{"unit": "cup", "value": 2.0}]}
-{"input": "1 teaspoon sweet or hot paprika", "name": "sweet or hot paprika", "amounts": [{"unit": "tsp", "value": 1.0}]}
+{"input": "1 teaspoon sweet or hot paprika", "name": "sweet paprika or hot paprika", "items": ["sweet paprika", "hot paprika"], "items_relation": "alternate", "amounts": [{"unit": "tsp", "value": 1.0}]}
 {"input": "1 cup butter or margarine", "name": "butter or margarine", "amounts": [{"unit": "cup", "value": 1.0}]}
 // --- harvested (Sichuan/Persiana/Six Seasons/Honey&Co, 2026-06-03): fl oz unit, leading bullet, stalk, modifier-seam, piece-dimension ---
 {"input": "500ml (18fl oz) Greek yogurt", "name": "Greek yogurt", "amounts": [{"unit": "ml", "value": 500.0}, {"unit": "fl oz", "value": 18.0}]}
@@ -414,12 +414,12 @@
 {"input": "1 cup walnuts or macadamia nuts", "name": "walnuts or macadamia nuts", "amounts": [{"unit": "cup", "value": 1}]}
 // TODO(parse_multi): really two ingredients — "blueberries" (fresh implied) +
 // "frozen blueberries". Kept as one (fresh-or contrast guard) until parse_multi.
-{"input": "1 cup fresh or frozen blueberries", "name": "fresh or frozen blueberries", "amounts": [{"unit": "cup", "value": 1}]}
+{"input": "1 cup fresh or frozen blueberries", "name": "fresh blueberries or frozen blueberries", "items": ["fresh blueberries", "frozen blueberries"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 1}]}
 {"input": "2 tsp to 3 teaspoons sugar", "name": "sugar", "amounts": [{"unit": "tsp", "value": 2, "upper_value": 3}]}
 {"input": "1g-2G salt", "name": "salt", "amounts": [{"unit": "g", "value": 1, "upper_value": 2}]}
 {"input": "2 packets yeast", "name": "yeast", "amounts": [{"unit": "packet", "value": 2}]}
 {"input": "2 heads garlic", "name": "garlic", "amounts": [{"unit": "head", "value": 2}]}
-{"input": "1 cup basil or chopped parsley", "name": "basil or chopped parsley", "amounts": [{"unit": "cup", "value": 1}]}
+{"input": "1 cup basil or chopped parsley", "name": "basil or parsley", "items": ["basil", "parsley"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 1}]}
 {"input": "1 and ½ cups flour", "name": "flour", "amounts": [{"unit": "cup", "value": 1.5}]}
 {"input": "1 cup parsley, chopped (about 2 cups) plus more for garnish", "name": "parsley", "amounts": [{"unit": "cup", "value": 1}, {"unit": "cup", "value": 2}], "modifier": "chopped plus more for garnish"}
 
@@ -456,7 +456,7 @@
 {"input": "Extra-virgin olive oil for brushing the bread", "name": "Extra-virgin olive oil", "modifier": "for brushing the bread"}
 // FIX 3 + TODO(parse_multi): two ingredients ("Kosher salt" + "freshly ground black
 // pepper"). Until parse_multi, from_str keeps one clean name (no mid-"and" surgery).
-{"input": "Kosher salt and freshly ground black pepper", "name": "Kosher salt and freshly ground black pepper"}
+{"input": "Kosher salt and freshly ground black pepper", "name": "Kosher salt and black pepper", "items": ["Kosher salt", "black pepper"], "items_relation": "compound"}
 // --- "for the <noun>" purpose clause (plural/other nouns past the "for the pan" vocab phrase) ---
 {"input": "Butter for the pans", "name": "Butter", "modifier": "for the pans"}
 {"input": "Butter and sugar for the muffin tins", "name": "Butter and sugar", "modifier": "for the muffin tins"}
@@ -491,14 +491,14 @@
 // guard: another unit ("cup") already fills the slot, so the size stays in the name.
 {"input": "2 cups large onion", "name": "large onion", "amounts": [{"unit": "cup", "value": 2.0}]}
 // --- brand "X or Y" alternative sharing a head noun is kept whole ---
-{"input": "1 cup Hellmann's or Best Foods mayonnaise", "name": "Hellmann's or Best Foods mayonnaise", "amounts": [{"unit": "cup", "value": 1.0}]}
+{"input": "1 cup Hellmann's or Best Foods mayonnaise", "name": "Hellmann's mayonnaise or Best Foods mayonnaise", "items": ["Hellmann's mayonnaise", "Best Foods mayonnaise"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 1.0}]}
 // guard: a plain ingredient alternative still splits to name + "or …" modifier.
 {"input": "2 tablespoons amaretto or dark rum", "name": "amaretto or dark rum", "amounts": [{"unit": "tbsp", "value": 2.0}]}
 // A comma+or alternatives list sharing a trailing head noun ("oil") recovers the
 // head onto the first option and keeps the rest as an "or …" modifier.
-{"input": "1/3 cup (80ml) canola, vegetable, or melted coconut oil", "name": "canola, vegetable, or melted coconut oil", "amounts": [{"unit": "cup", "value": "1/3"}, {"unit": "ml", "value": 80.0}]}
+{"input": "1/3 cup (80ml) canola, vegetable, or melted coconut oil", "name": "canola oil or vegetable oil or coconut oil", "items": ["canola oil", "vegetable oil", "coconut oil"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": "1/3"}, {"unit": "ml", "value": 80.0}]}
 // guard: a comma+or list of *complete* ingredients gets no head grafted on.
-{"input": "1 teaspoon salt, pepper, or paprika", "name": "salt, pepper, or paprika", "amounts": [{"unit": "tsp", "value": 1.0}]}
+{"input": "1 teaspoon salt, pepper, or paprika", "name": "salt or pepper or paprika", "items": ["salt", "pepper", "paprika"], "items_relation": "alternate", "amounts": [{"unit": "tsp", "value": 1.0}]}
 // "shredded" is a prep word → modifier; "(see note)" + trailing "*" are stripped.
 {"input": "1 cup (130g) shredded zucchini (see note)*", "name": "zucchini", "amounts": [{"unit": "cup", "value": 1.0}, {"unit": "g", "value": 130.0}], "modifier": "shredded"}
 {"input": "1 cup shredded cheddar cheese", "name": "cheddar cheese", "amounts": [{"unit": "cup", "value": 1.0}], "modifier": "shredded"}
@@ -506,10 +506,10 @@
 // --- cookbook-import fixes (2026-06-23) ---
 // Inline "A or B <head noun>" distributes the trailing head noun onto the primary
 // (vocab::DISTRIBUTABLE_HEAD_NOUNS), so the head is no longer dropped.
-{"input": "4 cups chicken or vegetable stock", "name": "chicken or vegetable stock", "amounts": [{"unit": "cup", "value": 4}]}
-{"input": "1 tablespoon grainy or Dijon mustard", "name": "grainy or Dijon mustard", "amounts": [{"unit": "tbsp", "value": 1}]}
-{"input": "¼ teaspoon freshly ground pink or black pepper", "name": "pink or black pepper", "amounts": [{"unit": "tsp", "value": 0.25}], "modifier": "freshly ground"}
-{"input": "3 heads Little Gem or Bibb lettuce, leaves separated", "name": "Little Gem or Bibb lettuce", "amounts": [{"unit": "head", "value": 3}], "modifier": "leaves separated"}
+{"input": "4 cups chicken or vegetable stock", "name": "chicken stock or vegetable stock", "items": ["chicken stock", "vegetable stock"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 4}]}
+{"input": "1 tablespoon grainy or Dijon mustard", "name": "grainy mustard or Dijon mustard", "items": ["grainy mustard", "Dijon mustard"], "items_relation": "alternate", "amounts": [{"unit": "tbsp", "value": 1}]}
+{"input": "¼ teaspoon freshly ground pink or black pepper", "name": "pink pepper or black pepper", "items": ["pink pepper", "black pepper"], "items_relation": "alternate", "amounts": [{"unit": "tsp", "value": 0.25}], "modifier": "freshly ground"}
+{"input": "3 heads Little Gem or Bibb lettuce, leaves separated", "name": "Little Gem lettuce or Bibb lettuce", "items": ["Little Gem lettuce", "Bibb lettuce"], "items_relation": "alternate", "amounts": [{"unit": "head", "value": 3}], "modifier": "leaves separated"}
 // guard: head noun excluded from the list (oil/spirits) keeps name=left, not "butter oil".
 {"input": "2 tablespoons butter or olive oil", "name": "butter or olive oil", "amounts": [{"unit": "tbsp", "value": 2}]}
 // guard: a single-token right (the head itself) never distributes — stays name=left.
@@ -542,10 +542,10 @@
 {"input": "2 cups cubed seedless watermelon (from about ¼ small melon), chilled", "name": "seedless watermelon", "amounts": [{"unit": "cup", "value": 2}], "modifier": "cubed, from about ¼ small melon, chilled"}
 {"input": "½ cup unsalted peanuts", "name": "unsalted peanuts", "amounts": [{"unit": "cup", "value": 0.5}]}
 {"input": "1 medium purple (red) cabbage (about 1 pound)", "name": "purple (red) cabbage", "amounts": [{"unit": "medium", "value": 1}, {"unit": "lb", "value": 1}]}
-{"input": "3 or 4 sprigs thyme and/or rosemary", "name": "thyme and/or rosemary", "amounts": [{"unit": "sprig", "value": 3, "upper_value": 4}]}
+{"input": "3 or 4 sprigs thyme and/or rosemary", "name": "thyme or rosemary", "items": ["thyme", "rosemary"], "items_relation": "alternate", "amounts": [{"unit": "sprig", "value": 3, "upper_value": 4}]}
 {"input": "2 cups parsley leaves and tender stems", "name": "parsley leaves and tender stems", "amounts": [{"unit": "cup", "value": 2}]}
 {"input": "8 ounces small potatoes", "name": "small potatoes", "amounts": [{"unit": "oz", "value": 8}]}
-{"input": "Handful cilantro and/or mint, for serving", "name": "cilantro and/or mint", "amounts": [{"unit": "handful", "value": 1}], "modifier": "for serving"}
+{"input": "Handful cilantro and/or mint, for serving", "name": "cilantro or mint", "items": ["cilantro", "mint"], "items_relation": "alternate", "amounts": [{"unit": "handful", "value": 1}], "modifier": "for serving"}
 {"input": "Small handful thyme sprigs", "name": "thyme sprigs", "amounts": [{"unit": "handful", "value": 1}]}
 {"input": "block of cream cheese", "name": "cream cheese", "amounts": [{"unit": "block", "value": 1}]}
 {"input": "tube of tomato paste", "name": "tomato paste", "amounts": [{"unit": "tube", "value": 1}]}
@@ -560,9 +560,9 @@
 {"input": "(Grated zest of 1 lime — 20 g)", "name": "lime", "amounts": [{"unit": "g", "value": 20}, {"unit": "whole", "value": 1}], "modifier": "Grated zest of", "optional": true}
 {"input": "1 cup chopped jalapeño (see page 12), drained", "name": "jalapeño", "amounts": [{"unit": "cup", "value": 1}], "modifier": "chopped, drained"}
 {"input": "1 cup flour (optional) (120 g), sifted", "name": "flour", "amounts": [{"unit": "cup", "value": 1}, {"unit": "g", "value": 120}], "modifier": "sifted", "optional": true}
-{"input": "2 cups canola, vegetable, or olive oil, for frying", "name": "canola, vegetable, or olive oil", "amounts": [{"unit": "cup", "value": 2}], "modifier": "for frying", "usage": "frying_medium"}
-{"input":"1 cup raw or toasted almonds","name":"raw or toasted almonds","amounts":[{"unit":"cup","value":1}]}
-{"input":"1 cup cilantro and/or chopped parsley","name":"cilantro and/or chopped parsley","amounts":[{"unit":"cup","value":1}]}
+{"input": "2 cups canola, vegetable, or olive oil, for frying", "name": "canola oil or vegetable oil or olive oil", "items": ["canola oil", "vegetable oil", "olive oil"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 2}], "modifier": "for frying", "usage": "frying_medium"}
+{"input":"1 cup raw or toasted almonds","name":"raw almonds or toasted almonds","items":["raw almonds","toasted almonds"],"items_relation":"alternate","amounts":[{"unit":"cup","value":1}]}
+{"input":"1 cup cilantro and/or chopped parsley","name":"cilantro or parsley","items":["cilantro","parsley"],"items_relation":"alternate","amounts":[{"unit":"cup","value":1}]}
 {"input":"BUTTER FOR GREASING THE PAN","name":"BUTTER","amounts":[],"modifier":"FOR GREASING THE PAN","usage":"pan_grease"}
 {"input": "ginger — 2 inches", "name": "ginger", "amounts": [], "modifier": "2 inches"}
 {"input": "water — 80°F", "name": "water", "amounts": [], "modifier": "80°F"}
@@ -573,13 +573,13 @@
 {"input":"(⅓–⅔ cloves)","name":"cloves","amounts":[{"unit":"whole","value":"1/3","upper_value":"2/3"}],"optional":true}
 {"input":"75g ( cup) pine nuts","name":"pine nuts","amounts":[{"unit":"g","value":75}],"modifier":"cup"}
 {"input":"50g ( cup) pumpkin seeds","name":"pumpkin seeds","amounts":[{"unit":"g","value":50}],"modifier":"cup"}
-{"input":"3 tablespoons coconut oil, melted, or olive oil","name":"coconut oil, melted, or olive oil","amounts":[{"unit":"tbsp","value":3}]}
+{"input":"3 tablespoons coconut oil, melted, or olive oil","name":"coconut oil or olive oil","items":["coconut oil","olive oil"],"items_relation":"alternate","amounts":[{"unit":"tbsp","value":3}]}
 {"input":"2 cups flour, sifted, or more to taste","name":"flour","amounts":[{"unit":"cup","value":2}],"modifier":"sifted, or more to taste","usage":"seasoning"}
 {"input":"7 oz/200g curd cheese (here) or ricotta","name":"curd cheese or ricotta","amounts":[{"unit":"oz","value":7},{"unit":"g","value":200}]}
 {"input":"1 cup nuts, roasted till golden (see method here)","name":"nuts","amounts":[{"unit":"cup","value":1}],"modifier":"roasted till golden"}
 {"input":"1 cup nuts (see below for storage)","name":"nuts","amounts":[{"unit":"cup","value":1}],"modifier":"see below for storage"}
-{"input":"2 × 200g (7oz) blocks of tempeh, each cut into 9 equal pieces","name":"tempeh","amounts":[{"unit":"block","value":2},{"unit":"g","value":200},{"unit":"oz","value":7}],"modifier":"each cut into 9 equal pieces"}
-{"input":"2 medium (8-ounce) cones piloncillo or 1 cup brown sugar","name":"piloncillo","amounts":[{"unit":"cone","value":2},{"unit":"oz","value":8}],"modifier":"medium, or 1 cup brown sugar"}
+{"input":"2 × 200g (7oz) blocks of tempeh, each cut into 9 equal pieces","name":"tempeh","amounts":[{"unit":"block","value":2},{"unit":"g","value":400},{"unit":"oz","value":14}],"modifier":"each cut into 9 equal pieces"}
+{"input":"2 medium (8-ounce) cones piloncillo or 1 cup brown sugar","name":"piloncillo","amounts":[{"unit":"cone","value":2},{"unit":"oz","value":16}],"modifier":"medium, or 1 cup brown sugar"}
 {"input":"a couple of handfuls of soft leaves, such as lamb’s lettuce or round lettuce","name":"soft leaves","amounts":[{"unit":"handful","value":2}],"modifier":"such as lamb’s lettuce or round lettuce"}
 {"input":"a drizzle of olive oil","name":"olive oil","amounts":[{"unit":"drizzle","value":1}]}
 {"input":"a loose handful of mint leaves, chopped","name":"mint leaves","amounts":[{"unit":"handful","value":1}],"modifier":"chopped"}
@@ -589,7 +589,7 @@
 {"input":"500–600g (18–21oz) sweet potatoes, peeled and grated (about 1 large)","name":"sweet potatoes","amounts":[{"unit":"g","value":500,"upper_value":600},{"unit":"oz","value":18,"upper_value":21},{"unit":"large","value":1}],"modifier":"peeled and grated"}
 {"input":"5 cups (12 to 13 peaches, 4 to 4½ pounds, 1.81 to 2.04kg) peeled, sliced peaches","name":"peaches","amounts":[{"unit":"cup","value":5},{"unit":"whole","value":12,"upper_value":13},{"unit":"lb","value":4,"upper_value":"9/2"},{"unit":"kg","value":"181/100","upper_value":"51/25"}],"modifier":"peeled, sliced"}
 {"input":"Chicharrónes (recipe follows; optional)","name":"Chicharrónes","amounts":[],"modifier":"recipe follows","optional":true}
-{"input":"clarified butter (preferred), olive oil, or sunflower oil","name":"clarified butter (preferred), olive oil, or sunflower oil","amounts":[]}
+{"input":"clarified butter (preferred), olive oil, or sunflower oil","name":"clarified butter (preferred) or olive oil or sunflower oil","items":["clarified butter (preferred)","olive oil","sunflower oil"],"items_relation":"alternate","amounts":[]}
 {"input":"½ TEASPOON CRUSHED RED PEPPER FLAKES (OR MORE)","name":"RED PEPPER FLAKES","amounts":[{"unit":"tsp","value":"1/2"}],"modifier":"CRUSHED, OR MORE"}
 {"input":"¼ cup crushed pistachios, toasted","name":"pistachios","amounts":[{"unit":"cup","value":"1/4"}],"modifier":"crushed, toasted"}
 {"input":"2 cups medium-diced onions (about 1 onion)","name":"onions","amounts":[{"unit":"cup","value":2},{"unit":"whole","value":1}],"modifier":"medium-diced"}
@@ -628,3 +628,20 @@
 {"input": "1 cup flour ((optional))", "name": "flour", "amounts": [{"unit": "cup", "value": 1.0}], "optional": true}
 {"input": "1 cup flour ((see note))", "name": "flour", "amounts": [{"unit": "cup", "value": 1.0}]}
 {"input": "((1 egg))", "name": "egg", "amounts": [{"unit": "whole", "value": 1.0}], "optional": true}
+//
+// --- v2 structured AST, units, and grammar coverage ---
+{"input": "1 cup plus 2 tbsp flour, divided", "name": "flour", "amounts": [{"unit": "tsp", "value": 54}], "modifier": "divided", "divided": true}
+{"input": "1 cup flour divided", "name": "flour", "amounts": [{"unit": "cup", "value": 1}], "modifier": "divided", "divided": true}
+{"input": "1,5 kg potatoes", "name": "potatoes", "amounts": [{"unit": "kg", "value": 1.5}]}
+{"input": "1 cup buttermilk or plain yogurt", "name": "buttermilk or plain yogurt", "items": ["buttermilk", "plain yogurt"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 1}]}
+{"input": "salt and freshly ground black pepper", "name": "salt and black pepper", "items": ["salt", "black pepper"], "items_relation": "compound"}
+{"input": "1 pint cherry tomatoes", "name": "cherry tomatoes", "amounts": [{"unit": "pint", "value": 1}]}
+{"input": "1 stick (113g) unsalted butter", "name": "unsalted butter", "amounts": [{"unit": "stick", "value": 1}, {"unit": "g", "value": 113}]}
+{"input": "1/2 recipe Quick Pickled Red Onions (page 214)", "name": "Quick Pickled Red Onions", "amounts": [{"unit": "batch", "value": 0.5}], "sub_recipe_hint": {"referenced_title": "Quick Pickled Red Onions", "page": 214, "method": "page_ref"}}
+{"input": "2 dl heavy cream", "name": "heavy cream", "amounts": [{"unit": "dl", "value": 2}]}
+{"input": "5 cl dark rum", "name": "dark rum", "amounts": [{"unit": "cl", "value": 5}]}
+{"input": "500 mg saffron", "name": "saffron", "amounts": [{"unit": "mg", "value": 500}]}
+{"input": "2 fl. oz simple syrup", "name": "simple syrup", "amounts": [{"unit": "fl oz", "value": 2}]}
+{"input": "1 dsp honey", "name": "honey", "amounts": [{"unit": "dsp", "value": 1}]}
+{"input": "2 tbs olive oil", "name": "olive oil", "amounts": [{"unit": "tbsp", "value": 2}]}
+{"input": "1 cup onion, finely chopped", "name": "onion", "amounts": [{"unit": "cup", "value": 1}], "modifier": "finely chopped", "density_qualifier": "chopped"}

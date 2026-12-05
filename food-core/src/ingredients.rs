@@ -14,7 +14,7 @@ pub struct IngredientRow {
     /// The line as authored.
     pub input: String,
     pub ingredient: Ingredient,
-    /// `ingredient.amounts`, formatted by the parser.
+    /// `ingredient.effective_measures()`, formatted by the parser.
     pub amounts: Vec<String>,
     pub confidence: Confidence,
     pub review_reasons: Vec<ReviewReason>,
@@ -152,7 +152,11 @@ pub(crate) fn row(
     IngredientRow {
         line_number,
         input: input.to_owned(),
-        amounts: ingredient.amounts.iter().map(ToString::to_string).collect(),
+        amounts: ingredient
+            .effective_measures()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         confidence: ingredient.parse_notes.confidence,
         review_reasons,
         segments,
@@ -288,7 +292,7 @@ mod tests {
             let joined: String = row.segments.iter().map(|s| s.text.as_str()).collect();
             assert_eq!(joined, row.input);
         }
-        assert_eq!(rows[0].ingredient.name, "all-purpose flour");
+        assert_eq!(rows[0].ingredient.primary_name(), "all-purpose flour");
         assert_eq!(rows[0].amounts, vec!["2¼ cups"]);
         assert!(
             rows[0]

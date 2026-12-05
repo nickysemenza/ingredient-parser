@@ -1,8 +1,14 @@
 //! Private source-bearing parse representation. Text origins are carried through
 //! explicit slices/edits; no output-text search reconstructs field provenance.
-use crate::unit::Measure;
-use crate::{Field, Ingredient};
 use std::ops::Range;
+
+use crate::canonical::{
+    SubRecipeHint, SubRecipeRefMethod, build_items_and_relation, infer_density_qualifier,
+};
+use crate::parser::{MeasurementMode, MeasurementParser};
+use crate::quantity::{AmountExpr, PlusExtra, Quantity};
+use crate::unit::Unit;
+use crate::{Field, Ingredient, PARSER_VERSION};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ModifierKind {
@@ -101,14 +107,16 @@ fn ranges(map: &[Option<usize>]) -> Vec<Range<usize>> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ParsedIngredient {
     pub name: String,
-    pub amounts: Vec<Measure>,
+    pub equivalents: Vec<AmountExpr>,
     pub modifier: Vec<ModifierPart>,
     pub optional: bool,
     pub unresolved_quantity: bool,
+    pub sub_recipe_ref: Option<(Option<u32>, SubRecipeRefMethod)>,
     pub source: String,
     pub name_map: Vec<Option<usize>>,
     pub measure_spans: Vec<Range<usize>>,
 }
+
 impl ParsedIngredient {
     pub(crate) fn set_name(&mut self, mut text: SourceText) {
         text.trim();
@@ -199,17 +207,167 @@ impl ParsedIngredient {
             self.modifier.push(part);
         }
     }
-}
-impl From<ParsedIngredient> for Ingredient {
-    fn from(parsed: ParsedIngredient) -> Ingredient {
-        let modifier = super::refine::strip_wrapping_parens(parsed.modifier_string());
+    pub(crate) fn has_alternative_modifier(&self) -> bool {
+        self.modifier
+            .iter()
+            .any(|p| p.kind == ModifierKind::Alternative)
+    }
+    /// Lower this source-bearing IR into a typed v2 [`Ingredient`].
+    pub(crate) fn into_ingredient(self, units: &std::collections::HashSet<String>) -> Ingredient {
+        let modifier = super::refine::strip_wrapping_parens(self.modifier_string());
+        let divided = detect_divided(&self.modifier, modifier.as_deref());
+        let plus_extra = extract_plus_extra(&self.modifier, modifier.as_deref(), units);
+
+        // Structured prep tokens collected from Prep modifier parts (excluding
+        // pure "divided" / "to taste" / "as needed" / purpose phrases).
+        let prep_tokens: Vec<String> = self
+            .modifier
+            .iter()
+            .filter(|p| p.kind == ModifierKind::Prep)
+            .map(|p| p.value.trim().to_string())
+            .filter(|t| !t.is_empty() && !is_non_prep_modifier(t))
+            .collect();
+
+        let (items, items_relation) =
+            build_items_and_relation(&self.name, &prep_tokens, modifier.as_deref());
+
+        let has_batch_unit = self.equivalents.iter().any(|e| {
+            e.terms
+                .iter()
+                .any(|t| matches!(t.measure.unit(), Unit::Batch))
+        });
+
+        let sub_recipe_hint = build_sub_recipe_hint(
+            self.sub_recipe_ref,
+            has_batch_unit,
+            items.first().map_or("", |i| i.name.as_str()),
+        );
+
+        let quantity = Quantity::from_equivalents(self.equivalents, divided, plus_extra);
+        let density_qualifier = infer_density_qualifier(
+            items.first().map_or(&[], |i| i.prep.as_slice()),
+            modifier.as_deref(),
+        );
+
         Ingredient {
-            name: parsed.name,
-            amounts: parsed.amounts,
+            parser_version: PARSER_VERSION.to_string(),
+            raw: String::new(),
+            items,
+            items_relation,
+            quantity,
             modifier,
-            optional: parsed.optional,
+            optional: self.optional,
             usage: Default::default(),
+            density_qualifier,
+            sub_recipe_hint,
             parse_notes: Default::default(),
         }
     }
+}
+
+fn is_non_prep_modifier(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    matches!(lower.as_str(), "divided" | "to taste" | "as needed")
+        || lower.starts_with("for ")
+        || lower.starts_with("to ")
+        || lower.starts_with("plus ")
+        || lower.starts_with("per ")
+}
+
+fn detect_divided(parts: &[ModifierPart], modifier: Option<&str>) -> bool {
+    for p in parts {
+        let lower = p.value.trim().to_ascii_lowercase();
+        if lower == "divided" || lower.starts_with("divided ") {
+            return true;
+        }
+    }
+    if let Some(m) = modifier {
+        for seg in m.split([',', ';']) {
+            let s = seg.trim().to_ascii_lowercase();
+            if s == "divided" || s.starts_with("divided ") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_plus_extra(
+    parts: &[ModifierPart],
+    modifier: Option<&str>,
+    units: &std::collections::HashSet<String>,
+) -> Option<PlusExtra> {
+    // Look for a clause containing `"plus "` (e.g. `"plus more for dusting"`,
+    // `"chopped plus more for garnish"`, `"plus 4 teaspoons to garnish"`).
+    let candidate = parts
+        .iter()
+        .find_map(|p| find_plus_clause(&p.value))
+        .or_else(|| modifier.and_then(find_plus_clause))?;
+
+    let after_plus = candidate.get(5..).map(str::trim).unwrap_or("");
+
+    let mp = MeasurementParser::new(units, MeasurementMode::IngredientList);
+    let (amount, tail) = if let Ok((rest, exprs)) = mp.parse_amount_expr_list(after_plus)
+        && !exprs.is_empty()
+    {
+        (Some(exprs[0].clone()), rest.trim())
+    } else {
+        (None, after_plus)
+    };
+
+    let purpose = extract_extra_purpose(tail);
+
+    Some(PlusExtra {
+        text: candidate.to_string(),
+        amount,
+        purpose,
+    })
+}
+
+fn find_plus_clause(text: &str) -> Option<&str> {
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("plus ") {
+        return Some(text.trim());
+    }
+    let idx = lower.find(" plus ")?;
+    Some(text[idx + 1..].trim())
+}
+
+fn extract_extra_purpose(tail: &str) -> Option<String> {
+    let lower = tail.to_ascii_lowercase();
+    for marker in ["for ", "to ", "as needed", "if needed"] {
+        if let Some(pos) = lower.find(marker) {
+            let phrase = tail[pos..].trim();
+            if !phrase.is_empty() {
+                return Some(phrase.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn build_sub_recipe_hint(
+    explicit_ref: Option<(Option<u32>, SubRecipeRefMethod)>,
+    has_batch_unit: bool,
+    primary_title: &str,
+) -> Option<SubRecipeHint> {
+    let title = primary_title.trim();
+    if title.is_empty() {
+        return None;
+    }
+    if let Some((page, method)) = explicit_ref {
+        return Some(SubRecipeHint {
+            referenced_title: title.to_string(),
+            page,
+            method,
+        });
+    }
+    if has_batch_unit {
+        return Some(SubRecipeHint {
+            referenced_title: title.to_string(),
+            page: None,
+            method: SubRecipeRefMethod::BatchUnit,
+        });
+    }
+    None
 }

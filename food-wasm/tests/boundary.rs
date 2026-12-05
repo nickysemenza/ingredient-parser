@@ -18,7 +18,7 @@ fn parse_lines_crosses_the_boundary() {
         json!({ "input": "2 cups flour, sifted\n\n1/2 tsp salt" }),
     );
     assert_eq!(rows.as_array().unwrap().len(), 3);
-    assert_eq!(rows[0]["ingredient"]["name"], "flour");
+    assert_eq!(rows[0]["ingredient"]["items"][0]["name"], "flour");
     assert_eq!(rows[0]["lineNumber"], 1);
     assert_eq!(rows[0]["amounts"][0], "2 cups");
 }

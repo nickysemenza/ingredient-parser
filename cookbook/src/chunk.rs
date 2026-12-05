@@ -70,19 +70,24 @@ impl Chunk {
         self.start + local
     }
 
-    /// The chunk as the model sees it: `"{local}: {text}"` per line.
-    /// The numbered lines the model reads. Lines inside a figure carry a
-    /// `[caption]` marker so a caption that names a dish is not mistaken for
-    /// its title; the marker is never copied into output (Rust copies text
-    /// by index).
+    /// The numbered lines the model reads.
+    ///
+    /// Lines with a semantic tag carry a compact `[tag]` prefix (e.g.
+    /// `42 [h2]: Sauce`, `43 [li]: 1 cup flour`, `44 [aside]: Note...`,
+    /// `45 [figcaption]: ...`) so the model sees structure instead of flat
+    /// stripped prose. Plain paragraphs stay minimal (`46: Stir until smooth.`).
+    /// Prefixes are never copied into output (Rust copies verbatim text by index).
     pub fn text(&self, book: &BookLines) -> String {
         (self.start..self.end)
             .enumerate()
             .map(|(local, idx)| {
-                if book.lines[idx].clean.in_figure {
-                    format!("{local}: {CAPTION_MARKER} {}", book.text(idx))
+                let line = &book.lines[idx];
+                if let Some(tag) = line.tag() {
+                    format!("{local} [{tag}]: {}", line.text())
+                } else if line.clean.in_figure {
+                    format!("{local} {CAPTION_MARKER}: {}", line.text())
                 } else {
-                    format!("{local}: {}", book.text(idx))
+                    format!("{local}: {}", line.text())
                 }
             })
             .collect::<Vec<_>>()
@@ -109,17 +114,33 @@ impl Default for ChunkOptions {
 }
 
 pub fn chunk(book: &BookLines, opts: &ChunkOptions) -> Vec<Chunk> {
-    let n = book.len();
-    if n == 0 {
+    chunk_range(book, 0, book.len(), opts)
+}
+
+/// Chunk a contiguous sub-range `range_start..range_end` of `book`'s global
+/// line stream. Used by spine/section triage to chunk only kept recipe
+/// sections while preserving exact global line indices.
+pub fn chunk_range(
+    book: &BookLines,
+    range_start: usize,
+    range_end: usize,
+    opts: &ChunkOptions,
+) -> Vec<Chunk> {
+    let range_end = range_end.min(book.len());
+    if range_start >= range_end {
         return Vec::new();
     }
+    let n = book.len();
     let title_like: Vec<bool> = (0..n).map(|i| book.title_like(i)).collect();
     // Lines that begin a recipe body soon after a title; the range between a
     // title and its run must not be cut.
     let mut protected = vec![false; n];
     let mut run_after_title = vec![false; n];
-    for (i, _) in title_like.iter().enumerate().filter(|(_, t)| **t) {
-        if let Some(run) = book.next_ingredient_run(i + 1, RUN_WINDOW) {
+    for i in range_start..range_end {
+        if !title_like[i] {
+            continue;
+        }
+        if let Some(run) = book.next_ingredient_run(i + 1, RUN_WINDOW.min(range_end - i - 1)) {
             run_after_title[i] = true;
             for p in &mut protected[i + 1..=run] {
                 *p = true;
@@ -129,7 +150,7 @@ pub fn chunk(book: &BookLines, opts: &ChunkOptions) -> Vec<Chunk> {
         // list with a number in it; protect up to the real ingredient list,
         // but never past the next heading (that one starts something else).
         if book.lines[i].clean.heading.is_some()
-            && let Some(run) = book.next_solid_run(i + 1, SOLID_RUN_WINDOW)
+            && let Some(run) = book.next_solid_run(i + 1, SOLID_RUN_WINDOW.min(range_end - i - 1))
         {
             let next_heading = (i + 1..run)
                 .find(|&j| book.lines[j].clean.heading.is_some())
@@ -142,7 +163,7 @@ pub fn chunk(book: &BookLines, opts: &ChunkOptions) -> Vec<Chunk> {
         }
     }
     let mut nav_lines: HashSet<usize> = book.nav_targets.iter().map(|&(_, line)| line).collect();
-    for line in &book.lines {
+    for line in &book.lines[range_start..range_end] {
         let doc_path = book.doc_path(line.idx);
         for link in &line.clean.links {
             if let Some(target) = book.resolve_href(doc_path, &link.href)
@@ -155,7 +176,7 @@ pub fn chunk(book: &BookLines, opts: &ChunkOptions) -> Vec<Chunk> {
     // A heading straight after an ingredient line or a yield line heads an
     // ingredient group ("PASTE", "FISH"), not a recipe: never cut there.
     let after_list = |i: usize| -> bool {
-        i > 0 && (book.quantity_like(i - 1) || looks_like_yield(book.text(i - 1)))
+        i > range_start && (book.quantity_like(i - 1) || looks_like_yield(book.text(i - 1)))
     };
     let candidate = |i: usize| -> Option<Boundary> {
         if protected[i] || after_list(i) {
@@ -175,7 +196,7 @@ pub fn chunk(book: &BookLines, opts: &ChunkOptions) -> Vec<Chunk> {
     };
 
     let mut chunks = Vec::new();
-    let mut start = 0usize;
+    let mut start = range_start;
     let mut len = 0usize;
     let mut boundary = Boundary::Start;
     let mut hint: Option<String> = None;
@@ -185,7 +206,12 @@ pub fn chunk(book: &BookLines, opts: &ChunkOptions) -> Vec<Chunk> {
     // plain title-like lines in between ("THE PLAN", a wine pairing, a
     // sidebar) are not.
     let mut heading_pending = false;
-    for (i, &is_title) in title_like.iter().enumerate() {
+    for (i, &is_title) in title_like
+        .iter()
+        .enumerate()
+        .take(range_end)
+        .skip(range_start)
+    {
         let line_len = book.text(i).len() + 1;
         if i > start && len >= opts.budget {
             // Every boundary carries the last title: a contents target can be
@@ -233,7 +259,7 @@ pub fn chunk(book: &BookLines, opts: &ChunkOptions) -> Vec<Chunk> {
         id: format!("k{:03}", chunks.len()),
         index: chunks.len(),
         start,
-        end: n,
+        end: range_end,
         chars: len,
         title_hint: hint,
         boundary,
@@ -413,5 +439,20 @@ mod tests {
         assert_eq!(chunks[0].text(&book), "0: alpha\n1: beta\n2: gamma");
         assert_eq!(chunks[0].global(2), 2);
         assert_eq!(chunks[0].boundary, Boundary::Start);
+    }
+
+    #[test]
+    fn renders_semantic_markup_prefixes_in_chunk_text() {
+        let docs = [doc(
+            0,
+            "c.html",
+            "<h2>Sauce</h2><ul><li>1 cup flour</li></ul><aside><p>Note: stir well.</p></aside><p>Plain step.</p>",
+        )];
+        let book = BookLines::build(&docs, &Nav::default());
+        let chunks = chunk(&book, &ChunkOptions::default());
+        assert_eq!(
+            chunks[0].text(&book),
+            "0 [h2]: Sauce\n1 [li]: 1 cup flour\n2 [aside]: Note: stir well.\n3: Plain step."
+        );
     }
 }

@@ -1,13 +1,9 @@
 use std::collections::HashSet;
 
 use crate::{
-    IngredientParser, Res,
+    DEFAULT_PARSER, IngredientParser,
     parser::{MeasurementMode, MeasurementParser},
     unit::Measure,
-};
-use nom::{
-    Parser, branch::alt, character::complete::anychar, combinator::all_consuming, error::context,
-    multi::many0,
 };
 use serde::{Deserialize, Serialize};
 
@@ -33,18 +29,6 @@ pub enum RichParseError {
     /// The rich-text grammar failed on `input`; `reason` carries the nom error.
     #[error("unable to parse '{input}': {reason}")]
     Parse { input: String, reason: String },
-}
-fn condense_text(r: Rich) -> Rich {
-    let mut result = Vec::with_capacity(r.len());
-    for chunk in r {
-        match (&mut result.last_mut(), &chunk) {
-            (Some(Chunk::Text(prev)), Chunk::Text(new)) => {
-                prev.push_str(new);
-            }
-            _ => result.push(chunk),
-        }
-    }
-    result
 }
 /// Full name first (longest), then drop one leading word at a time, so the head
 /// noun is always the shortest variant. Generic — no vocab, no word lists.
@@ -235,15 +219,56 @@ fn extract_ingredients(r: Rich, ingredient_names: &[String]) -> Rich {
         .collect()
 }
 
-fn amounts_chunk<'a>(units: &HashSet<String>, input: &'a str) -> Res<&'a str, Vec<Chunk>> {
-    let mp = MeasurementParser::new(units, MeasurementMode::RichText);
-    mp.parse_prose_measurement(input)
-        .map(|(rest, measures)| (rest, vec![Chunk::Measure(measures)]))
+/// Check whether the current slice could possibly start a prose measurement
+/// (`parse_prose_measurement`), avoiding invoking nom on ordinary prose characters.
+#[inline]
+fn could_start_prose_measure(slice: &str) -> bool {
+    let mut chars = slice.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if first.is_ascii_digit() || crate::fraction::is_vulgar(first) {
+        return true;
+    }
+    if matches!(first, '.' | '+' | '-') {
+        return chars.next().is_some_and(|c| c.is_ascii_digit());
+    }
+    slice.starts_with("up to") || slice.starts_with("at most")
 }
 
-fn text_chunk(input: &str) -> Res<&str, Vec<Chunk>> {
-    anychar(input).map(|(rest, c)| (rest, vec![Chunk::Text(c.to_string())]))
+/// Linearly scan `input`, slicing contiguous plain-text runs in O(n) with zero
+/// per-character `String` allocations.
+fn scan_prose_chunks(units: &HashSet<String>, input: &str) -> Rich {
+    let mp = MeasurementParser::new(units, MeasurementMode::RichText);
+    let mut chunks = Vec::new();
+    let mut text_start = 0usize;
+    let mut cursor = 0usize;
+
+    while cursor < input.len() {
+        let slice = &input[cursor..];
+        if could_start_prose_measure(slice)
+            && let Ok((rest, measures)) = mp.parse_prose_measurement(slice)
+            && rest.len() < slice.len()
+        {
+            if cursor > text_start {
+                chunks.push(Chunk::Text(input[text_start..cursor].to_string()));
+            }
+            chunks.push(Chunk::Measure(measures));
+            cursor = input.len() - rest.len();
+            text_start = cursor;
+            continue;
+        }
+        let ch_len = slice.chars().next().map_or(1, char::len_utf8);
+        cursor += ch_len;
+    }
+
+    if text_start < input.len() {
+        chunks.push(Chunk::Text(input[text_start..].to_string()));
+    }
+
+    chunks
 }
+
 /// Parse some rich text that has some parsable [Measure] scattered around in it. Useful for displaying text with fancy formatting.
 /// returns [Rich]
 /// ```
@@ -260,10 +285,13 @@ fn text_chunk(input: &str) -> Res<&str, Vec<Chunk>> {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct RichParser {
     ingredient_names: Vec<String>,
-    ip: IngredientParser,
+    /// `None` borrows [`DEFAULT_PARSER`] so [`RichParser::new`] and
+    /// [`RichParser::default`] allocate zero unit `HashSet`s.
+    custom_parser: Option<IngredientParser>,
 }
 impl RichParser {
-    /// Create a new RichParser for parsing recipe instructions
+    /// Create a new RichParser for parsing recipe instructions using the shared
+    /// default measurement vocabulary (no per-call parser allocation).
     ///
     /// # Arguments
     ///
@@ -284,7 +312,7 @@ impl RichParser {
     {
         Self {
             ingredient_names: ingredient_names.into_iter().map(Into::into).collect(),
-            ip: IngredientParser::new(),
+            custom_parser: None,
         }
     }
 
@@ -296,31 +324,19 @@ impl RichParser {
     {
         Self {
             ingredient_names: ingredient_names.into_iter().map(Into::into).collect(),
-            ip: parser.clone(),
+            custom_parser: Some(parser.clone()),
         }
     }
 
     #[tracing::instrument(level = "trace", skip_all)]
     pub fn parse(&self, input: &str) -> Result<Rich, RichParseError> {
-        let units = self.ip.units();
-        match context(
-            "amts",
-            all_consuming(many0(alt((|a| amounts_chunk(units, a), text_chunk)))),
-        )
-        .parse(input)
-        {
-            Ok((_, res)) => {
-                let flat: Rich = res.into_iter().flatten().collect();
-                Ok(extract_ingredients(
-                    condense_text(flat),
-                    &self.ingredient_names,
-                ))
-            }
-            Err(e) => Err(RichParseError::Parse {
-                input: input.to_string(),
-                reason: e.to_string(),
-            }),
-        }
+        let units = self
+            .custom_parser
+            .as_ref()
+            .unwrap_or(&DEFAULT_PARSER)
+            .units();
+        let scanned = scan_prose_chunks(units, input);
+        Ok(extract_ingredients(scanned, &self.ingredient_names))
     }
 }
 
@@ -480,21 +496,6 @@ mod tests {
             reconstructed.contains(must_contain),
             "run-on at boundary: expected {must_contain:?} in {reconstructed:?}"
         );
-    }
-
-    // ============================================================================
-    // Condense Text Tests
-    // ============================================================================
-
-    #[test]
-    fn test_condense_text_adjacent() {
-        let chunks = vec![
-            Chunk::Text("hello ".to_string()),
-            Chunk::Text("world".to_string()),
-        ];
-        let condensed = condense_text(chunks);
-        assert_eq!(condensed.len(), 1);
-        assert!(matches!(&condensed[0], Chunk::Text(s) if s == "hello world"));
     }
 
     // ============================================================================

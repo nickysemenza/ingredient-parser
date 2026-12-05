@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::epub::clean::{CleanLine, clean_document, page_from_id};
 use crate::epub::nav::Nav;
 use crate::epub::open::{SpineDoc, resolve_href};
+use crate::model::PageImage;
+use crate::pages::{PageInput, clean_page};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
@@ -29,6 +31,12 @@ pub struct Line {
 impl Line {
     pub fn text(&self) -> &str {
         &self.clean.text
+    }
+
+    /// Compact semantic tag hint for this line, when present (e.g. `"h2"`,
+    /// `"li"`, `"aside"`, `"table"`, `"figcaption"`, `"recipe-title"`).
+    pub fn tag(&self) -> Option<&str> {
+        self.clean.tag.as_deref()
     }
 
     /// The deterministic item id for an item whose title is this line:
@@ -132,6 +140,46 @@ impl BookLines {
             })
             .collect();
         book
+    }
+
+    /// Build a [`BookLines`] stream from pre-extracted PDF/document pages.
+    /// Produces the same line indices, page map, and quantity flags as an EPUB.
+    pub fn build_from_pages(pages: &[PageInput]) -> (BookLines, Vec<PageImage>) {
+        let mut book = BookLines::default();
+        let mut page_images = Vec::with_capacity(pages.len());
+        for (doc_index, page) in pages.iter().enumerate() {
+            let doc_path = format!("page-{:04}", page.page_number);
+            let (cleaned, page_image) = clean_page(page, &doc_path);
+            let first_line = book.lines.len();
+            book.doc_first.insert(doc_path.clone(), first_line);
+            let page_str = page.page_number.to_string();
+            if !cleaned.is_empty() {
+                book.pages.entry(page.page_number).or_insert(first_line);
+            }
+            for (doc_line, clean) in cleaned.into_iter().enumerate() {
+                let idx = book.lines.len();
+                book.lines.push(Line {
+                    idx,
+                    doc: doc_index,
+                    doc_line,
+                    page: Some(page_str.clone()),
+                    clean,
+                });
+            }
+            book.docs.push(DocSpan {
+                index: doc_index,
+                path: doc_path,
+                first_line,
+                len: book.lines.len() - first_line,
+            });
+            page_images.push(page_image);
+        }
+        book.quantity = book
+            .lines
+            .iter()
+            .map(|l| looks_like_quantity_text(l.text()))
+            .collect();
+        (book, page_images)
     }
 
     pub fn len(&self) -> usize {

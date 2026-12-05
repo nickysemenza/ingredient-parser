@@ -43,7 +43,7 @@ fn test_strip_wrapping_parens_none() {
 fn ing(name: &str, modifier: Option<&str>) -> ParsedIngredient {
     ParsedIngredient {
         name: name.to_string(),
-        amounts: vec![],
+        equivalents: vec![],
         modifier: modifier
             .map(|m| vec![ModifierPart::raw(m.to_string())])
             .unwrap_or_default(),
@@ -55,13 +55,24 @@ fn ing(name: &str, modifier: Option<&str>) -> ParsedIngredient {
 fn ing_with_amounts(name: &str, amounts: Vec<Measure>, modifier: Option<&str>) -> ParsedIngredient {
     ParsedIngredient {
         name: name.to_string(),
-        amounts,
+        equivalents: amounts
+            .into_iter()
+            .map(crate::quantity::AmountExpr::single)
+            .collect(),
         modifier: modifier
             .map(|m| vec![ModifierPart::raw(m.to_string())])
             .unwrap_or_default(),
         optional: false,
         ..Default::default()
     }
+}
+
+fn flat_measures(parsed: &ParsedIngredient) -> Vec<Measure> {
+    parsed
+        .equivalents
+        .iter()
+        .flat_map(|e| e.effective_measures())
+        .collect()
 }
 
 /// Adjectives are pulled from the name into the modifier, but only on word
@@ -141,14 +152,14 @@ fn test_extract_postfix_produce_unit() {
     );
     parser.extract_postfix_produce_unit(&mut i);
     assert_eq!(i.name, "garlic");
-    assert_eq!(i.amounts, vec![Measure::new("clove", 1.0)]);
+    assert_eq!(flat_measures(&i), vec![Measure::new("clove", 1.0)]);
     assert_eq!(i.modifier_string().as_deref(), Some("medium"));
 
     // Idiom guard: cinnamon isn't a produce food, so "cinnamon stick" stays.
     let mut i = ing_with_amounts("cinnamon stick", vec![Measure::new("whole", 1.0)], None);
     parser.extract_postfix_produce_unit(&mut i);
     assert_eq!(i.name, "cinnamon stick");
-    assert_eq!(i.amounts, vec![Measure::new("whole", 1.0)]);
+    assert_eq!(flat_measures(&i), vec![Measure::new("whole", 1.0)]);
 
     // A real volume/weight lead (not a plain count) → don't fire.
     let mut i = ing_with_amounts("garlic clove", vec![Measure::new("cup", 1.0)], None);
@@ -165,7 +176,7 @@ fn test_extract_size_unit_from_name() {
     let fire = |name: &str, amounts: Vec<Measure>| {
         let mut i = ing_with_amounts(name, amounts, None);
         parser.extract_size_unit_from_name(&mut i);
-        (i.name, i.amounts)
+        (i.name.clone(), flat_measures(&i))
     };
 
     // Fires: size becomes the unit, name is the bare produce.

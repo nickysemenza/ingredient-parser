@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import type { Confidence, IngredientRow, Inspection, Segment, SegmentField, Stages, TraceNode } from "../api";
 import { copyText } from "../api/platform";
 import { cn } from "../lib/cn";
+import { ingredientCanonicalName, ingredientDisplayName } from "../lib/ingredient";
 import { ActionMenu, Badge, IconButton, JsonView, Tabs, type Tone } from "./ui";
 
 const FIELD_CLASS: Record<SegmentField, string> = {
@@ -86,24 +87,67 @@ const humanize = (value: string) => value.replaceAll("_", " ");
 /** The structured result of one line. */
 export function ResultSummary({ row }: { row: IngredientRow }) {
   const { ingredient } = row;
+  const name = ingredientDisplayName(ingredient);
+  const canonical = ingredientCanonicalName(ingredient);
+  const primary = ingredient.items[0];
+  const prep = ingredient.items.flatMap((item) => item.prep ?? []);
+  const measured = ingredient.quantity.kind === "measured" ? ingredient.quantity.value : null;
   return (
     <div className="space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="text-[11px] font-medium tracking-wide text-muted uppercase">Name</div>
           <div className="truncate text-[17px] font-semibold text-name">
-            {ingredient.name || <span className="text-faint italic">no name</span>}
+            {name || <span className="text-faint italic">no name</span>}
           </div>
+          {canonical && canonical !== name && (
+            <div className="truncate font-mono text-[11.5px] text-muted">{canonical}</div>
+          )}
         </div>
         <ConfidenceBadge row={row} />
       </div>
       <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-2 text-[12.5px]">
         <dt className="text-muted">Amounts</dt>
-        <dd>
+        <dd className="space-y-1">
           <Amounts amounts={row.amounts} />
+          {measured?.divided && <Badge tone="neutral">divided</Badge>}
+          {measured?.plus_extra && <div className="text-[12px] text-muted">{measured.plus_extra.text}</div>}
         </dd>
         <dt className="text-muted">Modifier</dt>
         <dd className={ingredient.modifier ? "text-violet" : "text-faint"}>{ingredient.modifier ?? "—"}</dd>
+        {primary?.form && (
+          <>
+            <dt className="text-muted">Form</dt>
+            <dd>{primary.form}</dd>
+          </>
+        )}
+        {prep.length > 0 && (
+          <>
+            <dt className="text-muted">Prep</dt>
+            <dd className="text-violet">{prep.join(", ")}</dd>
+          </>
+        )}
+        {primary?.brand && (
+          <>
+            <dt className="text-muted">Brand</dt>
+            <dd>{primary.brand}</dd>
+          </>
+        )}
+        {ingredient.density_qualifier && (
+          <>
+            <dt className="text-muted">Density</dt>
+            <dd>{humanize(ingredient.density_qualifier)}</dd>
+          </>
+        )}
+        {ingredient.sub_recipe_hint && (
+          <>
+            <dt className="text-muted">Sub-recipe</dt>
+            <dd>
+              {ingredient.sub_recipe_hint.referenced_title}
+              {ingredient.sub_recipe_hint.page ? ` (p. ${ingredient.sub_recipe_hint.page})` : ""}
+            </dd>
+          </>
+        )}
         <dt className="text-muted">Usage</dt>
         <dd>{ingredient.usage === "normal" ? <span className="text-faint">normal</span> : <Badge tone="accent">{humanize(ingredient.usage)}</Badge>}</dd>
         <dt className="text-muted">Optional</dt>

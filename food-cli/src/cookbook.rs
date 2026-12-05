@@ -274,6 +274,7 @@ impl RunFlags {
             max_output_tokens: default.max_output_tokens,
             gateway_cache: use_cache,
             reasoning: self.reasoning,
+            ..default
         };
         if !matches!(self.backend.as_str(), "" | "gateway") {
             options.ladder = vec![format!(
@@ -1453,7 +1454,7 @@ fn explain(
         Item::Recipe(r) => r
             .sections
             .iter()
-            .flat_map(|s| s.ingredients.iter().filter_map(|l| l.reference.as_ref().map(|x| json!({"line": l.line, "text": l.raw, "target": x.target_id, "kind": x.kind, "method": x.method}))))
+            .flat_map(|s| s.ingredients.iter().flat_map(|l| l.refs.iter().map(move |x| json!({"line": l.line, "text": l.raw, "target": x.target_id, "kind": x.kind, "method": x.method}))))
             .chain(r.sections.iter().flat_map(|s| s.steps.iter().flat_map(|st| st.refs.iter().map(move |x| json!({"line": st.line, "text": st.text, "target": x.target_id, "kind": x.kind, "method": x.method})))))
             .chain(r.notes.iter().flat_map(|n| n.refs.iter().map(move |x| json!({"line": n.line, "text": n.text, "target": x.target_id, "kind": x.kind, "method": x.method}))))
             .collect(),
@@ -1666,7 +1667,7 @@ fn sample(
                 "name": r.name,
                 "yield": r.meta.recipe_yield,
                 "sections": r.sections.iter().map(|s| json!({"name": s.name, "ingredients": s.ingredients.iter().map(|l| &l.raw).collect::<Vec<_>>(), "steps": s.steps.len()})).collect::<Vec<_>>(),
-                "refs": r.sections.iter().flat_map(|s| s.ingredients.iter().filter_map(|l| l.reference.as_ref().map(|x| x.target_id.clone()))).collect::<Vec<_>>(),
+                "refs": r.sections.iter().flat_map(|s| s.ingredients.iter().flat_map(|l| l.refs.iter().map(|x| x.target_id.clone()))).collect::<Vec<_>>(),
                 "photos": r.photos.len(),
                 "span": r.span,
             }));

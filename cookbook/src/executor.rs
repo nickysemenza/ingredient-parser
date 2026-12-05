@@ -89,6 +89,53 @@ pub trait ModelExecutor {
     ) -> Result<Response, TransportError>;
     async fn sleep(&self, ms: u64);
 }
+
+/// Direct structured tool-call transport: receives a provider-neutral
+/// [`ChunkRequest`] and [`Model`] metadata, returning a decoded [`CallResult`]
+/// (plus optional actual model id) without provider-specific HTTP wire encoding.
+#[allow(async_fn_in_trait)]
+pub trait StructuredModelTransport {
+    async fn call_structured(
+        &self,
+        model: &Model,
+        request: &ChunkRequest,
+        max_tokens: u32,
+        reasoning: Reasoning,
+        cancel: &CancelToken,
+    ) -> Result<(CallResult, Option<String>), TransportError>;
+
+    async fn sleep(&self, _ms: u64) {}
+}
+
+/// Adapts any [`StructuredModelTransport`] into a [`ModelExecutor`].
+pub struct StructuredExecutor<T>(pub T);
+
+impl<T: StructuredModelTransport> ModelExecutor for StructuredExecutor<T> {
+    async fn execute(
+        &self,
+        call: ModelCall<'_>,
+        cancel: &CancelToken,
+    ) -> Result<Response, TransportError> {
+        let (result, actual_model) = self
+            .0
+            .call_structured(
+                call.model,
+                call.request,
+                call.max_tokens,
+                call.reasoning,
+                cancel,
+            )
+            .await?;
+        Ok(Response::Structured {
+            result,
+            actual_model,
+        })
+    }
+
+    async fn sleep(&self, ms: u64) {
+        self.0.sleep(ms).await;
+    }
+}
 impl<T: Transport> ModelExecutor for T {
     async fn execute(
         &self,

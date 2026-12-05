@@ -141,6 +141,18 @@ fn json() {
     .unwrap();
     assert_eq!(r.instructions().count(), 7);
     assert_eq!(r.ingredients().count(), 17);
+    let section_names: Vec<Option<&str>> = r.sections.iter().map(|s| s.name.as_deref()).collect();
+    assert_eq!(
+        section_names,
+        vec![
+            None,
+            Some("To Make the Chicken Katsu"),
+            Some("To Make the Katsudon"),
+            Some("To Store"),
+        ]
+    );
+    assert_eq!(r.cuisine.as_deref(), Some("Japanese"));
+    assert_eq!(r.keywords, vec!["chicken", "donburi", "rice bowl"]);
 }
 #[test]
 fn handle_no_ldjson() {

@@ -19,7 +19,7 @@ use crate::parser::paren::{self, ParenKind};
 use crate::parser::token;
 use crate::parser::vocab;
 use crate::parser::{MeasurementMode, MeasurementParser, Res};
-use crate::unit::Measure;
+use crate::quantity::AmountExpr;
 
 /// What a single clause *is*, judged from its paren-free text by the ordered
 /// [`CLASSIFIER`] table (first matching row wins). Parenthetical sub-clauses
@@ -74,7 +74,7 @@ pub(crate) struct ParenClause<'a> {
     /// The parenthetical's classification.
     pub kind: ParenKind,
     /// Parsed once during classification and consumed by structural assembly.
-    pub measures: Vec<Measure>,
+    pub equivalents: Vec<AmountExpr>,
 }
 
 /// One clause of the post-amount text: a maximal span between top-level
@@ -298,19 +298,19 @@ impl Segmenter<'_> {
         let parens: Vec<ParenClause<'a>> = paren::spans(text)
             .map(|span| {
                 let mut kind = paren::classify(span.inner, None);
-                let measures = if matches!(kind, ParenKind::Alias | ParenKind::Other) {
-                    paren::amounts(span.inner, self.units)
+                let equivalents = if matches!(kind, ParenKind::Alias | ParenKind::Other) {
+                    paren::amount_exprs(span.inner, self.units)
                 } else {
                     Vec::new()
                 };
-                if !measures.is_empty() {
+                if !equivalents.is_empty() {
                     kind = ParenKind::Amount;
                 }
                 ParenClause {
                     range: range.start + span.range.start..range.start + span.range.end,
                     inner: span.inner,
                     kind,
-                    measures,
+                    equivalents,
                 }
             })
             .collect();
@@ -408,9 +408,9 @@ impl IngredientParser {
         let view = leading_measure_view(measure_input.trim_start());
         let measure_start = view.as_ptr() as usize - syntax.as_ptr() as usize;
         let Ok((mut rest, (primary, _, bracketed, _))) = (
-            opt(|a| mp.parse_measurement_list(a)),
+            opt(|a| mp.parse_amount_expr_list(a)),
             space0,
-            opt(|a| mp.parse_bracketed_amounts(a)),
+            opt(|a| mp.parse_bracketed_amount_exprs(a)),
             space0,
         )
             .parse(view)
@@ -442,7 +442,7 @@ impl IngredientParser {
         }
         let mut parsed = ParsedIngredient {
             source: authored.to_string(),
-            amounts: [primary, bracketed]
+            equivalents: [primary, bracketed]
                 .into_iter()
                 .flatten()
                 .flatten()
@@ -456,24 +456,6 @@ impl IngredientParser {
         if let Some(span) = container_descriptor {
             parsed.push_modifier(ModifierPart::raw(input[span.clone()].to_string()).at_range(span));
         }
-        // "N batches of X" expresses N recipes. Resolve its count-unit role
-        // while the authored words still have explicit source positions.
-        if let Some(index) = parsed
-            .amounts
-            .iter()
-            .position(|m| matches!(m.unit(), crate::unit::Unit::Whole))
-        {
-            let words: Vec<_> = token::offsets(rest).take(3).collect();
-            if let [(_, batch), (of_start, of), (name_start, _)] = words.as_slice()
-                && (batch.eq_ignore_ascii_case("batch") || batch.eq_ignore_ascii_case("batches"))
-                && of.eq_ignore_ascii_case("of")
-            {
-                let base = rest.as_ptr() as usize - syntax.as_ptr() as usize;
-                parsed.amounts[index] = parsed.amounts[index].relabel_unit("recipe");
-                ignored.push(base + of_start..base + name_start);
-                rest = &rest[*name_start..];
-            }
-        }
         // A counted trailing container can leave a middle slice ("halibut"
         // in "4 (6-ounce) halibut fillets"). Length subtraction would then
         // attribute the food to the container's source occurrence.
@@ -482,6 +464,19 @@ impl IngredientParser {
         } else {
             rest.as_ptr() as usize - syntax.as_ptr() as usize
         };
+        // If the measurement consumed a trailing connector " of" after "batch"/"batches",
+        // exclude the connector from measure_spans so `decompose("1 batch of X")` labels
+        // only "1 batch" as Field::Amount.
+        let consumed_trimmed = syntax[measure_start..base].trim_end();
+        if consumed_trimmed.to_ascii_lowercase().ends_with("batch of")
+            || consumed_trimmed
+                .to_ascii_lowercase()
+                .ends_with("batches of")
+        {
+            let of_end = measure_start + consumed_trimmed.len();
+            let of_start = of_end - 2;
+            ignored.push(of_start..of_end);
+        }
         let rest_end = base + rest.len();
         if rest_end < syntax.len() {
             parsed.measure_spans.push(rest_end..syntax.len());
@@ -512,7 +507,14 @@ impl IngredientParser {
                 .at(vec![range.clone()]),
             );
         }
+        let primary_limit = alternative.unwrap_or(authored.len());
         for (range, kind, inner) in &semantic_parens {
+            if parsed.sub_recipe_ref.is_none()
+                && range.start < primary_limit
+                && let Some(sub_ref) = paren::extract_sub_recipe_ref(inner)
+            {
+                parsed.sub_recipe_ref = Some(sub_ref);
+            }
             if *kind == ParenKind::Optional
                 && let Some(note) = paren::optional_note(inner)
                 && !paren::is_cross_reference(note)
@@ -523,7 +525,7 @@ impl IngredientParser {
                     ModifierPart::raw(note.to_string()).at_range(start..start + note.len()),
                 );
             }
-            if *kind == ParenKind::MinusEquivalence && parsed.amounts.is_empty() {
+            if *kind == ParenKind::MinusEquivalence && parsed.equivalents.is_empty() {
                 parsed.unresolved_quantity = true;
                 parsed.push_modifier(
                     ModifierPart::raw(inner.trim().to_string()).at(vec![range.clone()]),
@@ -548,11 +550,16 @@ impl IngredientParser {
             for p in &clause.parens {
                 text.append(&rest[cursor..p.range.start], base + cursor);
                 let origin = base + p.range.start..base + p.range.end;
+                if parsed.sub_recipe_ref.is_none()
+                    && let Some(sub_ref) = paren::extract_sub_recipe_ref(p.inner)
+                {
+                    parsed.sub_recipe_ref = Some(sub_ref);
+                }
                 match p.kind {
                     ParenKind::CrossReference | ParenKind::NoteReference => {}
                     ParenKind::Optional => parsed.optional = true,
                     ParenKind::Amount => {
-                        parsed.amounts.extend(p.measures.iter().cloned());
+                        parsed.equivalents.extend(p.equivalents.iter().cloned());
                         parsed.measure_spans.push(origin);
                     }
                     ParenKind::Alias if coordinated_name => {
@@ -934,7 +941,10 @@ mod tests {
         let clauses = parser.segmenter().segment("tomatoes (about 2 cups), diced");
         let p = &clauses[0].parens[0];
         assert_eq!(p.kind, ParenKind::Amount);
-        assert_eq!(p.measures, vec![Measure::new("cup", 2.0)]);
+        assert_eq!(
+            p.equivalents,
+            vec![AmountExpr::single(crate::unit::Measure::new("cup", 2.0))]
+        );
         assert_eq!(p.range, 9..23);
     }
 }

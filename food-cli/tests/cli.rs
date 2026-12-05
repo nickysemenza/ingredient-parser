@@ -25,10 +25,16 @@ fn parse_ingredient_emits_json() {
     );
     let json: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("stdout should be JSON");
-    assert_eq!(json["name"], "flour");
+    assert_eq!(json["items"][0]["name"], "flour");
     assert_eq!(json["modifier"], "sifted");
-    assert!(json["amounts"].is_array());
-    assert!(!json["amounts"].as_array().unwrap().is_empty());
+    assert_eq!(json["quantity"]["kind"], "measured");
+    assert!(json["quantity"]["value"]["equivalents"].is_array());
+    assert!(
+        !json["quantity"]["value"]["equivalents"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -333,7 +339,7 @@ fn default_is_human_even_when_piped_and_trace_keeps_json_clean() {
         .unwrap();
     assert!(output.status.success());
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["name"],
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["items"][0]["name"],
         "flour"
     );
     assert!(!output.stderr.is_empty());

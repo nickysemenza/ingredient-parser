@@ -8,7 +8,7 @@ fn main() {
     let parser = IngredientParser::new().with_units(&["handful", "handfuls"]);
 
     let ing = parser.from_str("2 handfuls nuts");
-    println!("name     = {}", ing.name);
-    println!("amounts  = {:?}", ing.amounts);
+    println!("name     = {}", ing.primary_name());
+    println!("amounts  = {:?}", ing.effective_measures());
     println!("modifier = {:?}", ing.modifier);
 }

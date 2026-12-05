@@ -41,22 +41,22 @@ fn configured_units_use_the_same_structural_path() {
 fn configured_containers_compose_with_package_sizes() {
     let parser = IngredientParser::new().with_units(&["bundle", "bundles"]);
     let parsed = parser.from_str("2 × 200g (7oz) bundles of herbs");
-    assert_eq!(parsed.name, "herbs");
+    assert_eq!(parsed.primary_name(), "herbs");
     assert_eq!(
-        parsed.amounts,
+        parsed.effective_measures(),
         [
             Measure::new("bundle", 2.0),
-            Measure::new("g", 200.0),
-            Measure::new("oz", 7.0),
+            Measure::new("g", 400.0),
+            Measure::new("oz", 14.0),
         ]
     );
 
     let described = parser.from_str("2 medium (200g) bundles of herbs");
-    assert_eq!(described.name, "herbs");
+    assert_eq!(described.primary_name(), "herbs");
     assert_eq!(described.modifier.as_deref(), Some("medium"));
     assert_eq!(
-        described.amounts,
-        [Measure::new("bundle", 2.0), Measure::new("g", 200.0)]
+        described.effective_measures(),
+        [Measure::new("bundle", 2.0), Measure::new("g", 400.0)]
     );
     let decomposition = parser.decompose("2 medium (200g) bundles of herbs");
     for span in &decomposition.spans {
@@ -82,8 +82,11 @@ fn package_separators_and_connectors_are_case_insensitive() {
 fn terminal_count_names_remain_ingredient_scoped() {
     let parser = IngredientParser::new().with_units(&["glug", "glugs"]);
     let ingredient = parser.from_str("4 glugs, toasted");
-    assert_eq!(ingredient.name, "glugs");
-    assert_eq!(ingredient.amounts, [Measure::new("whole", 4.0)]);
+    assert_eq!(ingredient.primary_name(), "glugs");
+    assert_eq!(
+        ingredient.effective_measures(),
+        [Measure::new("whole", 4.0)]
+    );
     assert_eq!(ingredient.modifier.as_deref(), Some("toasted"));
 
     // Standalone amount parsing retains its amount-only contract even though an
@@ -106,21 +109,24 @@ fn terminal_count_names_remain_ingredient_scoped() {
 
     // A following ingredient head keeps the configured word in its unit role.
     let followed = parser.from_str("4 glugs, sparkling water");
-    assert_eq!(followed.name, "sparkling water");
-    assert_eq!(followed.amounts, [Measure::new("glug", 4.0)]);
+    assert_eq!(followed.primary_name(), "sparkling water");
+    assert_eq!(followed.effective_measures(), [Measure::new("glug", 4.0)]);
 }
 
 #[test]
 fn terminal_default_count_name_composes_with_modifier() {
     let ingredient = from_str("4 cloves, toasted");
-    assert_eq!(ingredient.name, "cloves");
-    assert_eq!(ingredient.amounts, [Measure::new("whole", 4.0)]);
+    assert_eq!(ingredient.primary_name(), "cloves");
+    assert_eq!(
+        ingredient.effective_measures(),
+        [Measure::new("whole", 4.0)]
+    );
     assert_eq!(ingredient.modifier.as_deref(), Some("toasted"));
 }
 
 #[test]
 fn known_units_remain_valid_standalone_amounts() {
     let ingredient = from_str("4 ounces");
-    assert_eq!(ingredient.name, "");
-    assert_eq!(ingredient.amounts, [Measure::new("oz", 4.0)]);
+    assert_eq!(ingredient.primary_name(), "");
+    assert_eq!(ingredient.effective_measures(), [Measure::new("oz", 4.0)]);
 }

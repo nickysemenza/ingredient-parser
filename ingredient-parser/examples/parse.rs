@@ -17,9 +17,14 @@ fn main() {
 
     for line in lines {
         let ing = from_str(line);
-        let amounts: Vec<String> = ing.amounts.iter().map(ToString::to_string).collect();
+        let amounts: Vec<String> = ing
+            .effective_measures()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         println!("{line:?}");
-        println!("  name     = {}", ing.name);
+        println!("  name     = {}", ing.display_name());
+        println!("  canon    = {}", ing.primary_canonical_name());
         println!("  amounts  = {amounts:?}");
         println!("  modifier = {:?}", ing.modifier);
         println!("  optional = {}", ing.optional);

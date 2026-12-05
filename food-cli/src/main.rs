@@ -205,7 +205,7 @@ fn build_corpus_row(ip: &ingredient::IngredientParser, input: &str) -> Result<St
     if let Some(reason) = ing.parse_notes.review_reasons().first() {
         return Err(reason.to_string());
     }
-    if ing.name.trim().is_empty() {
+    if ing.primary_name().trim().is_empty() {
         return Err("parse produced an empty name".to_string());
     }
 
@@ -215,9 +215,10 @@ fn build_corpus_row(ip: &ingredient::IngredientParser, input: &str) -> Result<St
     let field = |k: &str, v: &serde_json::Value| format!("{}: {}", serde_json::json!(k), v);
 
     parts.push(field("input", &serde_json::json!(input)));
-    parts.push(field("name", &serde_json::json!(ing.name)));
-    if !ing.amounts.is_empty() {
-        let amounts: Vec<String> = ing.amounts.iter().map(corpus_amount_json).collect();
+    parts.push(field("name", &serde_json::json!(ing.primary_name())));
+    let measures = ing.effective_measures();
+    if !measures.is_empty() {
+        let amounts: Vec<String> = measures.iter().map(corpus_amount_json).collect();
         parts.push(format!("\"amounts\": [{}]", amounts.join(", ")));
     }
     if let Some(modifier) = &ing.modifier {
@@ -414,12 +415,35 @@ async fn main() {
                 read_or_exit(file)
             };
             let ip = ingredient::IngredientParser::new();
-            let rows: Vec<_> = contents.lines().enumerate().map(|(index, line)| {
-                let parsed = ip.from_str(line);
-                let error = if line.trim().is_empty() { Some("empty ingredient line".to_owned()) }
-                    else { parsed.parse_notes.review_reasons().first().map(ToString::to_string) };
-                serde_json::json!({"line_number":index + 1,"line":line,"name":parsed.name,"amounts":parsed.amounts,"modifier":parsed.modifier,"optional":parsed.optional,"usage":parsed.usage,"error":error})
-            }).collect();
+            let rows: Vec<_> = contents
+                .lines()
+                .enumerate()
+                .map(|(index, line)| {
+                    let parsed = ip.from_str(line);
+                    let error = if line.trim().is_empty() {
+                        Some("empty ingredient line".to_owned())
+                    } else {
+                        parsed
+                            .parse_notes
+                            .review_reasons()
+                            .first()
+                            .map(ToString::to_string)
+                    };
+                    serde_json::json!({
+                        "line_number": index + 1,
+                        "line": line,
+                        "name": parsed.primary_name(),
+                        "items": parsed.items,
+                        "items_relation": parsed.items_relation,
+                        "quantity": parsed.quantity,
+                        "amounts": parsed.effective_measures(),
+                        "modifier": parsed.modifier,
+                        "optional": parsed.optional,
+                        "usage": parsed.usage,
+                        "error": error
+                    })
+                })
+                .collect();
             if format == OutputFormat::Jsonl {
                 for row in &rows {
                     println!("{row}");

@@ -109,7 +109,7 @@ fn test_trace_incomplete_outcome() {
 fn test_custom_units(parser_with_units: IngredientParser) {
     let result = parser_with_units.parse_with_trace("pinch salt");
     assert!(result.result.is_ok());
-    assert_eq!(result.result.unwrap().name, "salt");
+    assert_eq!(result.result.unwrap().primary_name(), "salt");
 }
 
 // ============================================================================
@@ -258,7 +258,7 @@ fn test_parse_with_trace_edge_cases(
         result.result.is_ok(),
         "Unexpected parse failure for: {input:?}"
     );
-    assert_eq!(result.result.unwrap().name, expected_name);
+    assert_eq!(result.result.unwrap().primary_name(), expected_name);
 }
 
 // ============================================================================

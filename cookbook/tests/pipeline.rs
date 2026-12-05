@@ -187,7 +187,8 @@ async fn split_spine_recipes_survive_the_page_split() {
         .sections
         .iter()
         .flat_map(|s| s.ingredients.iter())
-        .find_map(|l| l.reference.as_ref())
+        .flat_map(|l| l.refs.iter())
+        .next()
         .expect("chicken references the mushrooms");
     assert_eq!(reference.target_id, mushrooms.id);
     assert_eq!(
@@ -259,7 +260,8 @@ async fn epub3_nav_pagebreaks_and_captions() {
         .sections
         .iter()
         .flat_map(|s| s.ingredients.iter())
-        .find_map(|l| l.reference.as_ref())
+        .flat_map(|l| l.refs.iter())
+        .next()
         .unwrap();
     assert_eq!(reference.target_id, crust.id);
     assert_eq!(reference.method, RefMethod::Anchor);
@@ -343,7 +345,7 @@ async fn typographic_variations_and_plain_page_references() {
         .sections
         .iter()
         .flat_map(|s| s.ingredients.iter())
-        .filter_map(|l| l.reference.as_ref())
+        .flat_map(|l| l.refs.iter())
         .map(|r| (r.target_id.as_str(), r.method))
         .collect();
     assert!(
@@ -358,7 +360,8 @@ async fn typographic_variations_and_plain_page_references() {
         .sections
         .iter()
         .flat_map(|s| s.ingredients.iter())
-        .find_map(|l| l.reference.as_ref())
+        .flat_map(|l| l.refs.iter())
+        .next()
         .unwrap();
     assert_eq!(
         (page_ref.target_id.as_str(), page_ref.method),

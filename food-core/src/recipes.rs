@@ -122,14 +122,13 @@ pub fn view(recipe: &ScrapedRecipe, factor: f64) -> AppResult<RecipeView> {
                 .into_iter()
                 .zip(&source.ingredients)
                 .zip(observations)
-                .map(|((mut ingredient, input), observation)| {
+                .map(|((ingredient, input), observation)| {
                     line_number += 1;
-                    ingredient.amounts =
-                        ingredient.amounts.iter().map(|m| m.scale(factor)).collect();
+                    let scaled = ingredient.scale(factor);
                     row(
                         input,
                         line_number,
-                        ingredient,
+                        scaled,
                         observation.decomposition.as_ref(),
                     )
                 })
@@ -149,13 +148,29 @@ pub fn view(recipe: &ScrapedRecipe, factor: f64) -> AppResult<RecipeView> {
         category: recipe.category.clone(),
         times: recipe.times.clone(),
         recipe_yield: recipe.recipe_yield.as_ref().map(|y| {
-            format!(
-                "{} {}",
-                ingredient::util::format_quantity(y.value * factor),
-                y.unit
-            )
-            .trim()
-            .to_owned()
+            if let Some(first) = y.equivalents.first() {
+                let qty = match first.upper_value {
+                    Some(upper) => format!(
+                        "{}-{}",
+                        ingredient::util::format_quantity(first.value * factor),
+                        ingredient::util::format_quantity(upper * factor),
+                    ),
+                    None => ingredient::util::format_quantity(first.value * factor),
+                };
+                format!("{qty} {}", first.unit).trim().to_owned()
+            } else if let Some(s) = y.servings {
+                let qty = match s.max {
+                    Some(max) => format!(
+                        "{}-{}",
+                        ingredient::util::format_quantity(f64::from(s.min) * factor),
+                        ingredient::util::format_quantity(f64::from(max) * factor),
+                    ),
+                    None => ingredient::util::format_quantity(f64::from(s.min) * factor),
+                };
+                format!("{qty} serving")
+            } else {
+                y.raw.clone()
+            }
         }),
         notes: recipe.notes.clone(),
         equipment: recipe.equipment.clone(),
@@ -214,7 +229,7 @@ mod tests {
         let original = from_html(PAGE, "https://example.com/soup").unwrap();
         assert_eq!(original.title, "Soup");
         let first = &original.sections[0].ingredients[0];
-        assert_eq!(first.ingredient.name, "water");
+        assert_eq!(first.ingredient.primary_name(), "water");
         assert_eq!(first.line_number, 1);
         assert_eq!(original.sections[0].ingredients[1].line_number, 2);
 
@@ -225,15 +240,14 @@ mod tests {
         let row = &scaled.sections[0].ingredients[0];
         assert_eq!(row.input, first.input);
         assert_eq!(row.segments, first.segments);
+        let scaled_measures = row.ingredient.effective_measures();
         assert!(
-            row.ingredient
-                .amounts
+            scaled_measures
                 .iter()
                 .any(|m| *m.unit() == Unit::Cup && m.value() == 2.0)
         );
         assert!(
-            row.ingredient
-                .amounts
+            scaled_measures
                 .iter()
                 .any(|m| *m.unit() == Unit::Gram && m.value() == 480.0)
         );

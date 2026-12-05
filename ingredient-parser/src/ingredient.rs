@@ -1,26 +1,41 @@
 use std::fmt;
 
-use crate::usage::{IngredientUsage, classify_usage};
-use crate::{ParseNotes, from_str, unit::Measure};
 use serde::{Deserialize, Serialize};
 
-// `PartialEq`/`PartialOrd` are hand-written below (excluding `parse_notes`), so
-// they're intentionally absent from this derive list.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
-/// A parsed ingredient with structured components
-///
-/// This struct represents an ingredient that has been parsed from a text string
-/// into its constituent parts: name, measurements, and optional modifiers.
+use crate::canonical::{
+    DensityQualifier, IngredientItem, ItemsRelation, SubRecipeHint, build_items_and_relation,
+    infer_density_qualifier,
+};
+use crate::quantity::Quantity;
+use crate::unit::Measure;
+use crate::usage::{IngredientUsage, classify_usage};
+use crate::{PARSER_VERSION, ParseNotes, from_str};
+
+fn default_parser_version() -> String {
+    PARSER_VERSION.to_string()
+}
+
+// `PartialEq`/`PartialOrd` are hand-written below (excluding `parser_version`,
+// `raw`, and `parse_notes`), so they're intentionally absent from this derive list.
+/// A parsed ingredient line with typed v2 structure.
 ///
 /// # Fields
 ///
-/// * `name` - The main ingredient name (e.g., "all-purpose flour", "olive oil")
-/// * `amounts` - Vector of measurements with units (e.g., 2 cups, 150g)
-/// * `modifier` - Optional preparation instructions (e.g., "sifted", "chopped", "room temperature")
-/// * `optional` - Whether this ingredient is optional (wrapped in parentheses)
-/// * `usage` - The role the line declares (e.g., "oil, for frying" → `FryingMedium`)
+/// * `parser_version` - Semver version of the parser that produced this result ([`PARSER_VERSION`])
+/// * `raw` - Preserved raw source line
+/// * `items` - One or more parsed food items (`items.len() >= 1`), each with
+///   surface `name`, normalized `canonical_name`, nutrition-bearing `form`,
+///   prep-only `prep`, `edible_state`, and optional `brand`
+/// * `items_relation` - Whether `items` is a single food, alternatives (`or`),
+///   or a compound (`and`)
+/// * `quantity` - Structured [`Quantity`] (`None` or `Measured` with equivalents,
+///   additive terms, per-unit container sizes, `divided`, and `plus_extra`)
+/// * `modifier` - Preserved human-readable full modifier text for display/UI
+/// * `optional` - Whether this ingredient is optional
+/// * `usage` - The role the line declares (e.g. `"oil, for frying"` -> `FryingMedium`)
+/// * `density_qualifier` - Packing/cut qualifier relevant to volume-to-weight density
+/// * `sub_recipe_hint` - Extracted cross-reference / sub-recipe hint
+/// * `parse_notes` - Non-failing parse diagnostics and structural flags
 ///
 /// # Examples
 ///
@@ -28,194 +43,278 @@ use serde::{Deserialize, Serialize};
 /// use ingredient::from_str;
 ///
 /// let ingredient = from_str("2 cups all-purpose flour, sifted");
-/// assert_eq!(ingredient.name, "all-purpose flour");
-/// assert_eq!(ingredient.amounts.len(), 1);
+/// assert_eq!(ingredient.primary_name(), "all-purpose flour");
+/// assert_eq!(ingredient.primary_canonical_name(), "all-purpose flour");
+/// assert_eq!(ingredient.effective_measures().len(), 1);
 /// assert_eq!(ingredient.modifier, Some("sifted".to_string()));
-///
-/// // Multiple measurements
-/// let ingredient = from_str("1¼ cups / 155.5g flour");
-/// assert_eq!(ingredient.amounts.len(), 2);
-///
-/// // No measurements
-/// let ingredient = from_str("salt to taste");
-/// assert_eq!(ingredient.name, "salt");
-/// assert_eq!(ingredient.modifier, Some("to taste".to_string()));
-///
-/// // Optional ingredients (wrapped in parentheses)
-/// let ingredient = from_str("(½ cup chopped walnuts)");
-/// assert_eq!(ingredient.name, "walnuts");
-/// assert!(ingredient.optional);
 /// ```
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 pub struct Ingredient {
-    /// The main ingredient name
-    pub name: String,
-    /// Vector of measurements with units
-    pub amounts: Vec<Measure>,
-    /// Optional preparation instructions or modifiers
+    /// Semver version of the parser that produced this parse.
+    #[serde(default = "default_parser_version")]
+    pub parser_version: String,
+    /// Original raw input line as provided to the parser.
+    #[serde(default)]
+    pub raw: String,
+    /// One or more structured food items (`items.len() >= 1`).
+    pub items: Vec<IngredientItem>,
+    /// Relationship among `items` (`single`, `alternate`, or `compound`).
+    #[serde(default)]
+    pub items_relation: ItemsRelation,
+    /// Structured quantity (`none` or `measured`).
+    #[serde(default)]
+    pub quantity: Quantity,
+    /// Preserved human-readable full modifier text for display/UI alongside
+    /// structured `prep`/`form` on each item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modifier: Option<String>,
-    /// Whether this ingredient is optional (e.g., wrapped in parentheses)
+    /// Whether this ingredient is optional (e.g., wrapped in parentheses or `(optional)`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
-    /// The role this line plays in the recipe (frying medium, garnish, …).
-    /// Required on purpose — no serde default — so stale serialized data fails
-    /// loudly instead of silently reading as `Normal`.
+    /// The role this line plays in the recipe (frying medium, garnish, ...).
     pub usage: IngredientUsage,
-    /// Non-failing metadata about *how* this line parsed (confidence, fallback,
-    /// unparsed-digit). Runtime-only: `#[serde(skip)]` because it's derived on
-    /// every parse and crosses to TypeScript via `WIngredient`, not the core
-    /// JSON; and it's excluded from `PartialEq`/`PartialOrd` because it
-    /// describes how we parsed, not what — two ingredients with identical data
-    /// are equal regardless of their notes.
-    #[serde(skip)]
+    /// Volume-to-weight density qualifier (chopped, sifted, packed, melted, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density_qualifier: Option<DensityQualifier>,
+    /// Extracted sub-recipe cross-reference hint (e.g. `(page 214)` or `1/2 recipe ...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_recipe_hint: Option<SubRecipeHint>,
+    /// Non-failing diagnostics and structural flags describing how this line parsed.
+    #[serde(default)]
     pub parse_notes: ParseNotes,
 }
 
-// Identity is the parsed *data* only; `parse_notes` (parse metadata) is excluded
-// so a hand-built `Ingredient::new(...)` equals the parse of the same line and
-// the corpus/test `assert_eq!`s compare data, not provenance.
+impl Default for Ingredient {
+    fn default() -> Self {
+        Self {
+            parser_version: PARSER_VERSION.to_string(),
+            raw: String::new(),
+            items: vec![IngredientItem::default()],
+            items_relation: ItemsRelation::Single,
+            quantity: Quantity::None,
+            modifier: None,
+            optional: false,
+            usage: IngredientUsage::Normal,
+            density_qualifier: None,
+            sub_recipe_hint: None,
+            parse_notes: ParseNotes::default(),
+        }
+    }
+}
+
+// Identity is the parsed *semantic* data only; `parser_version`, `raw`, and
+// `parse_notes` are metadata/provenance so equivalent spellings ("1/2 cup flour"
+// vs "½ cup flour") and hand-built ingredients compare equal.
 //
-// Both impls **exhaustively destructure** `Self` with no `..`: adding a field to
-// `Ingredient` is then a compile error here until the author consciously decides
-// whether it's part of identity (compare it) or metadata (`field: _`). This is
-// the guard against the classic hand-written-`eq` footgun where a new field is
-// silently ignored and unequal values compare equal.
+// Both impls exhaustively destructure `Self` with no `..` so any new field must
+// explicitly be placed into identity or metadata.
 impl PartialEq for Ingredient {
     fn eq(&self, other: &Self) -> bool {
         let Self {
-            name,
-            amounts,
+            parser_version: _,
+            raw: _,
+            items,
+            items_relation,
+            quantity,
             modifier,
             optional,
             usage,
+            density_qualifier,
+            sub_recipe_hint,
             parse_notes: _,
         } = self;
-        *name == other.name
-            && *amounts == other.amounts
+        *items == other.items
+            && *items_relation == other.items_relation
+            && *quantity == other.quantity
             && *modifier == other.modifier
             && *optional == other.optional
             && *usage == other.usage
+            && *density_qualifier == other.density_qualifier
+            && *sub_recipe_hint == other.sub_recipe_hint
     }
 }
 
 impl PartialOrd for Ingredient {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         let Self {
-            name,
-            amounts,
+            parser_version: _,
+            raw: _,
+            items,
+            items_relation,
+            quantity,
             modifier,
             optional,
             usage,
+            density_qualifier,
+            sub_recipe_hint,
             parse_notes: _,
         } = self;
-        (name, amounts, modifier, optional, usage).partial_cmp(&(
-            &other.name,
-            &other.amounts,
-            &other.modifier,
-            &other.optional,
-            &other.usage,
-        ))
+        (
+            items,
+            items_relation,
+            quantity,
+            modifier,
+            optional,
+            usage,
+            density_qualifier,
+            sub_recipe_hint,
+        )
+            .partial_cmp(&(
+                &other.items,
+                &other.items_relation,
+                &other.quantity,
+                &other.modifier,
+                &other.optional,
+                &other.usage,
+                &other.density_qualifier,
+                &other.sub_recipe_hint,
+            ))
     }
 }
 
 impl Ingredient {
-    /// Create a new ingredient with the given components
-    ///
-    /// # Arguments
-    /// * `name` - The ingredient name
-    /// * `amounts` - Vector of measurements
-    /// * `modifier` - Optional preparation instructions
+    /// Construct a new [`Ingredient`] from a surface name, structured [`Quantity`],
+    /// and optional modifier.
     ///
     /// # Example
     /// ```
-    /// use ingredient::{ingredient::Ingredient, unit::Measure};
+    /// use ingredient::{Ingredient, Quantity, unit::Measure};
     ///
     /// let ingredient = Ingredient::new(
     ///     "flour",
-    ///     vec![Measure::new("cups", 2.0)],
+    ///     Quantity::from_measures(vec![Measure::new("cups", 2.0)]),
     ///     Some("sifted"),
     /// );
-    /// assert_eq!(ingredient.name, "flour");
+    /// assert_eq!(ingredient.primary_name(), "flour");
     /// ```
-    pub fn new(name: &str, amounts: Vec<Measure>, modifier: Option<&str>) -> Self {
-        Ingredient {
-            name: name.to_string(),
-            amounts,
-            modifier: modifier.map(String::from),
-            optional: false,
-            // Classify here so a hand-built ingredient equals the parse of the
-            // equivalent line (`Ingredient::new("oil", …, Some("for frying"))`
-            // == `from_str("oil, for frying")`).
-            usage: classify_usage(name, modifier, None, None),
-            parse_notes: ParseNotes::default(),
-        }
+    pub fn new(name: &str, quantity: Quantity, modifier: Option<&str>) -> Self {
+        Self::build_manual(name, quantity, modifier, false)
     }
 
-    /// Parser-internal ingredient without [`classify_usage`]. The grammar and
-    /// recognizer paths build this shape; usage is set when lowering from IR.
-    pub(crate) fn from_parser_parts(
-        name: impl Into<String>,
-        amounts: Vec<Measure>,
-        modifier: Option<String>,
-        optional: bool,
-    ) -> Self {
-        Ingredient {
-            name: name.into(),
-            amounts,
-            modifier,
-            optional,
-            usage: Default::default(),
-            parse_notes: Default::default(),
-        }
-    }
-
-    /// Create a new optional ingredient with the given components
+    /// Construct a new optional [`Ingredient`].
     ///
     /// # Example
     /// ```
-    /// use ingredient::{ingredient::Ingredient, unit::Measure};
+    /// use ingredient::{Ingredient, Quantity, unit::Measure};
     ///
     /// let ingredient = Ingredient::new_optional(
     ///     "walnuts",
-    ///     vec![Measure::new("cup", 0.5)],
+    ///     Quantity::from_measures(vec![Measure::new("cup", 0.5)]),
     ///     Some("chopped"),
     /// );
     /// assert!(ingredient.optional);
     /// ```
-    pub fn new_optional(name: &str, amounts: Vec<Measure>, modifier: Option<&str>) -> Self {
+    pub fn new_optional(name: &str, quantity: Quantity, modifier: Option<&str>) -> Self {
+        Self::build_manual(name, quantity, modifier, true)
+    }
+
+    fn build_manual(
+        name: &str,
+        quantity: Quantity,
+        modifier: Option<&str>,
+        optional: bool,
+    ) -> Self {
+        let (items, items_relation) = build_items_and_relation(name, &[], modifier);
+        let density_qualifier = infer_density_qualifier(&[], modifier);
+        let usage = classify_usage(name, modifier, None, None);
         Ingredient {
-            name: name.to_string(),
-            amounts,
+            parser_version: PARSER_VERSION.to_string(),
+            raw: String::new(),
+            items,
+            items_relation,
+            quantity,
             modifier: modifier.map(String::from),
-            optional: true,
-            usage: classify_usage(name, modifier, None, None),
+            optional,
+            usage,
+            density_qualifier,
+            sub_recipe_hint: None,
             parse_notes: ParseNotes::default(),
         }
     }
 
-    /// Scale every measure by `factor`, leaving everything else alone.
+    /// The primary (first) parsed [`IngredientItem`].
+    pub fn primary_item(&self) -> Option<&IngredientItem> {
+        self.items.first()
+    }
+
+    /// Surface name of the primary item (or `""` if somehow empty).
+    pub fn primary_name(&self) -> &str {
+        self.items.first().map_or("", |i| i.name.as_str())
+    }
+
+    /// Canonical normalized lookup noun of the primary item.
+    pub fn primary_canonical_name(&self) -> &str {
+        self.items.first().map_or("", |i| i.canonical_name.as_str())
+    }
+
+    /// Human-readable combined name across [`Self::items`], joining with
+    /// `" or "` for [`ItemsRelation::Alternate`] and `" and "` for
+    /// [`ItemsRelation::Compound`].
+    pub fn display_name(&self) -> String {
+        match self.items.as_slice() {
+            [] => String::new(),
+            [only] => only.name.clone(),
+            many => {
+                let sep = match self.items_relation {
+                    ItemsRelation::Alternate => " or ",
+                    ItemsRelation::Compound => " and ",
+                    ItemsRelation::Single => ", ",
+                };
+                many.iter()
+                    .map(|i| i.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(sep)
+            }
+        }
+    }
+
+    /// Resolved effective measures (summing additive terms and multiplying
+    /// container counts by `per_unit`).
+    pub fn effective_measures(&self) -> Vec<Measure> {
+        self.quantity.effective_measures()
+    }
+
+    /// Preferred canonical measure (first weight measure, else first effective measure).
+    pub fn canonical_amount(&self) -> Option<Measure> {
+        self.quantity.canonical_amount()
+    }
+
+    /// First explicit or derived weight measure (including multiplied container weights).
+    pub fn canonical_weight(&self) -> Option<Measure> {
+        self.quantity.canonical_weight()
+    }
+
+    /// Scale every scalable measure in [`Self::quantity`] by `factor`.
     ///
-    /// Measures whose kind does not scale — a pan's length, an oven
-    /// temperature, a resting time — pass through untouched; see
-    /// [`Measure::scale`], which owns that rule.
-    ///
-    /// `usage` is carried over rather than re-derived: a scaled frying medium
-    /// is still a frying medium, and re-running classification here would make
-    /// scaling a second parse.
+    /// Non-scalable measures (length, temperature, time) and per-unit container
+    /// sizes stay fixed; only the outer quantity scales.
     ///
     /// # Example
     /// ```
-    /// use ingredient::{ingredient::Ingredient, unit::Measure};
+    /// use ingredient::{Ingredient, Quantity, unit::Measure};
     ///
-    /// let doubled = Ingredient::new("flour", vec![Measure::new("cup", 1.5)], None).scale(2.0);
-    /// assert_eq!(doubled.amounts[0].value(), 3.0);
+    /// let doubled = Ingredient::new(
+    ///     "flour",
+    ///     Quantity::from_measures(vec![Measure::new("cup", 1.5)]),
+    ///     None,
+    /// )
+    /// .scale(2.0);
+    /// assert_eq!(doubled.effective_measures()[0].value(), 3.0);
     /// ```
     pub fn scale(&self, factor: f64) -> Ingredient {
         Ingredient {
-            name: self.name.clone(),
-            amounts: self.amounts.iter().map(|a| a.scale(factor)).collect(),
+            parser_version: self.parser_version.clone(),
+            raw: self.raw.clone(),
+            items: self.items.clone(),
+            items_relation: self.items_relation,
+            quantity: self.quantity.scale(factor),
             modifier: self.modifier.clone(),
             optional: self.optional,
             usage: self.usage,
+            density_qualifier: self.density_qualifier,
+            sub_recipe_hint: self.sub_recipe_hint.clone(),
             parse_notes: self.parse_notes,
         }
     }
@@ -235,10 +334,10 @@ impl std::str::FromStr for Ingredient {
     /// Enables the idiomatic `str::parse` form alongside [`From<&str>`]:
     ///
     /// ```
-    /// use ingredient::ingredient::Ingredient;
+    /// use ingredient::Ingredient;
     ///
     /// let ing: Ingredient = "2 cups flour, sifted".parse().unwrap();
-    /// assert_eq!(ing.name, "flour");
+    /// assert_eq!(ing.primary_name(), "flour");
     /// ```
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(from_str(s))
@@ -247,7 +346,11 @@ impl std::str::FromStr for Ingredient {
 
 impl fmt::Display for Ingredient {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let amounts: Vec<String> = self.amounts.iter().map(|id| id.to_string()).collect();
+        let amounts: Vec<String> = self
+            .effective_measures()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         let modifier = self
             .modifier
             .as_ref()
@@ -264,7 +367,10 @@ impl fmt::Display for Ingredient {
         write!(
             f,
             "{}{}{}{}",
-            amount_list, self.name, modifier, optional_marker
+            amount_list,
+            self.display_name(),
+            modifier,
+            optional_marker
         )
     }
 }
@@ -274,44 +380,44 @@ mod tests {
     use super::*;
     use crate::unit::Measure;
 
-    /// Every measure scales, and the other fields ride along untouched.
     #[test]
     fn scale_maps_every_measure() {
         let ing = Ingredient::new(
             "flour",
-            vec![Measure::new("cup", 1.0), Measure::new("ml", 240.0)],
+            Quantity::from_measures(vec![Measure::new("cup", 1.0), Measure::new("ml", 240.0)]),
             Some("sifted"),
         );
         let doubled = ing.scale(2.0);
+        let eff = doubled.effective_measures();
 
-        assert_eq!(doubled.amounts[0].value(), 2.0);
-        assert_eq!(doubled.amounts[1].value(), 480.0);
-        assert_eq!(doubled.name, ing.name);
+        assert_eq!(eff[0].value(), 2.0);
+        assert_eq!(eff[1].value(), 480.0);
+        assert_eq!(doubled.items, ing.items);
         assert_eq!(doubled.modifier, ing.modifier);
         assert_eq!(doubled.optional, ing.optional);
         assert_eq!(doubled.usage, ing.usage);
     }
 
-    /// A mixed ingredient keeps its non-scalable measures fixed while the
-    /// quantities move — the whole-ingredient view of the pan-resize bug.
     #[test]
     fn scale_leaves_non_scalable_measures_alone() {
         let ing = Ingredient::new(
             "pie crust",
-            vec![Measure::new("whole", 1.0), Measure::new("inch", 9.0)],
+            Quantity::from_measures(vec![Measure::new("whole", 1.0), Measure::new("inch", 9.0)]),
             None,
         );
         let doubled = ing.scale(2.0);
-        assert_eq!(doubled.amounts[0].value(), 2.0);
-        assert_eq!(doubled.amounts[1].value(), 9.0);
+        let eff = doubled.effective_measures();
+        assert_eq!(eff[0].value(), 2.0);
+        assert_eq!(eff[1].value(), 9.0);
     }
 
-    /// `parse_notes` must survive scaling. `PartialEq` deliberately excludes it,
-    /// so an `assert_eq!` on the ingredients would NOT catch a dropped field —
-    /// this test is the only thing that will.
     #[test]
     fn scale_preserves_parse_notes() {
-        let mut ing = Ingredient::new("flour", vec![Measure::new("cup", 1.0)], None);
+        let mut ing = Ingredient::new(
+            "flour",
+            Quantity::from_measures(vec![Measure::new("cup", 1.0)]),
+            None,
+        );
         ing.parse_notes = ParseNotes {
             fell_back: true,
             ..Default::default()
@@ -326,85 +432,66 @@ mod tests {
 
     #[test]
     fn test_ingredient_display() {
-        // With amounts
-        let ingredient = Ingredient {
-            name: "flour".to_string(),
-            amounts: vec![Measure::new("cups", 2.0)],
-            modifier: None,
-            optional: false,
-            usage: IngredientUsage::Normal,
-            parse_notes: Default::default(),
-        };
+        let ingredient = Ingredient::new(
+            "flour",
+            Quantity::from_measures(vec![Measure::new("cups", 2.0)]),
+            None,
+        );
         assert_eq!(ingredient.to_string(), "2 cups flour");
 
-        // With modifier
-        let ingredient = Ingredient {
-            name: "flour".to_string(),
-            amounts: vec![Measure::new("cups", 2.0)],
-            modifier: Some("sifted".to_string()),
-            optional: false,
-            usage: IngredientUsage::Normal,
-            parse_notes: Default::default(),
-        };
+        let ingredient = Ingredient::new(
+            "flour",
+            Quantity::from_measures(vec![Measure::new("cups", 2.0)]),
+            Some("sifted"),
+        );
         assert_eq!(ingredient.to_string(), "2 cups flour, sifted");
 
-        // Multiple amounts
-        let ingredient = Ingredient {
-            name: "water".to_string(),
-            amounts: vec![Measure::new("cup", 1.0), Measure::new("ml", 240.0)],
-            modifier: None,
-            optional: false,
-            usage: IngredientUsage::Normal,
-            parse_notes: Default::default(),
-        };
+        let ingredient = Ingredient::new(
+            "water",
+            Quantity::from_measures(vec![Measure::new("cup", 1.0), Measure::new("ml", 240.0)]),
+            None,
+        );
         assert_eq!(ingredient.to_string(), "1 cup / 240 ml water");
 
-        // No amounts
-        let ingredient = Ingredient {
-            name: "salt".to_string(),
-            amounts: vec![],
-            modifier: Some("to taste".to_string()),
-            optional: false,
-            usage: IngredientUsage::Normal,
-            parse_notes: Default::default(),
-        };
+        let ingredient = Ingredient::new("salt", Quantity::None, Some("to taste"));
         assert_eq!(ingredient.to_string(), "n/a salt, to taste");
 
-        // Optional ingredient
-        let ingredient = Ingredient {
-            name: "walnuts".to_string(),
-            amounts: vec![Measure::new("cup", 0.5)],
-            modifier: Some("chopped".to_string()),
-            optional: true,
-            usage: IngredientUsage::Normal,
-            parse_notes: Default::default(),
-        };
+        let ingredient = Ingredient::new_optional(
+            "walnuts",
+            Quantity::from_measures(vec![Measure::new("cup", 0.5)]),
+            Some("chopped"),
+        );
         assert_eq!(ingredient.to_string(), "½ cup walnuts, chopped (optional)");
     }
 
     #[test]
     fn parse_notes_excluded_from_identity() {
         use crate::Confidence;
-        // Two ingredients with identical parsed data but different parse notes
-        // are equal — identity is the data, not how it was reached. (The
-        // exhaustive destructure in `PartialEq` is the compile-time guard; this
-        // locks the runtime behavior.)
-        let mut a = Ingredient::new("flour", vec![Measure::new("cup", 1.0)], None);
+        let mut a = Ingredient::new(
+            "flour",
+            Quantity::from_measures(vec![Measure::new("cup", 1.0)]),
+            None,
+        );
         let mut b = a.clone();
         a.parse_notes = ParseNotes {
             confidence: Confidence::High,
             fell_back: false,
             unparsed_digit: false,
+            ..Default::default()
         };
         b.parse_notes = ParseNotes {
             confidence: Confidence::Low,
             fell_back: true,
             unparsed_digit: true,
+            ..Default::default()
         };
         assert_eq!(a, b, "differing only in parse_notes must stay equal");
 
-        // But a genuine data difference is not equal.
-        let c = Ingredient::new("sugar", vec![Measure::new("cup", 1.0)], None);
+        let c = Ingredient::new(
+            "sugar",
+            Quantity::from_measures(vec![Measure::new("cup", 1.0)]),
+            None,
+        );
         assert_ne!(a, c, "a real name difference must be unequal");
     }
 }

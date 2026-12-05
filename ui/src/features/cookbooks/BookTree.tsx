@@ -4,8 +4,9 @@ import { api, type Chapter, type ImageRef, type Item, type Recipe, type RecipeRe
 import { Split } from "../../components/layout";
 import { Badge, Input, Segmented, Spinner, Tip, type Tone } from "../../components/ui";
 import { cn } from "../../lib/cn";
+import { ingredientDisplayName } from "../../lib/ingredient";
 import { InspectPane } from "../parser/InspectPane";
-import { findItem, flattenChapters, formatAmounts, formatSpan } from "./format";
+import { findItem, flattenChapters, formatQuantity, formatSpan } from "./format";
 
 const KIND: Record<Item["kind"], Tone> = { recipe: "accent", technique: "violet", essay: "neutral" };
 
@@ -134,28 +135,33 @@ function RecipeBody({ recipe, titleOf, inspecting, onInspect, onJump }: { recipe
         <section key={section.name ?? index} className="space-y-3">
           {section.name && <h3 className="text-[11px] font-semibold tracking-wide text-muted uppercase">{section.name}</h3>}
           <ul aria-label={`${section.name ?? "Recipe"} ingredients`} className="-mx-2 space-y-0.5">
-            {section.ingredients.map((line) => (
-              <li key={line.line} className="flex items-center">
-                <button
-                  type="button"
-                  onClick={() => onInspect(line.raw)}
-                  aria-pressed={inspecting === line.raw}
-                  className={cn(
-                    "grid min-w-0 flex-1 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] items-baseline gap-3 rounded-control px-2 py-1.5 text-left text-[13px]",
-                    inspecting === line.raw ? "bg-selection shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-hover/60",
-                  )}
-                >
-                  <span className="truncate font-mono text-[12.5px]">{line.raw}</span>
-                  <span className="flex min-w-0 items-baseline gap-2 truncate">
-                    <span className="truncate font-medium text-name">{line.parsed.name}</span>
-                    {line.parsed.amounts.length > 0 && <span className="shrink-0 text-[12px] text-amount tabular-nums">{formatAmounts(line.parsed.amounts)}</span>}
-                    {line.parsed.modifier && <span className="truncate text-[12px] text-violet">{line.parsed.modifier}</span>}
-                  </span>
-                  <Badge tone={confidenceTone[line.confidence]}>{line.confidence}</Badge>
-                </button>
-                {line.ref && <RefChip reference={line.ref} title={titleOf(line.ref.target_id)} onJump={onJump} />}
-              </li>
-            ))}
+            {section.ingredients.map((line) => {
+              const quantity = formatQuantity(line.parsed.quantity);
+              return (
+                <li key={line.line} className="flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => onInspect(line.raw)}
+                    aria-pressed={inspecting === line.raw}
+                    className={cn(
+                      "grid min-w-0 flex-1 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] items-baseline gap-3 rounded-control px-2 py-1.5 text-left text-[13px]",
+                      inspecting === line.raw ? "bg-selection shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-hover/60",
+                    )}
+                  >
+                    <span className="truncate font-mono text-[12.5px]">{line.raw}</span>
+                    <span className="flex min-w-0 items-baseline gap-2 truncate">
+                      <span className="truncate font-medium text-name">{ingredientDisplayName(line.parsed)}</span>
+                      {quantity && <span className="shrink-0 text-[12px] text-amount tabular-nums">{quantity}</span>}
+                      {line.parsed.modifier && <span className="truncate text-[12px] text-violet">{line.parsed.modifier}</span>}
+                    </span>
+                    <Badge tone={confidenceTone[line.confidence]}>{line.confidence}</Badge>
+                  </button>
+                  {line.refs.map((r, n) => (
+                    <RefChip key={n} reference={r} title={titleOf(r.target_id)} onJump={onJump} />
+                  ))}
+                </li>
+              );
+            })}
           </ul>
           <Steps steps={section.steps} titleOf={titleOf} onJump={onJump} />
         </section>
@@ -289,4 +295,3 @@ export function ItemView({ item, chapters, bookPath, onJump }: { item: Item; cha
     />
   );
 }
-

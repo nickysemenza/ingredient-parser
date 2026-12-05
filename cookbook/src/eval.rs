@@ -278,7 +278,7 @@ pub fn score(expected: &Expectations, extraction: &Extraction) -> BookScore {
                 .flat_map(|x| {
                     x.ingredients
                         .iter()
-                        .filter_map(|l| l.reference.as_ref().map(|q| (l.raw.as_str(), q)))
+                        .flat_map(|l| l.refs.iter().map(move |q| (l.raw.as_str(), q)))
                         .chain(
                             x.steps
                                 .iter()

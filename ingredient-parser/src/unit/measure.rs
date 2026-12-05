@@ -281,6 +281,7 @@ fn deserialize_rational_opt<'de, D: Deserializer<'de>>(
 }
 
 // Multiplication factors for unit conversions
+const TSP_TO_DSP: f64 = 2.0;
 const TSP_TO_TBSP: f64 = 3.0;
 // 1 fl oz = 2 tbsp = 6 tsp (the table below is teaspoons-per-from-unit)
 const TSP_TO_FL_OZ: f64 = TSP_TO_TBSP * 2.0;
@@ -298,10 +299,16 @@ pub(crate) const TSP_TO_ML: f64 = 4.92892;
 // `tiny_volume_in_tsp`.
 pub(crate) const DASH_TO_TSP: f64 = 1.0 / 8.0;
 pub(crate) const PINCH_TO_TSP: f64 = 1.0 / 16.0;
+const MG_TO_G: f64 = 0.001;
 const G_TO_K: f64 = 1000.0;
+const CL_TO_ML: f64 = 10.0;
+const DL_TO_ML: f64 = 100.0;
+const CUP_TO_PINT: f64 = 2.0;
 const CUP_TO_QUART: f64 = 4.0;
 const QUART_TO_GALLON: f64 = 4.0;
 const TSP_TO_CUP: f64 = 48.0;
+// Standard US culinary stick (butter/shortening): 1 stick = 1/2 cup = 24 tsp (= 4 oz).
+const TSP_TO_STICK: f64 = TSP_TO_CUP * 0.5;
 const GRAM_TO_OZ: f64 = 28.3495;
 const OZ_TO_LB: f64 = 16.0;
 const CENTS_TO_DOLLAR: f64 = 100.0;
@@ -320,6 +327,11 @@ struct NormalizationRule {
 static NORMALIZATION_RULES: &[NormalizationRule] = &[
     // Weight: normalize to grams
     NormalizationRule {
+        from: Unit::Milligram,
+        to_base: Unit::Gram,
+        factor: MG_TO_G,
+    },
+    NormalizationRule {
         from: Unit::Kilogram,
         to_base: Unit::Gram,
         factor: G_TO_K,
@@ -336,9 +348,24 @@ static NORMALIZATION_RULES: &[NormalizationRule] = &[
     },
     // Volume: normalize to teaspoons (or milliliters)
     NormalizationRule {
+        from: Unit::Centiliter,
+        to_base: Unit::Milliliter,
+        factor: CL_TO_ML,
+    },
+    NormalizationRule {
+        from: Unit::Deciliter,
+        to_base: Unit::Milliliter,
+        factor: DL_TO_ML,
+    },
+    NormalizationRule {
         from: Unit::Liter,
         to_base: Unit::Milliliter,
         factor: G_TO_K,
+    },
+    NormalizationRule {
+        from: Unit::Dessertspoon,
+        to_base: Unit::Teaspoon,
+        factor: TSP_TO_DSP,
     },
     NormalizationRule {
         from: Unit::Tablespoon,
@@ -349,6 +376,11 @@ static NORMALIZATION_RULES: &[NormalizationRule] = &[
         from: Unit::Cup,
         to_base: Unit::Teaspoon,
         factor: TSP_TO_CUP,
+    },
+    NormalizationRule {
+        from: Unit::Pint,
+        to_base: Unit::Teaspoon,
+        factor: CUP_TO_PINT * TSP_TO_CUP,
     },
     NormalizationRule {
         from: Unit::Quart,
@@ -364,6 +396,11 @@ static NORMALIZATION_RULES: &[NormalizationRule] = &[
         from: Unit::FluidOunce,
         to_base: Unit::Teaspoon,
         factor: TSP_TO_FL_OZ,
+    },
+    NormalizationRule {
+        from: Unit::Stick,
+        to_base: Unit::Teaspoon,
+        factor: TSP_TO_STICK,
     },
     // Money: normalize to cents
     NormalizationRule {
@@ -671,6 +708,35 @@ impl Measure {
         self.unit.kind()
     }
 
+    /// Multiply this per-unit measure by a count measure (handling ranges on
+    /// either side via exact interval multiplication `[a, b] * [c, d] = [a*c, b*d]`).
+    ///
+    /// Used for container sizes like `2 (14.5 oz) cans` -> `14.5 oz * 2 = 29 oz`,
+    /// or `4 (4-6 oz) fillets` -> `16-24 oz`. Returns `None` if `self` is not
+    /// scalable (e.g. a descriptive length/temperature).
+    pub fn mul_by_count(&self, count: &Measure) -> Option<Measure> {
+        if !self.kind().is_scalable() {
+            return None;
+        }
+        let mul = |a: Rational64, b: Rational64| -> Rational64 {
+            a.checked_mul(&b)
+                .unwrap_or_else(|| to_rational(to_f64(a) * to_f64(b)))
+        };
+        let lower = mul(self.value, count.value);
+        let upper = match (self.upper_value, count.upper_value) {
+            (None, None) => None,
+            (Some(su), None) => Some(mul(su, count.value)),
+            (None, Some(cu)) => Some(mul(self.value, cu)),
+            (Some(su), Some(cu)) => Some(mul(su, cu)),
+        };
+        let (value, upper_value) = ordered_bounds(lower, upper);
+        Some(Measure {
+            unit: self.unit.clone(),
+            value,
+            upper_value,
+        })
+    }
+
     pub fn denormalize(&self) -> Measure {
         let (u, f) = match &self.unit {
             Unit::Gram => (Unit::Gram, 1.0),
@@ -693,19 +759,28 @@ impl Measure {
             },
             Unit::Inch => (Unit::Inch, 1.0),
             Unit::Other(o) => (Unit::Other(o.clone()), 1.0),
-            Unit::Kilogram
+            Unit::Milligram
+            | Unit::Kilogram
+            | Unit::Deciliter
+            | Unit::Centiliter
             | Unit::Liter
+            | Unit::Dessertspoon
             | Unit::Tablespoon
             | Unit::Cup
+            | Unit::Pint
             | Unit::Quart
             | Unit::Gallon
             | Unit::FluidOunce
+            | Unit::Stick
             | Unit::Ounce
             | Unit::Pound
             | Unit::Dollar
             | Unit::Fahrenheit
             | Unit::Celsius
+            | Unit::Degree
             | Unit::Whole
+            | Unit::Each
+            | Unit::Batch
             | Unit::Minute
             | Unit::Hour
             | Unit::Day => return self.clone(),

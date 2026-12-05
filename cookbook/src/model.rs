@@ -43,6 +43,33 @@ impl Cookbook {
     }
 }
 
+/// Whether the book is reflowable text or fixed-layout (pre-paginated).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[serde(rename_all = "snake_case")]
+pub enum BookLayout {
+    #[default]
+    Reflowable,
+    FixedLayout,
+}
+
+/// Image metadata for a single spine document or page (especially useful for
+/// fixed-layout EPUBs and PDF page streams).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+pub struct PageImage {
+    /// 0-based spine index (or 1-based page number for page-stream inputs).
+    pub page_index: usize,
+    /// Spine document path or page label.
+    pub doc_path: String,
+    /// Images found on this page.
+    pub images: Vec<ImageRef>,
+}
+
 /// Where the book came from, plus enough to recognize the same file again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -50,7 +77,7 @@ impl Cookbook {
 pub struct BookSource {
     /// The caller's label (a file name, a display title).
     pub label: String,
-    /// SHA-256 of the EPUB bytes, hex.
+    /// SHA-256 of the EPUB bytes (or page stream), hex.
     pub sha256: String,
     /// `<dc:title>`.
     pub title: String,
@@ -61,6 +88,9 @@ pub struct BookSource {
     pub spine_docs: usize,
     /// Cleaned text lines in the whole book.
     pub lines: usize,
+    /// Reflowable vs fixed-layout (`rendition:layout` = `pre-paginated`).
+    #[serde(default)]
+    pub layout: BookLayout,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -226,9 +256,9 @@ pub struct IngredientLine {
     /// The `ingredient` parser's structured reading of `raw`.
     pub parsed: Ingredient,
     pub confidence: Confidence,
-    /// Set when the line names another item in this book.
-    #[serde(rename = "ref")]
-    pub reference: Option<RecipeRef>,
+    /// Resolved references when the line names one or more other items in this book.
+    #[serde(default)]
+    pub refs: Vec<RecipeRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

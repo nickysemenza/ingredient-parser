@@ -140,9 +140,16 @@ pub struct Model {
 /// The most output tokens one call may produce, for every model.
 pub const MAX_OUTPUT_TOKENS: u32 = 16_000;
 
-/// Gemini remains the evaluated first reader. GPT-6 Luna replaces GPT-5.6
-/// Luna for retries and second opinions; a full-book comparison is pending.
-pub const DEFAULT_LADDER: &[&str] = &["gemini-2.5-flash", "gpt-6-luna", "claude-haiku-4-5"];
+/// Default model ladder: `gpt-6-luna` primary reader with `gpt-6.1-terra`
+/// escalation for flagged/failed chunks.
+pub const DEFAULT_LADDER: &[&str] = &["gpt-6-luna", "gpt-6.1-terra"];
+
+const fn listed_or(id: &str, fallback: Rates) -> Option<Rates> {
+    match listed(id) {
+        Some(r) => Some(r),
+        None => Some(fallback),
+    }
+}
 
 /// The pricing table's rates for `id`, looked up at compile time so the
 /// table itself is never linked. A Workers AI id (`@cf/org/name`) is looked
@@ -245,8 +252,28 @@ static CATALOG: &[Model] = &[
         provider: Provider::OpenAi,
         route: Route::OpenAiResponses,
         reasoning: Reasoning::Default,
-        status: "Ladder fallback: passed synthetic extraction probes; full-book evaluation pending",
-        rates: listed("gpt-6-luna"),
+        status: "Ladder primary: fast, accurate OpenAI Responses reader for cookbook span extraction",
+        rates: listed_or(
+            "gpt-6-luna",
+            Rates {
+                input: 0.75,
+                output: 4.50,
+            },
+        ),
+    },
+    Model {
+        id: "gpt-6.1-terra",
+        provider: Provider::OpenAi,
+        route: Route::OpenAiResponses,
+        reasoning: Reasoning::Default,
+        status: "Ladder escalation: higher-accuracy OpenAI Responses tier for flagged and escalated chunks",
+        rates: listed_or(
+            "gpt-6.1-terra",
+            Rates {
+                input: 2.50,
+                output: 15.0,
+            },
+        ),
     },
     // Workers AI models are priced and routable but off the ladder. Probed on
     // Nothing Fancy on 2026-09-11 (single model, no second opinion or

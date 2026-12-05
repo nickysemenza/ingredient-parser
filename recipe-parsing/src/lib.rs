@@ -1,9 +1,44 @@
 //! Parse complete recipe sections independently of their web or EPUB source.
 
 use ingredient::rich_text::{Chunk, Rich, RichParseError, RichParser};
-use ingredient::{Ingredient, IngredientParser, ParseOptions};
-use recipe_types::RecipeSection;
+use ingredient::{
+    Ingredient, IngredientParser, ParseOptions, ParsedRecipeYield, YieldUnitKind as IngYieldKind,
+};
+use recipe_types::{RecipeSection, RecipeYield, ServingsRange, YieldAmount, YieldUnitKind};
 use serde::{Deserialize, Serialize};
+
+/// Parse a raw yield string into a structured [`recipe_types::RecipeYield`].
+pub fn parse_yield(input: &str) -> Option<RecipeYield> {
+    ingredient::parse_yield(input).map(convert_parsed_yield)
+}
+
+/// Convert an [`ingredient::ParsedRecipeYield`] into a [`recipe_types::RecipeYield`].
+pub fn convert_parsed_yield(parsed: ParsedRecipeYield) -> RecipeYield {
+    RecipeYield {
+        raw: parsed.raw,
+        equivalents: parsed
+            .equivalents
+            .into_iter()
+            .map(|a| YieldAmount {
+                value: a.value,
+                upper_value: a.upper_value,
+                unit: a.unit,
+                unit_kind: match a.unit_kind {
+                    IngYieldKind::Serving => YieldUnitKind::Serving,
+                    IngYieldKind::Count => YieldUnitKind::Count,
+                    IngYieldKind::Weight => YieldUnitKind::Weight,
+                    IngYieldKind::Volume => YieldUnitKind::Volume,
+                    IngYieldKind::Batch => YieldUnitKind::Batch,
+                    IngYieldKind::Other => YieldUnitKind::Other,
+                },
+            })
+            .collect(),
+        servings: parsed.servings.map(|s| ServingsRange {
+            min: s.min,
+            max: s.max,
+        }),
+    }
+}
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct ParsedSection {
@@ -72,9 +107,11 @@ pub fn execute_sections(
             instructions: Vec::new(),
         });
     }
-    let names = parsed
-        .iter()
-        .flat_map(|s| s.ingredients.iter().map(|i| i.name.clone()));
+    let names = parsed.iter().flat_map(|s| {
+        s.ingredients
+            .iter()
+            .flat_map(|i| i.items.iter().map(|item| item.name.clone()))
+    });
     let rich = RichParser::with_parser(names, parser);
     let mut instruction_diagnostics = Vec::new();
     for (section_index, (source, target)) in sections.iter().zip(&mut parsed).enumerate() {
@@ -112,11 +149,15 @@ fn preserve_instruction(
     }
 }
 
-/// Compatibility entry point using the default parser without observations.
+/// Convenience entry point using the shared default parser without observations.
 pub fn parse_sections(sections: &[RecipeSection]) -> Vec<ParsedSection> {
-    execute_sections(sections, &IngredientParser::new(), ParseOptions::default())
-        .recipe
-        .sections
+    execute_sections(
+        sections,
+        ingredient::default_parser(),
+        ParseOptions::default(),
+    )
+    .recipe
+    .sections
 }
 
 #[cfg(test)]
@@ -177,5 +218,17 @@ mod tests {
         );
         assert_eq!(chunks, vec![Chunk::Text(raw.into())]);
         assert!(diagnostic.is_some_and(|d| d.contains("test failure")));
+    }
+
+    #[test]
+    fn parse_yield_converts_to_recipe_types_v2() {
+        let parsed = parse_yield("Makes 12 pancakes");
+        assert!(parsed.is_some());
+        if let Some(y) = parsed {
+            assert_eq!(y.equivalents.len(), 1);
+            assert_eq!(y.equivalents[0].unit, "pancake");
+            assert_eq!(y.equivalents[0].unit_kind, YieldUnitKind::Count);
+            assert_eq!(y.servings, None);
+        }
     }
 }

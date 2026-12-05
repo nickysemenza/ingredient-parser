@@ -86,3 +86,6 @@
 
 // Prose survives Measure recognition, including a range with attached units.
 {"input":"Use 78g to 104g. Stir? Then serve 😀","chunks":[{"text":"Use "},{"measure":[{"unit":"g","value":78.0,"upper_value":104.0}]},{"text":". Stir? Then serve 😀"}]}
+// v2 European decimal commas, expanded units, and context-neutral bare degrees.
+{"input":"Add 1,5 kg potatoes and 2 dl stock.","ingredients":["potato"],"chunks":[{"text":"Add "},{"measure":[{"unit":"kg","value":1.5}]},{"text":" "},{"ing":"potatoes"},{"text":" and "},{"measure":[{"unit":"dl","value":2.0}]},{"text":" stock."}]}
+{"input":"Roast at 180° until tender.","chunks":[{"text":"Roast at "},{"measure":[{"unit":"degree","value":180.0}]},{"text":" until tender."}]}
