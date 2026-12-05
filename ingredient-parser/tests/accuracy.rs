@@ -118,7 +118,7 @@ fn never_empty_name() {
     for input in inputs {
         let ing = from_str(&input);
         assert!(
-            !ing.name.trim().is_empty(),
+            !ing.primary_name().trim().is_empty(),
             "parsed an empty name for input {input:?}"
         );
     }

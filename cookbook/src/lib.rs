@@ -23,6 +23,7 @@ pub mod classify;
 pub mod contract;
 pub mod cost;
 pub mod crosscheck;
+pub mod decision;
 pub mod epub;
 mod error;
 pub mod eta;
@@ -39,6 +40,7 @@ pub mod models;
 pub mod names;
 #[cfg(feature = "native")]
 pub mod native;
+pub mod pages;
 pub mod parse;
 pub mod refs;
 pub mod report;
@@ -53,8 +55,14 @@ pub mod validate;
 pub mod wasm;
 
 pub use cost::{Usage, cost_for_usage};
+pub use decision::{
+    ChunkQaSummary, DecisionRequest, DecisionResponse, DecisionTransport,
+    HeuristicDecisionTransport, ImageClass, ImageSummary, QaVerdict, SectionClass, SectionSummary,
+};
 pub use error::{Error, Result};
+pub use executor::{StructuredExecutor, StructuredModelTransport};
 pub use model::*;
+pub use pages::{BookMetadataInput, PageImageRef, PageInput};
 pub use report::*;
 pub use transport::{CancelToken, HttpRequest, HttpResponse, Transport, TransportError};
 
@@ -65,6 +73,7 @@ use jiff::Timestamp;
 use crate::cache::ChunkCache;
 use crate::chunk::{Chunk, ChunkOptions};
 use crate::contract::{CONTRACT_VERSION, build_request};
+use crate::epub::clean::extract_document_images;
 use crate::epub::nav::Nav;
 use crate::epub::open::{Package, read_image, sha256_hex};
 use crate::executor::{ModelCall, ModelExecutor};
@@ -72,10 +81,11 @@ use crate::gateway::CallMeta;
 use crate::lines::BookLines;
 use crate::models::Model;
 use crate::parse::LineParser;
-use crate::run::{RunInput, run};
+use crate::run::{RunInput, run_with_decision};
 
-/// An opened EPUB: bytes plus everything derived from them without a model.
-/// Cheap to keep around; `read_image` reads the archive again on demand.
+/// An opened cookbook (EPUB archive or pre-extracted page stream): source
+/// metadata plus everything derived without a model. Cheap to keep around;
+/// `read_image` reads EPUB archive bytes on demand.
 pub struct Book {
     bytes: Vec<u8>,
     package: Package,
@@ -83,7 +93,9 @@ pub struct Book {
     nav: Nav,
     lines: BookLines,
     chunks: Vec<Chunk>,
+    chunking: ChunkOptions,
     cover: Option<ImageRef>,
+    page_images: Vec<PageImage>,
     open_stages: Vec<StageTiming>,
     #[cfg(feature = "native")]
     catalog_entries: Vec<catalog::Entry>,
@@ -91,9 +103,14 @@ pub struct Book {
 }
 
 impl Book {
-    /// Open, clean, read the contents, and chunk.
+    /// Open an EPUB, clean, read the contents, and chunk.
     pub fn open(bytes: Vec<u8>, label: impl Into<String>) -> Result<Book> {
         Self::open_with(bytes, label, &ChunkOptions::default())
+    }
+
+    /// Open an EPUB from its raw bytes. Equivalent to [`Book::open`].
+    pub fn open_epub(bytes: Vec<u8>, label: impl Into<String>) -> Result<Book> {
+        Self::open(bytes, label)
     }
 
     pub fn open_with(
@@ -118,6 +135,14 @@ impl Book {
         let nav = Nav::read(&bytes, &package);
         stage(Phase::Nav, &mut stages);
         let lines = BookLines::build(&docs, &nav);
+        let page_images: Vec<PageImage> = docs
+            .iter()
+            .map(|doc| PageImage {
+                page_index: doc.index,
+                doc_path: doc.path.clone(),
+                images: extract_document_images(&doc.xhtml, &doc.path),
+            })
+            .collect();
         stage(Phase::Clean, &mut stages);
         let chunks = chunk::chunk(&lines, chunking);
         stage(Phase::Chunk, &mut stages);
@@ -130,6 +155,7 @@ impl Book {
             subjects: package.subjects.clone(),
             spine_docs: docs.len(),
             lines: lines.len(),
+            layout: package.layout,
         };
         let cover = package.cover_ref();
         Ok(Book {
@@ -139,7 +165,92 @@ impl Book {
             nav,
             lines,
             chunks,
+            chunking: *chunking,
             cover,
+            page_images,
+            open_stages: stages,
+            #[cfg(feature = "native")]
+            catalog_entries: vec![],
+            catalog_id: None,
+        })
+    }
+
+    /// Open a pre-extracted page stream (such as a text-layer PDF extracted
+    /// via browser `pdf.js` or CLI `pdftotext`) into the exact same pipeline.
+    pub fn open_pages(pages: &[PageInput], metadata: BookMetadataInput) -> Result<Book> {
+        Self::open_pages_with(pages, metadata, &ChunkOptions::default())
+    }
+
+    pub fn open_pages_with(
+        pages: &[PageInput],
+        metadata: BookMetadataInput,
+        chunking: &ChunkOptions,
+    ) -> Result<Book> {
+        if pages.is_empty() {
+            return Err(Error::Config("no pages provided".into()));
+        }
+        let mut stages = Vec::new();
+        let mut mark = Timestamp::now();
+        let mut stage = |phase: Phase, stages: &mut Vec<StageTiming>| {
+            let now = Timestamp::now();
+            stages.push(StageTiming {
+                stage: phase,
+                ms: elapsed_ms(mark, now),
+            });
+            mark = now;
+        };
+        let sha256 = metadata
+            .sha256
+            .clone()
+            .filter(|s| s.len() >= 8)
+            .unwrap_or_else(|| pages::pages_sha256(pages, &metadata));
+        stage(Phase::Open, &mut stages);
+        let nav = Nav::default();
+        stage(Phase::Nav, &mut stages);
+        let (lines, page_images) = BookLines::build_from_pages(pages);
+        stage(Phase::Clean, &mut stages);
+        let chunks = chunk::chunk(&lines, chunking);
+        stage(Phase::Chunk, &mut stages);
+        let title = if metadata.title.is_empty() {
+            metadata.label.clone()
+        } else {
+            metadata.title.clone()
+        };
+        let cover = metadata.cover.map(|c| c.into_image_ref(None));
+        let package = Package {
+            version: "pages".to_string(),
+            title: title.clone(),
+            authors: metadata.authors.clone(),
+            identifiers: metadata.identifiers.clone(),
+            subjects: metadata.subjects.clone(),
+            manifest: Vec::new(),
+            spine: Vec::new(),
+            cover: None,
+            ncx: None,
+            nav: None,
+            layout: metadata.layout,
+        };
+        let source = BookSource {
+            label: metadata.label,
+            sha256,
+            title,
+            authors: metadata.authors,
+            identifiers: metadata.identifiers,
+            subjects: metadata.subjects,
+            spine_docs: pages.len(),
+            lines: lines.len(),
+            layout: metadata.layout,
+        };
+        Ok(Book {
+            bytes: Vec::new(),
+            package,
+            source,
+            nav,
+            lines,
+            chunks,
+            chunking: *chunking,
+            cover,
+            page_images,
             open_stages: stages,
             #[cfg(feature = "native")]
             catalog_entries: vec![],
@@ -149,6 +260,39 @@ impl Book {
 
     pub fn source(&self) -> &BookSource {
         &self.source
+    }
+
+    pub fn layout(&self) -> BookLayout {
+        self.source.layout
+    }
+
+    pub fn page_images(&self) -> &[PageImage] {
+        &self.page_images
+    }
+
+    pub fn section_summaries(&self) -> Vec<SectionSummary> {
+        decision::section_summaries(&self.lines)
+    }
+
+    /// Classify every spine document / page section using `decision`.
+    pub async fn triage_sections<D: DecisionTransport>(
+        &self,
+        decision: &D,
+        cancel: &CancelToken,
+    ) -> Vec<(usize, SectionClass)> {
+        let summaries = self.section_summaries();
+        let mut out = Vec::with_capacity(summaries.len());
+        for summary in summaries {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let class = match decision.classify_section(&summary, cancel).await {
+                Ok(c) => c,
+                Err(_) => decision::heuristic_classify_section(&summary),
+            };
+            out.push((summary.doc_index, class));
+        }
+        out
     }
 
     pub fn package(&self) -> &Package {
@@ -276,33 +420,113 @@ impl Book {
             .await
     }
 
+    /// Run extraction with an HTTP [`Transport`] and a pluggable
+    /// [`DecisionTransport`] (spine triage, image triage, and post-extraction QA).
+    pub async fn extract_with_decision<T: Transport, D: DecisionTransport, C: ChunkCache>(
+        &self,
+        options: &ExtractOptions,
+        transport: &T,
+        decision: &D,
+        cache: &C,
+        cancel: &CancelToken,
+        progress: impl FnMut(Progress) + report::MaybeSend,
+    ) -> Result<Extraction> {
+        self.extract_full(options, transport, Some(decision), cache, cancel, progress)
+            .await
+    }
+
+    /// Run extraction with a direct [`StructuredModelTransport`] and optional
+    /// [`DecisionTransport`].
+    pub async fn extract_structured<
+        T: StructuredModelTransport,
+        D: DecisionTransport,
+        C: ChunkCache,
+    >(
+        &self,
+        options: &ExtractOptions,
+        transport: T,
+        decision: Option<&D>,
+        cache: &C,
+        cancel: &CancelToken,
+        progress: impl FnMut(Progress) + report::MaybeSend,
+    ) -> Result<Extraction> {
+        let executor = StructuredExecutor(transport);
+        self.extract_full(options, &executor, decision, cache, cancel, progress)
+            .await
+    }
+
     pub async fn extract_with_executor<T: ModelExecutor, C: ChunkCache>(
         &self,
         options: &ExtractOptions,
         transport: &T,
         cache: &C,
         cancel: &CancelToken,
+        progress: impl FnMut(Progress) + report::MaybeSend,
+    ) -> Result<Extraction> {
+        self.extract_full::<T, HeuristicDecisionTransport, C>(
+            options, transport, None, cache, cancel, progress,
+        )
+        .await
+    }
+
+    /// Full pipeline entrypoint accepting any [`ModelExecutor`] and an optional
+    /// [`DecisionTransport`]. When `decision` is `Some`, spine triage, QA
+    /// gating, and image triage all run through it; when `decision` is `None`,
+    /// deterministic heuristics run only if `options.triage_sections` or
+    /// `options.triage_images` is enabled.
+    pub async fn extract_full<T: ModelExecutor, D: DecisionTransport, C: ChunkCache>(
+        &self,
+        options: &ExtractOptions,
+        transport: &T,
+        decision: Option<&D>,
+        cache: &C,
+        cancel: &CancelToken,
         mut progress: impl FnMut(Progress) + report::MaybeSend,
     ) -> Result<Extraction> {
         let started = Timestamp::now();
         let ladder = models::resolve_ladder(&options.ladder)?;
+        let mut stages = self.open_stages.clone();
+
+        // Optional spine/section triage before chunk extraction.
+        let active_chunks: Vec<Chunk> = if let Some(dec) = decision {
+            let triage_start = Timestamp::now();
+            let classes = self.triage_sections(dec, cancel).await;
+            stages.push(StageTiming {
+                stage: Phase::Triage,
+                ms: elapsed_ms(triage_start, Timestamp::now()),
+            });
+            decision::chunk_triaged_sections(&self.lines, &classes, &self.chunking)
+        } else if options.triage_sections {
+            let triage_start = Timestamp::now();
+            let classes = self
+                .triage_sections(&HeuristicDecisionTransport, cancel)
+                .await;
+            stages.push(StageTiming {
+                stage: Phase::Triage,
+                ms: elapsed_ms(triage_start, Timestamp::now()),
+            });
+            decision::chunk_triaged_sections(&self.lines, &classes, &self.chunking)
+        } else {
+            self.chunks.clone()
+        };
+
         let hits = self.cache_hits(&ladder, options, cache);
         let estimate = with_reasoning_assumptions(
-            eta::cold_estimate(&self.chunks, &ladder, options.concurrency, hits),
+            eta::cold_estimate(&active_chunks, &ladder, options.concurrency, hits),
             &ladder,
             options,
         );
         let input = RunInput {
             book: &self.lines,
             nav: &self.nav,
-            chunks: &self.chunks,
+            chunks: &active_chunks,
             ladder: ladder.clone(),
             options,
             started,
             catalog_hints: self.catalog_hints(),
         };
-        let output = run(&input, transport, cache, cancel, &mut progress).await;
-        let mut stages = self.open_stages.clone();
+        let output =
+            run_with_decision(&input, transport, decision, cache, cancel, &mut progress).await;
         let mut mark = Timestamp::now();
         stages.push(StageTiming {
             stage: Phase::Extract,
@@ -327,6 +551,12 @@ impl Book {
         });
         mark = now;
         let (edges, unresolved_refs) = refs::resolve(&mut chapters, &self.lines, orphan_photos);
+        if let Some(dec) = decision {
+            decision::filter_chapter_images(&mut chapters, dec, cancel).await;
+        } else if options.triage_images {
+            decision::filter_chapter_images(&mut chapters, &HeuristicDecisionTransport, cancel)
+                .await;
+        }
         let now = Timestamp::now();
         stages.push(StageTiming {
             stage: Phase::Refs,
@@ -456,7 +686,7 @@ mod typescript_tests {
         assert!(decl.contains("chapters: Array<Chapter>"), "{decl}");
         let line = super::IngredientLine::decl(&cfg);
         assert!(line.contains("parsed: Ingredient"), "{line}");
-        assert!(line.contains("ref: RecipeRef | null"), "{line}");
+        assert!(line.contains("refs: Array<RecipeRef>"), "{line}");
     }
 }
 

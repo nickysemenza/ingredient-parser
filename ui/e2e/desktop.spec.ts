@@ -13,7 +13,7 @@ interface FixtureItem {
   id: string;
   title: string;
   photos: unknown[];
-  sections?: { ingredients: { raw: string; ref: unknown }[]; steps: { text: string }[] }[];
+  sections?: { ingredients: { raw: string; refs: unknown[] }[]; steps: { text: string }[] }[];
 }
 const extraction = fixture.extraction;
 const bookTitle: string = extraction.cookbook.source.title;
@@ -177,7 +177,7 @@ test("a saved run: items, photos, inspector, references, source and diagnostics"
   await expect(page.getByLabel("Source lines")).toContainText(recipe.title);
   await page.getByRole("tab", { name: "Extracted" }).click();
 
-  const linked = items.find((i) => i.kind === "recipe" && i.sections?.some((s) => s.ingredients.some((l) => l.ref)));
+  const linked = items.find((i) => i.kind === "recipe" && i.sections?.some((s) => s.ingredients.some((l) => l.refs.length > 0)));
   if (linked) {
     await tree.getByRole("button", { name: new RegExp(linked.title) }).click();
     const chip = page.getByRole("article", { name: linked.title }).locator("button.rounded-full").first();

@@ -101,6 +101,7 @@ pub(crate) const DEFAULT_PREPARATION_ADJECTIVES: &[&str] = &[
     "warm",
     "lukewarm",
     "chilled",
+    "divided",
 ];
 
 /// Purpose phrases that get extracted into the modifier (e.g. "for garnish").
@@ -176,12 +177,8 @@ pub(crate) const MARINADE_SECTION_WORDS: &[&str] = &["marinade", "marinating", "
 /// `is_addon_unit` is an exact-match lookup with no plural normalization, so
 /// every plural form must be listed explicitly alongside its singular.
 pub(crate) const NON_STANDARD_UNITS: &[&str] = &[
-    "recipe",
-    "recipes",
     "packet",
     "packets",
-    "sticks",
-    "stick",
     "cloves",
     "clove",
     "bunch",
@@ -207,8 +204,6 @@ pub(crate) const NON_STANDARD_UNITS: &[&str] = &[
     "ribs",
     "sprig",
     "sprigs",
-    "pint",
-    "pints",
     "piece",
     "pieces",
     "disk",

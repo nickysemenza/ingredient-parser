@@ -6,7 +6,7 @@ use nom::{
 };
 
 use crate::fraction::{finite_double, fraction_number};
-use crate::parser::{Res, text_number, thousands_number};
+use crate::parser::{Res, decimal_comma_number, text_number, thousands_number};
 use crate::traced_parser;
 
 use super::{MeasurementMode, MeasurementParser};
@@ -51,20 +51,22 @@ impl<'a> MeasurementParser<'a> {
                     "number",
                     alt((
                         fraction_number,           // Parse fractions like "½" or "1/2"
-                        thousands_number,          // Parse "1,000" before double stops at the comma
+                        thousands_number,          // Parse "1,000" before decimal comma / double
+                        decimal_comma_number,      // Parse European decimals like "1,5"
                         double_no_trailing_period, // Parse decimals without eating trailing periods
                     )),
                 )
                 .parse(input)
             } else {
-                // Normal mode: try fraction, text number, or decimal
+                // Normal mode: try fraction, text number, thousands, decimal comma, or decimal
                 context(
                     "number",
                     alt((
-                        fraction_number,  // Parse fractions like "½" or "1/2"
-                        text_number,      // Parse text numbers like "one" or "a"
-                        thousands_number, // Parse "1,000" before double stops at the comma
-                        finite_double,    // Parse decimals like "2.5" (rejects inf/nan)
+                        fraction_number,      // Parse fractions like "½" or "1/2"
+                        text_number,          // Parse text numbers like "one" or "a"
+                        thousands_number,     // Parse "1,000" before decimal comma / double
+                        decimal_comma_number, // Parse European decimals like "1,5"
+                        finite_double,        // Parse decimals like "2.5" (rejects inf/nan)
                     )),
                 )
                 .parse(input)

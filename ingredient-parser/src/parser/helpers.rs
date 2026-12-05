@@ -7,7 +7,7 @@ use nom::{
     branch::alt,
     bytes::complete::{tag, tag_no_case, take_while_m_n, take_while1},
     character::complete::{alpha1, char},
-    combinator::{map_res, opt, recognize},
+    combinator::{opt, recognize},
     error::{ParseError, context},
     multi::{many0, many1},
 };
@@ -78,30 +78,98 @@ pub(crate) fn parse_amount_string(input: &str) -> Result<Measure, String> {
     Ok(Measure::new(unit_str, value))
 }
 
-/// Parse a number using fraction or decimal parsing
+/// Parse a number using fraction, thousands-separated, European decimal comma, or decimal parsing
 fn parse_number(input: &str) -> Res<&str, f64> {
     // Fraction first ("1/2", "1 ½"), then thousands-separated integers ("1,000"),
-    // then a plain decimal. thousands_number must come before the decimal parser,
-    // which would otherwise stop at the comma and parse "1,000" as just 1.
+    // then European decimal commas ("1,5"), then a plain decimal.
+    // thousands_number must come before decimal_comma_number so "1,000" -> 1000.0
+    // while "1,5" -> 1.5 and "0,125" -> 0.125.
     // finite_double (not raw `double`) so "inf"/"nan" never parse as amounts.
-    alt((fraction_number, thousands_number, finite_double)).parse(input)
+    alt((
+        fraction_number,
+        thousands_number,
+        decimal_comma_number,
+        finite_double,
+    ))
+    .parse(input)
 }
 
 /// Parse a number written with thousands separators, e.g. "1,000" or "1,000,000"
-/// (optionally with a decimal part). The comma must be followed by exactly three
-/// digits, so this never matches list commas like "flour, sifted" or a European
-/// decimal comma like "1,5".
+/// (optionally with a decimal part). The leading group starts with a non-zero
+/// digit (`1..=9`), every comma group has *exactly* three digits, and the last
+/// group must not be immediately followed by another digit — so "1,000" parses
+/// as `1000.0` while European decimal commas like "1,5" or "0,125" fall through
+/// to [`decimal_comma_number`].
 pub(crate) fn thousands_number(input: &str) -> Res<&str, f64> {
+    if !input
+        .as_bytes()
+        .first()
+        .is_some_and(|b| matches!(b, b'1'..=b'9'))
+    {
+        return Err(nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            nom::error::ErrorKind::Digit,
+        )));
+    }
     let is_digit = |c: char| c.is_ascii_digit();
-    map_res(
-        recognize((
-            take_while_m_n(1, 3, is_digit),
-            many1((char(','), take_while_m_n(3, 3, is_digit))),
-            opt((char('.'), take_while1(is_digit))),
-        )),
-        |s: &str| s.replace(',', "").parse::<f64>(),
-    )
-    .parse(input)
+    let (rest, matched) = recognize((
+        take_while_m_n(1, 3, is_digit),
+        many1((char(','), take_while_m_n(3, 3, is_digit))),
+        opt((char('.'), take_while1(is_digit))),
+    ))
+    .parse(input)?;
+    // Reject if another digit immediately follows (e.g. "1,2345").
+    if rest.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return Err(nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            nom::error::ErrorKind::Verify,
+        )));
+    }
+    let val = matched.replace(',', "").parse::<f64>().map_err(|_| {
+        nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            nom::error::ErrorKind::Float,
+        ))
+    })?;
+    if !val.is_finite() {
+        return Err(nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            nom::error::ErrorKind::Float,
+        )));
+    }
+    Ok((rest, val))
+}
+
+/// Parse a European decimal-comma number such as `"1,5"`, `"0,25"`, or `"0,125"`.
+///
+/// Must be tried *after* [`thousands_number`] so English `"1,000"` still parses
+/// as `1000.0`. Requires at least one digit immediately before and after the
+/// comma with no intervening whitespace (so list commas like `"1, 2"` are never
+/// matched).
+pub(crate) fn decimal_comma_number(input: &str) -> Res<&str, f64> {
+    let is_digit = |c: char| c.is_ascii_digit();
+    let (rest, matched) =
+        recognize((take_while1(is_digit), char(','), take_while1(is_digit))).parse(input)?;
+    // Do not match a second comma followed by digits (malformed multi-comma).
+    if rest.starts_with(',') && rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+        return Err(nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            nom::error::ErrorKind::Verify,
+        )));
+    }
+    let val = matched.replace(',', ".").parse::<f64>().map_err(|_| {
+        nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            nom::error::ErrorKind::Float,
+        ))
+    })?;
+    if !val.is_finite() {
+        return Err(nom::Err::Error(VerboseError::from_error_kind(
+            input,
+            nom::error::ErrorKind::Float,
+        )));
+    }
+    Ok((rest, val))
 }
 
 /// Parse unit/amount text including degrees and quotes.

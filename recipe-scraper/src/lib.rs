@@ -2,27 +2,30 @@
 //! a recipe web page's raw HTML.
 //!
 //! Sits between `recipe-scraper-fetcher` (network fetch) and `ingredient`
-//! (per-line parsing) in the workspace: [`scrape`] tries schema.org LD+JSON
-//! first, then falls back to site-specific HTML scraping (ChefSteps, Jetpack
-//! recipe markup) when a page has no usable LD+JSON. [`parse_sections`] runs
-//! each scraped ingredient line through `ingredient`'s parser.
-//!
-//! Public re-exports such as `parse_yield_string` are used by external callers;
-//! preserve their visibility even when no workspace caller needs them.
+//! (per-line parsing) in the workspace: [`scrape`] tries tolerant schema.org
+//! JSON-LD tree walking first (enriching flattened ingredient lists with DOM
+//! group headings when WPRM/Tasty/Mediavine markup is present), then falls back
+//! to structured HTML extractors (WP Recipe Maker, Tasty Recipes, Mediavine
+//! Create, Jetpack, schema.org Microdata, Next.js `__NEXT_DATA__`, and
+//! ChefSteps). [`extract_readable_markdown`] strips page chrome into compact
+//! Markdown for downstream LLM extraction on non-schema pages.
+//! [`parse_sections`] runs each scraped ingredient line through `ingredient`'s
+//! v2 parser.
 
 use chefsteps::parse_chefsteps;
-use html::scrape_from_html;
+use html::{enrich_sections_from_dom, scrape_from_html};
 use html_escape::decode_html_entities;
-use ld_json::extract_ld;
+use ld_json::{extract_ld, scrape_from_ld_blocks};
 // Public entrypoint for callers parsing yields without scraping a page.
 pub use ld_json::parse_yield_string;
+pub use markdown::extract_readable_markdown;
 use scraper::Html;
 
 use serde::{Deserialize, Serialize};
 mod chefsteps;
 mod html;
 pub mod ld_json;
-mod ld_schema;
+pub mod markdown;
 use thiserror::Error;
 use tracing::info;
 
@@ -39,11 +42,14 @@ pub enum ScrapeError {
     #[error("could not parse `{0}`")]
     Parse(String),
 }
+
 // The plain recipe data shapes (yield, times, section) live in the deps-light
 // `recipe-types` crate so the JSON contract can be depended on without the
 // scraper/parser. Re-exported here so existing `recipe_scraper::RecipeSection`
 // (etc.) paths and the workspace-wide "one shape" guarantee are unchanged.
-pub use recipe_types::{RecipeSection, RecipeTimes, RecipeYield};
+pub use recipe_types::{
+    RecipeSection, RecipeTimes, RecipeYield, ServingsRange, YieldAmount, YieldUnitKind,
+};
 
 pub use recipe_parsing::{ParsedRecipe, ParsedSection, parse_sections};
 
@@ -58,8 +64,6 @@ pub use recipe_parsing::{ParsedRecipe, ParsedSection, parse_sections};
 /// `Option<String>`. Flattening would emit a redundant `title` key and collide on
 /// `recipe_yield`, changing the public JSON contract. The `drift_guard` test below
 /// fails loudly if any of the five mirrored fields ever diverge from `RecipeMeta`.
-/// `recipe_yield`/`servings`/`image` are the web-only structured extras. `Default`
-/// lets the non-LD-JSON scrapers omit the metadata fields via struct-update syntax.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Default)]
 pub struct ScrapedRecipe {
     /// Recipe components; most recipes have a single unnamed section.
@@ -67,20 +71,29 @@ pub struct ScrapedRecipe {
     pub name: String,
     pub url: String,
     pub image: Option<String>,
-    /// Parsed yield (e.g., value=12, unit="pancakes")
+    /// Parsed v2 yield (e.g., `"Makes 12 pancakes"`, `"Serves 4-6"`).
     pub recipe_yield: Option<RecipeYield>,
-    /// Servings as integer (extracted from yield if unit is "serving(s)")
+    /// Minimum servings count as integer (extracted from `recipe_yield.servings`).
     pub servings: Option<u32>,
     /// Headnote / intro blurb (schema.org `description`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Prep/cook/total times (humanized from JSON-LD ISO-8601 durations).
+    /// Prep/cook/total times (humanized from ISO-8601 or readable durations).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub times: Option<RecipeTimes>,
     /// Dish category (schema.org `recipeCategory`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
-    /// Tips / do-ahead notes (best-effort: a "Notes"/"Tips" instruction section).
+    /// Cuisine (schema.org `recipeCuisine`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuisine: Option<String>,
+    /// Keywords / tags (schema.org `keywords`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    /// Recipe author (schema.org `author`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Tips / do-ahead notes (best-effort: a "Notes"/"Tips" instruction section or DOM notes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// Special equipment (best-effort: schema.org HowTo `tool`).
@@ -112,13 +125,6 @@ impl ScrapedRecipe {
     /// Normalize scraped text in place: decode HTML entities across every
     /// user-facing field, and collapse the non-breaking spaces / newlines in the
     /// ingredient & instruction lines the line parser consumes.
-    ///
-    /// JSON-LD extracted via `inner_html()` preserves entities literally and can
-    /// be single- OR double-encoded — a page's `&#39;` round-trips through
-    /// scrape/store as the literal `&amp;#39;` — so entities are decoded
-    /// repeatedly until stable (see [`decode_entities`]). Idempotent on
-    /// already-clean text, so running it twice (the ld+json path and the
-    /// `scrape` post-pass both call it) or on hand-clean pages is a no-op.
     pub(crate) fn clean_text(&mut self) {
         self.name = decode_entities(&self.name);
         if let Some(d) = self.description.take() {
@@ -126,6 +132,15 @@ impl ScrapedRecipe {
         }
         if let Some(c) = self.category.take() {
             self.category = Some(decode_entities(&c));
+        }
+        if let Some(c) = self.cuisine.take() {
+            self.cuisine = Some(decode_entities(&c));
+        }
+        if let Some(a) = self.author.take() {
+            self.author = Some(decode_entities(&a));
+        }
+        for kw in &mut self.keywords {
+            *kw = decode_entities(kw);
         }
         for note in &mut self.notes {
             *note = decode_entities(note);
@@ -146,9 +161,6 @@ impl ScrapedRecipe {
         }
     }
 }
-// inspiration
-// https://github.com/pombadev/sunny/blob/main/src/lib/spider.rs
-// https://github.com/megametres/recettes-api/blob/dev/src/html_parser/mod.rs
 
 /// Whether `raw_url`'s host is `domain` or a subdomain of it. Parses the URL
 /// properly (via the `url` crate) so a substring `contains` check can't misroute
@@ -171,23 +183,20 @@ pub fn scrape(body: &str, url: &str) -> Result<ScrapedRecipe, ScrapeError> {
     }
     let dom = Html::parse_document(body);
 
-    // Prefer LD+JSON, but fall back to HTML scraping on *any* LD failure —
-    // missing, malformed/undeserializable, or present-but-no-recipe — rather
-    // than erroring out. Previously only the "no ld+json at all" case degraded.
+    // Prefer LD+JSON, enriching flattened ingredient lists with DOM group
+    // headings (WPRM / Tasty / Mediavine) when available. Fall back to
+    // structured HTML extractors on *any* LD+JSON failure.
     let from_ld = match extract_ld(&dom) {
-        Ok(ld_schemas) => {
-            let items = ld_schemas.len();
-            ld_schemas
-                .into_iter()
-                .find_map(|ld| ld_json::scrape_from_ld_json(ld.as_str(), url).ok())
-                .ok_or_else(|| ScrapeError::LDJSONMissingRecipe(url.to_string(), items))
-        }
+        Ok(ld_blocks) => scrape_from_ld_blocks(&ld_blocks, url).map(|mut recipe| {
+            enrich_sections_from_dom(&dom, &mut recipe);
+            recipe
+        }),
         Err(e) => Err(e),
     };
 
     let res = from_ld.or_else(|ld_err| {
         info!("ld+json scrape failed ({ld_err}); falling back to HTML");
-        scrape_from_html(dom, url)
+        scrape_from_html(&dom, url)
     });
 
     res.map(|mut r| {
@@ -226,12 +235,7 @@ mod tests {
     use recipe_types::RecipeMeta;
 
     /// Drift guard for the five `RecipeMeta`-mirrored fields on [`ScrapedRecipe`]
-    /// (`description`, `times`, `category`, `notes`, `equipment`). These are kept
-    /// inline rather than `#[serde(flatten)] meta: RecipeMeta` because the web
-    /// shape diverges on `name`/`recipe_yield` (see the `ScrapedRecipe` doc). This
-    /// test round-trips a `RecipeMeta` JSON carrying those five fields through
-    /// `ScrapedRecipe` deserialization: if `RecipeMeta` ever renames or retypes one
-    /// of them, the field stops deserializing into `ScrapedRecipe` and this fails.
+    /// (`description`, `times`, `category`, `notes`, `equipment`).
     #[test]
     fn scraped_recipe_mirrors_recipe_meta_fields() {
         let meta = RecipeMeta {
@@ -249,18 +253,10 @@ mod tests {
             page: None,
         };
 
-        // The five shared fields must deserialize from a RecipeMeta JSON object
-        // into a ScrapedRecipe by the SAME keys/types. `title` and `recipe_yield`
-        // intentionally DON'T map (the divergence that blocks a flatten): `title`
-        // has no ScrapedRecipe counterpart (`name` differs), and `recipe_yield` is
-        // a structured type here vs RecipeMeta's `String` — keeping it in the JSON
-        // would even fail to deserialize. We strip those two before round-tripping
-        // so this test asserts exactly the contract that the five fields share.
         let mut meta_json = serde_json::to_value(&meta).unwrap();
         let obj = meta_json.as_object_mut().unwrap();
         obj.remove("title");
         obj.remove("recipe_yield");
-        // ScrapedRecipe requires the structural fields RecipeMeta lacks.
         obj.insert("sections".to_string(), serde_json::json!([]));
         obj.insert("name".to_string(), serde_json::json!(""));
         obj.insert("url".to_string(), serde_json::json!(""));

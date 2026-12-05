@@ -65,11 +65,53 @@ where
     deserializer.deserialize_any(LenientVec(PhantomData))
 }
 
-/// Structured yield from a recipe (e.g., "12 pancakes").
+/// Semantic category of a [`YieldAmount`] unit.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[serde(rename_all = "snake_case")]
+pub enum YieldUnitKind {
+    Serving,
+    Count,
+    Weight,
+    Volume,
+    Batch,
+    Other,
+}
+
+/// One equivalent yield measurement (e.g. `12 pancake`, `2 cup`, `480 g`, `4-6 serving`).
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
-pub struct RecipeYield {
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+pub struct YieldAmount {
     pub value: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper_value: Option<f64>,
     pub unit: String,
+    pub unit_kind: YieldUnitKind,
+}
+
+/// Integer servings count or range (e.g. `"Serves 4-6"` -> `min: 4, max: Some(6)`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+pub struct ServingsRange {
+    pub min: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+}
+
+/// Structured v2 yield from a recipe (e.g., `"Makes 12 pancakes"`, `"Serves 4-6"`,
+/// `"Makes 2 cups (480 g), serves 8"`).
+#[derive(Debug, Default, Deserialize, Serialize, Clone, PartialEq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+pub struct RecipeYield {
+    pub raw: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub equivalents: Vec<YieldAmount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub servings: Option<ServingsRange>,
 }
 
 /// Printed times. Any field may be absent. Shared workspace-wide: the web scraper

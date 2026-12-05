@@ -5,17 +5,23 @@
   "wok-04": [],
   "wok-05": [],
   "wok-06": [],
-  "wok-07": [],
+  "wok-07": [
+    "amounts"
+  ],
   "wok-08": [],
   "wok-09": [],
   "wok-10": [],
   "wok-11": [],
   "wok-12": [],
   "wok-13": [],
-  "wok-14": [],
+  "wok-14": [
+    "name"
+  ],
   "wok-15": [],
   "wok-16": [],
-  "wok-17": [],
+  "wok-17": [
+    "name"
+  ],
   "wok-18": [],
   "wok-19": [],
   "wok-20": [],
@@ -36,7 +42,9 @@
   "wok-35": [],
   "wok-36": [],
   "wok-37": [],
-  "wok-38": [],
+  "wok-38": [
+    "name"
+  ],
   "wok-39": [],
   "wok-40": [],
   "wok-41": [],
@@ -52,7 +60,9 @@
   "arabiyya-01": [],
   "arabiyya-02": [],
   "arabiyya-03": [],
-  "arabiyya-04": [],
+  "arabiyya-04": [
+    "name"
+  ],
   "arabiyya-05": [],
   "arabiyya-06": [],
   "arabiyya-07": [],
@@ -62,7 +72,9 @@
   "arabiyya-11": [],
   "arabiyya-12": [],
   "arabiyya-13": [],
-  "arabiyya-14": [],
+  "arabiyya-14": [
+    "name"
+  ],
   "arabiyya-15": [],
   "arabiyya-16": [],
   "arabiyya-17": [],
@@ -110,7 +122,9 @@
   "charred-06": [],
   "charred-07": [],
   "charred-08": [],
-  "charred-09": [],
+  "charred-09": [
+    "amounts"
+  ],
   "charred-10": [],
   "charred-11": [],
   "charred-12": [],
@@ -165,7 +179,9 @@
   "home-kitchen-02": [],
   "home-kitchen-03": [],
   "home-kitchen-04": [],
-  "home-kitchen-05": [],
+  "home-kitchen-05": [
+    "amounts"
+  ],
   "home-kitchen-06": [],
   "home-kitchen-07": [],
   "home-kitchen-08": [],
@@ -184,7 +200,9 @@
   "home-kitchen-21": [],
   "home-kitchen-22": [],
   "home-kitchen-23": [],
-  "home-kitchen-24": [],
+  "home-kitchen-24": [
+    "name"
+  ],
   "home-kitchen-25": [],
   "home-kitchen-26": [],
   "home-kitchen-27": [],
@@ -203,10 +221,14 @@
   "home-kitchen-40": [],
   "home-kitchen-41": [],
   "home-kitchen-42": [],
-  "home-kitchen-43": [],
+  "home-kitchen-43": [
+    "name"
+  ],
   "home-kitchen-44": [],
   "home-kitchen-45": [],
-  "home-kitchen-46": [],
+  "home-kitchen-46": [
+    "name"
+  ],
   "home-kitchen-47": [],
   "home-kitchen-48": [],
   "home-kitchen-49": [],
@@ -245,7 +267,9 @@
   "bakers-companion-32": [],
   "bakers-companion-33": [],
   "bakers-companion-34": [],
-  "bakers-companion-35": [],
+  "bakers-companion-35": [
+    "name"
+  ],
   "bakers-companion-36": [],
   "bakers-companion-37": [],
   "bakers-companion-38": [],
@@ -263,7 +287,9 @@
   "bakers-companion-50": [],
   "nopalito-01": [],
   "nopalito-02": [],
-  "nopalito-03": [],
+  "nopalito-03": [
+    "name"
+  ],
   "nopalito-04": [],
   "nopalito-05": [],
   "nopalito-06": [],
@@ -276,7 +302,9 @@
   "nopalito-13": [],
   "nopalito-14": [],
   "nopalito-15": [],
-  "nopalito-16": [],
+  "nopalito-16": [
+    "amounts"
+  ],
   "nopalito-17": [],
   "nopalito-18": [],
   "nopalito-19": [],
@@ -295,7 +323,9 @@
   "nopalito-32": [],
   "nopalito-33": [],
   "nopalito-34": [],
-  "nopalito-35": [],
+  "nopalito-35": [
+    "name"
+  ],
   "nopalito-36": [],
   "nopalito-37": [],
   "nopalito-38": [],
@@ -311,11 +341,17 @@
   "nopalito-48": [],
   "nopalito-49": [],
   "nopalito-50": [],
-  "rintaro-01": [],
-  "rintaro-02": [],
+  "rintaro-01": [
+    "name"
+  ],
+  "rintaro-02": [
+    "name"
+  ],
   "rintaro-03": [],
   "rintaro-04": [],
-  "rintaro-05": [],
+  "rintaro-05": [
+    "name"
+  ],
   "rintaro-06": [],
   "rintaro-07": [],
   "rintaro-08": [
@@ -348,7 +384,9 @@
   "rintaro-29": [],
   "rintaro-30": [],
   "rintaro-31": [],
-  "rintaro-32": [],
+  "rintaro-32": [
+    "name"
+  ],
   "rintaro-33": [],
   "rintaro-34": [],
   "rintaro-35": [],
@@ -423,10 +461,16 @@
   "dining-in-01": [],
   "dining-in-02": [],
   "dining-in-03": [],
-  "dining-in-04": [],
-  "dining-in-05": [],
+  "dining-in-04": [
+    "name"
+  ],
+  "dining-in-05": [
+    "name"
+  ],
   "dining-in-06": [],
-  "dining-in-07": [],
+  "dining-in-07": [
+    "name"
+  ],
   "dining-in-08": [],
   "dining-in-09": [],
   "dining-in-10": [],
@@ -435,7 +479,9 @@
   "dining-in-13": [],
   "dining-in-14": [],
   "dining-in-15": [],
-  "dining-in-16": [],
+  "dining-in-16": [
+    "name"
+  ],
   "dining-in-17": [],
   "dining-in-18": [],
   "dining-in-19": [],
@@ -467,7 +513,9 @@
   "dining-in-42": [],
   "dining-in-43": [],
   "dining-in-44": [],
-  "dining-in-45": [],
+  "dining-in-45": [
+    "name"
+  ],
   "dining-in-46": [],
   "dining-in-47": [],
   "dining-in-48": [],
@@ -525,7 +573,9 @@
   "six-seasons-47": [],
   "six-seasons-48": [],
   "six-seasons-49": [],
-  "six-seasons-50": [],
+  "six-seasons-50": [
+    "name"
+  ],
   "baking-republique-01": [
     "modifier"
   ],
@@ -706,7 +756,9 @@
     "modifier",
     "name"
   ],
-  "bangkok-22": [],
+  "bangkok-22": [
+    "name"
+  ],
   "bangkok-23": [
     "amounts",
     "name"

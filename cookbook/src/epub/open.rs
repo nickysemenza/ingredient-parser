@@ -23,7 +23,7 @@ fn xml_options<'input>() -> roxmltree::ParsingOptions<'input> {
 }
 
 use crate::error::{Error, Result};
-use crate::model::ImageRef;
+use crate::model::{BookLayout, ImageRef};
 
 /// One content document from the spine, decoded.
 #[derive(Debug, Clone)]
@@ -62,6 +62,8 @@ pub struct Package {
     pub ncx: Option<ManifestItem>,
     /// EPUB 3 `nav.xhtml`, when the book has one.
     pub nav: Option<ManifestItem>,
+    /// Reflowable vs fixed-layout (`rendition:layout` = `pre-paginated`).
+    pub layout: BookLayout,
 }
 
 impl Package {
@@ -238,6 +240,7 @@ fn parse_opf(opf_path: &str, xml: &str) -> Result<Package> {
     let mut identifiers = Vec::new();
     let mut subjects = Vec::new();
     let mut cover_meta_id: Option<String> = None;
+    let mut layout = BookLayout::Reflowable;
     if let Some(metadata) = root.children().find(|n| n.has_tag_name("metadata")) {
         for node in metadata.children().filter(|n| n.is_element()) {
             let value = node.text().map(str::trim).unwrap_or("").to_string();
@@ -248,6 +251,20 @@ fn parse_opf(opf_path: &str, xml: &str) -> Result<Package> {
                 "subject" if !value.is_empty() => subjects.push(value),
                 "meta" if node.attribute("name") == Some("cover") => {
                     cover_meta_id = node.attribute("content").map(str::to_string);
+                }
+                "meta"
+                    if node.attribute("property") == Some("rendition:layout")
+                        && value.eq_ignore_ascii_case("pre-paginated") =>
+                {
+                    layout = BookLayout::FixedLayout;
+                }
+                "meta"
+                    if node.attribute("name") == Some("fixed-layout")
+                        && node
+                            .attribute("content")
+                            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true")) =>
+                {
+                    layout = BookLayout::FixedLayout;
                 }
                 _ => {}
             }
@@ -280,10 +297,28 @@ fn parse_opf(opf_path: &str, xml: &str) -> Result<Package> {
         .children()
         .find(|n| n.has_tag_name("spine"))
         .ok_or_else(|| Error::NotAnEpub("package has no spine".into()))?;
-    let spine: Vec<ManifestItem> = spine_node
+    let spine_itemrefs: Vec<_> = spine_node
         .children()
         .filter(|n| n.has_tag_name("itemref"))
         .filter(|n| n.attribute("linear") != Some("no"))
+        .collect();
+    if layout == BookLayout::Reflowable && !spine_itemrefs.is_empty() {
+        let pre_paginated = spine_itemrefs
+            .iter()
+            .filter(|n| {
+                n.attribute("properties").is_some_and(|props| {
+                    props
+                        .split_whitespace()
+                        .any(|p| p.eq_ignore_ascii_case("rendition:layout-pre-paginated"))
+                })
+            })
+            .count();
+        if pre_paginated * 2 > spine_itemrefs.len() {
+            layout = BookLayout::FixedLayout;
+        }
+    }
+    let spine: Vec<ManifestItem> = spine_itemrefs
+        .into_iter()
         .filter_map(|n| by_id(n.attribute("idref")?))
         .filter(is_content_doc)
         .collect();
@@ -319,6 +354,7 @@ fn parse_opf(opf_path: &str, xml: &str) -> Result<Package> {
         cover,
         ncx,
         nav,
+        layout,
     })
 }
 
@@ -561,5 +597,33 @@ mod tests {
         std::io::Write::write_all(&mut archive, b"hi").unwrap();
         let bytes = archive.finish().unwrap().into_inner();
         assert!(matches!(Package::parse(&bytes), Err(Error::NotAnEpub(_))));
+    }
+
+    #[test]
+    fn detects_fixed_layout_epub() {
+        let fxl_opf = "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">\
+<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+<dc:title>Fixed Layout Book</dc:title>\
+<meta property=\"rendition:layout\">pre-paginated</meta>\
+</metadata>\
+<manifest><item id=\"p1\" href=\"p1.xhtml\" media-type=\"application/xhtml+xml\"/>\
+<item id=\"img1\" href=\"images/p1.jpg\" media-type=\"image/jpeg\"/></manifest>\
+<spine><itemref idref=\"p1\"/></spine></package>";
+        let bytes = mini_epub(
+            fxl_opf,
+            &[
+                (
+                    "OEBPS/p1.xhtml",
+                    "<html><body><svg><image href=\"images/p1.jpg\"/></svg></body></html>",
+                ),
+                ("OEBPS/images/p1.jpg", "jpg"),
+            ],
+        );
+        let package = Package::parse(&bytes).unwrap();
+        assert_eq!(package.layout, BookLayout::FixedLayout);
+        let book = crate::Book::open_epub(bytes, "fxl").unwrap();
+        assert_eq!(book.layout(), BookLayout::FixedLayout);
+        assert_eq!(book.page_images().len(), 1);
+        assert_eq!(book.page_images()[0].images[0].path, "OEBPS/images/p1.jpg");
     }
 }

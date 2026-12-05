@@ -34,6 +34,7 @@ use std::collections::HashSet;
 use nom::{Parser, branch::alt, bytes::complete::tag, error::context, multi::separated_list1};
 
 use crate::parser::Res;
+use crate::quantity::AmountExpr;
 use crate::traced_parser;
 use crate::unit::Measure;
 
@@ -119,87 +120,104 @@ impl<'a> MeasurementParser<'a> {
         .parse(input)
     }
 
-    /// Parse a list of measurements with different separators
-    ///
-    /// This handles formats like:
-    /// - "2 cups; 1 tbsp"
-    /// - "120 grams / 1 cup"
-    /// - "150 grams | 1 cup" (Bouchon format: metric | volume)
-    /// - "1 tsp, 2 tbsp"
+    /// Parse a list of structured [`AmountExpr`] equivalents separated by
+    /// `/`, `|`, `;`, `, `, `×`, or whitespace.
     #[tracing::instrument(name = "many_amount", level = "trace", skip_all)]
-    pub fn parse_measurement_list<'b>(&self, input: &'b str) -> Res<&'b str, Vec<Measure>> {
-        // Define the separators between measurements
+    pub(crate) fn parse_amount_expr_list<'b>(
+        &self,
+        input: &'b str,
+    ) -> Res<&'b str, Vec<AmountExpr>> {
         let amount_separators = alt((
-            tag("; "),  // semicolon with space
-            tag(" / "), // slash with spaces
-            tag(" /"),  // slash, space before only ("175 grams /1¾ cups")
-            tag("/ "),  // slash, space after only
-            tag(" | "), // pipe with spaces (Bouchon format: metric | volume)
-            tag(" × "), // multiplication sign with spaces (UK format: "1 × 400g tin")
-            tag("× "),  // multiplication sign when leading space was consumed
-            tag("/"),   // bare slash
-            tag(", "),  // comma with space
-            tag(" "),   // just a space
+            tag("; "),
+            tag(" / "),
+            tag(" /"),
+            tag("/ "),
+            tag(" | "),
+            tag(" × "),
+            tag("× "),
+            tag("/"),
+            tag(", "),
+            tag(" "),
         ));
 
-        // Define the different types of measurements we can parse
         let amount_parsers = alt((
-            // "1 cup plus 2 tbsp" -> sums compatible measures (else keeps both)
-            |input| self.parse_plus_expression(input),
-            // Cross-unit range "2 tsp to 2 tbsp" -> [2 tsp, 2 tbsp] (two amounts,
-            // since differing units can't fold into one range Measure). Must come
-            // before the same-unit range parser, which would otherwise swallow the
-            // first unit and drop the second.
-            |input| self.parse_cross_unit_range(input),
-            // Range with units on both sides: "2-3 cups" or "1 to 2 tbsp"
+            // "1 cup plus 2 tbsp" -> one additive AmountExpr with 2+ terms
+            |input| {
+                self.parse_plus_amount_expr(input)
+                    .map(|(next, expr)| (next, vec![expr]))
+            },
+            // Cross-unit range "2 tsp to 2 tbsp" -> [2 tsp, 2 tbsp]
+            |input| {
+                self.parse_cross_unit_range(input).map(|(next, measures)| {
+                    (next, measures.into_iter().map(AmountExpr::single).collect())
+                })
+            },
+            // Same-unit range: "2-3 cups" or "1 to 2 tbsp"
             |input| {
                 self.parse_range_with_units(input)
                     .map(|(next, opt_measure)| {
-                        (next, opt_measure.map_or_else(Vec::new, |m| vec![m]))
+                        (
+                            next,
+                            opt_measure.map_or_else(Vec::new, |m| vec![AmountExpr::single(m)]),
+                        )
                     })
             },
-            // "1 (1-ounce) piece" -> [1 piece, 1 oz] (hoist hyphenated size)
-            |input| self.parse_count_with_parenthetical_size(input),
-            // Parenthesized amounts like "(1 cup)"
-            |input| self.parse_parenthesized_amounts(input),
-            // Basic measurement like "2 cups"
+            // "2 (14.5 oz) cans" -> [AmountExpr::with_per_unit(2 can, 14.5 oz)]
+            |input| self.parse_count_with_parenthetical_size_expr(input),
+            // Parenthesized equivalents like "(1 cup)"
+            |input| self.parse_parenthesized_amount_exprs(input),
+            // Single measurement like "2 cups"
             |input| {
                 self.parse_single_measurement(input)
-                    .map(|(next, measure)| (next, vec![measure]))
+                    .map(|(next, measure)| (next, vec![AmountExpr::single(measure)]))
             },
-            // Just a unit with implicit quantity of 1, like "cup"
+            // Implicit count of 1 on an addon unit, like "pinch of salt"
             |input| {
                 self.parse_unit_only(input)
-                    .map(|(next, measure)| (next, vec![measure]))
+                    .map(|(next, measure)| (next, vec![AmountExpr::single(measure)]))
             },
         ));
 
         traced_parser!(
             "measurement_list",
             input,
-            // Parse a list of measurements separated by the defined separators
             context(
                 "measurement_list",
                 separated_list1(amount_separators, amount_parsers),
             )
             .parse(input)
-            .map(|(next_input, measures_list)| {
-                // Flatten nested Vec<Vec<Measure>> into Vec<Measure>
+            .map(|(next_input, expr_lists)| {
                 (
                     next_input,
-                    measures_list
+                    expr_lists
                         .into_iter()
                         .flatten()
-                        .collect::<Vec<Measure>>(),
+                        .collect::<Vec<AmountExpr>>(),
                 )
             }),
-            |measures: &Vec<Measure>| measures
+            |exprs: &Vec<AmountExpr>| exprs
                 .iter()
-                .map(|m| m.to_string())
+                .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(", "),
             "no measurements found"
         )
+    }
+
+    /// Parse a list of measurements, flattening structured [`AmountExpr`]s into
+    /// their resolved effective [`Measure`]s.
+    pub fn parse_measurement_list<'b>(&self, input: &'b str) -> Res<&'b str, Vec<Measure>> {
+        self.parse_amount_expr_list(input).map(|(rest, exprs)| {
+            let mut out = Vec::new();
+            for expr in exprs {
+                for m in expr.effective_measures() {
+                    if !out.contains(&m) {
+                        out.push(m);
+                    }
+                }
+            }
+            (rest, out)
+        })
     }
 }
 

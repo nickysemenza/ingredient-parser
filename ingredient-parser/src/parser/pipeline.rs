@@ -32,19 +32,26 @@ impl IngredientParser {
         let cleaned = normalized.as_ref();
         let (mut ingredient, fell_back, ownership) =
             self.parse_normalized_ingredient_inner(cleaned);
+        ingredient.raw = input.to_string();
+        let display_name = ingredient.display_name();
         ingredient.usage = classify_usage(
-            &ingredient.name,
+            &display_name,
             ingredient.modifier.as_deref(),
             Some(cleaned),
             None,
         );
-        ingredient.parse_notes =
-            crate::ParseNotes::derive(&ingredient, fell_back, ownership.unresolved_quantity);
+        ingredient.parse_notes = crate::ParseNotes::derive(
+            &ingredient,
+            fell_back,
+            ownership.unresolved_quantity,
+            ownership.has_alternative_modifier,
+        );
 
+        let preview = ingredient.primary_name().to_string();
         if record_trace {
-            trace::trace_exit_success(0, &ingredient.name);
+            trace::trace_exit_success(0, &preview);
         }
-        let stages = record_stages.then(|| trace::finish_stage_recording(&ingredient.name));
+        let stages = record_stages.then(|| trace::finish_stage_recording(&preview));
         let trace = record_trace.then(|| {
             let mut parsed_trace = trace::disable_tracing(input);
             if let Some(report) = stages.clone() {
@@ -79,10 +86,13 @@ impl IngredientParser {
                 let ownership = Ownership {
                     spans: parsed.ownership(),
                     unresolved_quantity: parsed.unresolved_quantity,
+                    has_alternative_modifier: parsed.has_alternative_modifier(),
                 };
-                let ingredient: Ingredient = parsed.into();
+                let ingredient: Ingredient = parsed.into_ingredient(&self.units);
                 if trace::is_diagnostics_enabled() {
-                    trace::record_grammar(trace::GrammarOutcome::Parsed(ingredient.name.clone()));
+                    trace::record_grammar(trace::GrammarOutcome::Parsed(
+                        ingredient.primary_name().to_string(),
+                    ));
                 }
                 return (ingredient, false, ownership);
             }
@@ -96,6 +106,7 @@ impl IngredientParser {
             Ownership {
                 spans: vec![(0..input.len(), Field::Name)],
                 unresolved_quantity: false,
+                has_alternative_modifier: false,
             },
         )
     }
@@ -161,6 +172,7 @@ impl IngredientParser {
 
 struct Ownership {
     unresolved_quantity: bool,
+    has_alternative_modifier: bool,
     spans: Vec<(std::ops::Range<usize>, Field)>,
 }
 
@@ -230,7 +242,23 @@ fn spans_from_labels(
 
 /// A name-only ingredient for a line the grammar could not parse.
 fn fallback_ingredient(input: &str) -> Ingredient {
-    Ingredient::from_parser_parts(input.trim(), vec![], None, false)
+    Ingredient {
+        parser_version: crate::PARSER_VERSION.to_string(),
+        raw: String::new(),
+        items: vec![crate::canonical::IngredientItem::from_surface(
+            input.trim(),
+            Vec::new(),
+            None,
+        )],
+        items_relation: crate::canonical::ItemsRelation::Single,
+        quantity: crate::quantity::Quantity::None,
+        modifier: None,
+        optional: false,
+        usage: Default::default(),
+        density_qualifier: None,
+        sub_recipe_hint: None,
+        parse_notes: Default::default(),
+    }
 }
 
 #[cfg(test)]

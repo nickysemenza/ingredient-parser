@@ -233,6 +233,7 @@ export function BookPanel({
                   ["Lines", formatCount(outline.lines)],
                   ["Chunks", outline.chunks],
                   ["Documents", outline.source.spine_docs],
+                  ["Layout", outline.source.layout === "fixed_layout" ? "fixed-layout" : "reflowable"],
                   ["Opened in", book.openMs ? formatDuration(book.openMs) : "already open"],
                 ]}
               />

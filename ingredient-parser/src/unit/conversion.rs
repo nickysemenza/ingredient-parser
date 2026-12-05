@@ -5,18 +5,124 @@
 //! finds the shortest path in the conversion graph to transform between units.
 
 use std::collections::HashMap;
+use std::str::FromStr;
+
+use crate::canonical::{DensityQualifier, find_density_qualifier_in_text};
 
 use super::{
     Unit,
     kind::MeasureKind,
     measure::Measure,
     measure::{DASH_TO_TSP, PINCH_TO_TSP, TSP_TO_ML},
+    singular,
 };
 use petgraph::Graph;
 use petgraph::graph::NodeIndex;
 use tracing::debug;
 
 pub type MeasureGraph = Graph<Unit, EdgeFactor>;
+
+/// Parse a USDA / culinary portion label such as `"cup chopped"`, `"cup, shredded"`,
+/// `"cup firmly packed"`, or `"tbsp, melted"` into its base [`Unit`] and optional
+/// [`DensityQualifier`].
+///
+/// Bare known units (`"cup"`, `"g"`) return `(unit, None)`. Unrecognized labels
+/// without a leading known unit return `(Unit::Other(singular(label)), None)`.
+pub fn parse_portion_label(label: &str) -> (Unit, Option<DensityQualifier>) {
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        return (Unit::Other(String::new()), None);
+    }
+    if let Ok(unit) = Unit::from_str(trimmed)
+        && !matches!(unit, Unit::Other(_))
+    {
+        return (unit, None);
+    }
+
+    // Check multi-word leading unit ("fl oz", "fluid oz", "fluid ounce(s)") first.
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in [
+        "fluid ounces",
+        "fluid ounce",
+        "fluid oz",
+        "fl. oz.",
+        "fl. oz",
+        "fl oz.",
+        "fl oz",
+    ] {
+        if let Some(rest) = lower.strip_prefix(prefix)
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with(','))
+        {
+            let qual = find_density_qualifier_in_text(rest);
+            return (Unit::FluidOunce, qual);
+        }
+    }
+
+    // Single leading word before whitespace or comma.
+    let split_idx = trimmed
+        .find(|c: char| c.is_whitespace() || c == ',')
+        .unwrap_or(trimmed.len());
+    let head = trimmed[..split_idx].trim();
+    let tail = trimmed[split_idx..].trim_start_matches([',', ' ']);
+    if !head.is_empty()
+        && let Ok(unit) = Unit::from_str(head)
+        && !matches!(unit, Unit::Other(_))
+        && let Some(qual) = find_density_qualifier_in_text(tail)
+    {
+        return (unit, Some(qual));
+    }
+
+    (Unit::Other(singular(trimmed).into_owned()), None)
+}
+
+/// Canonical graph node key for a normalized base unit paired with a
+/// [`DensityQualifier`], e.g. `Unit::Other("tsp (chopped)")`.
+fn qualified_unit_node(norm_base_unit: &Unit, qualifier: DensityQualifier) -> Unit {
+    Unit::Other(format!(
+        "{} ({})",
+        norm_base_unit.to_str(),
+        qualifier.as_str()
+    ))
+}
+
+/// If `unit` is a qualified volume graph node (`"tsp (<q>)"` or `"ml (<q>)"`),
+/// return its normalized base volume unit (`Unit::Teaspoon` or `Unit::Milliliter`).
+fn qualified_volume_base(unit: &Unit) -> Option<Unit> {
+    let Unit::Other(label) = unit else {
+        return None;
+    };
+    let (prefix, rest) = label.split_once(" (")?;
+    let qual_str = rest.strip_suffix(')')?;
+    DensityQualifier::from_keyword(qual_str)?;
+    match prefix {
+        "tsp" => Some(Unit::Teaspoon),
+        "ml" => Some(Unit::Milliliter),
+        _ => None,
+    }
+}
+
+/// Normalize a mapping endpoint for graph insertion, folding USDA portion labels
+/// like `"cup chopped"` into their normalized base-unit value on a canonical
+/// qualified node (`"tsp (chopped)"`).
+fn normalize_mapping_endpoint(m: &Measure) -> (Unit, f64, f64) {
+    if let Unit::Other(raw) = m.unit() {
+        let (base_unit, qual) = parse_portion_label(raw);
+        if let Some(q) = qual
+            && !matches!(base_unit, Unit::Other(_))
+        {
+            let norm = Measure::new_with_upper(base_unit, m.value(), m.upper_value()).normalize();
+            let node = qualified_unit_node(&norm.unit().normalize(), q);
+            let lo = norm.value();
+            let hi = norm.upper_value().unwrap_or(lo);
+            return (node, lo, hi);
+        }
+    }
+    let norm = m.normalize();
+    let unit = norm.unit().normalize();
+    let lo = norm.value();
+    let hi = norm.upper_value().unwrap_or(lo);
+    (unit, lo, hi)
+}
 
 /// Pick the measure a multi-amount ingredient should resolve from.
 ///
@@ -203,12 +309,53 @@ impl MeasureConversions {
     }
 
     pub fn convert(&self, measure: &Measure, target: ConversionTarget) -> Option<Measure> {
-        self.convert_explained(measure, target)
+        self.convert_with_qualifier(measure, None, target)
+    }
+
+    /// Convert `measure` to `target`, preferring an exact [`DensityQualifier`]
+    /// match (e.g. `"cup chopped"`), then falling back to the bare unit, then
+    /// to a primary qualified volume portion if no bare volume node exists.
+    pub fn convert_with_qualifier(
+        &self,
+        measure: &Measure,
+        qualifier: Option<DensityQualifier>,
+        target: ConversionTarget,
+    ) -> Option<Measure> {
+        self.convert_explained_with_qualifier(measure, qualifier, target)
             .map(|(measure, _)| measure)
     }
 
+    /// Convert an [`Ingredient`](crate::Ingredient) to `target` using its
+    /// resolved `effective_measures()` and `density_qualifier`.
+    pub fn convert_ingredient(
+        &self,
+        ingredient: &crate::Ingredient,
+        target: ConversionTarget,
+    ) -> Option<Measure> {
+        let measures = ingredient.effective_measures();
+        if let Some(canon) = canonical_amount(&measures)
+            && let Some(converted) =
+                self.convert_with_qualifier(canon, ingredient.density_qualifier, target.clone())
+        {
+            return Some(converted);
+        }
+        measures.iter().find_map(|m| {
+            self.convert_with_qualifier(m, ingredient.density_qualifier, target.clone())
+        })
+    }
+
     pub fn explain(&self, measure: &Measure, target: ConversionTarget) -> ConversionReport {
-        let result = self.convert_explained(measure, target.clone());
+        self.explain_with_qualifier(measure, None, target)
+    }
+
+    /// Like [`Self::explain`], using qualifier-aware portion matching.
+    pub fn explain_with_qualifier(
+        &self,
+        measure: &Measure,
+        qualifier: Option<DensityQualifier>,
+        target: ConversionTarget,
+    ) -> ConversionReport {
+        let result = self.convert_explained_with_qualifier(measure, qualifier, target.clone());
         match result {
             Some((measure, steps)) => ConversionReport {
                 result: Ok(measure),
@@ -262,22 +409,27 @@ impl MeasureConversions {
         components
     }
 
-    fn convert_explained(
+    fn convert_explained_with_qualifier(
         &self,
         measure: &Measure,
+        qualifier: Option<DensityQualifier>,
         target: ConversionTarget,
     ) -> Option<(Measure, Vec<ConversionStep>)> {
         match target {
             ConversionTarget::Kind(kind) => {
-                convert_measure_with_graph_explained(measure, kind, &self.graph)
+                convert_measure_with_qualifier_explained(measure, qualifier, kind, &self.graph)
             }
             ConversionTarget::Unit(unit) => {
                 let normalized_target =
                     Measure::new_with_upper(unit.clone(), 1.0, None).normalize();
                 let graph_target =
                     MeasureKind::Other(normalized_target.unit().normalize().to_str().into_owned());
-                let (converted, steps) =
-                    convert_measure_with_graph_explained(measure, graph_target, &self.graph)?;
+                let (converted, steps) = convert_measure_with_qualifier_explained(
+                    measure,
+                    qualifier,
+                    graph_target,
+                    &self.graph,
+                )?;
                 let base = converted.normalize();
                 let factor = normalized_target.value();
                 let lower = round_sig(base.value() / factor, RESULT_SIG_FIGS);
@@ -428,11 +580,8 @@ pub fn make_graph(mappings: &[(Measure, Measure)]) -> MeasureGraph {
         if !is_admitted(classify_mapping(m_a, m_b)) {
             continue;
         }
-        let m_a = m_a.normalize();
-        let m_b = m_b.normalize();
-
-        let unit_a = m_a.unit().normalize();
-        let unit_b = m_b.unit().normalize();
+        let (unit_a, a_lo, a_hi) = normalize_mapping_endpoint(m_a);
+        let (unit_b, b_lo, b_hi) = normalize_mapping_endpoint(m_b);
 
         let n_a = *unit_index
             .entry(unit_a.clone())
@@ -454,10 +603,6 @@ pub fn make_graph(mappings: &[(Measure, Measure)]) -> MeasureGraph {
         // the reverse is 100/0 = inf (drop it — nothing can convert *from* zero
         // fat). Each direction is emitted only if its factor is finite, so a graph
         // never carries an inf/NaN edge for A* to traverse.
-        let a_lo = m_a.value();
-        let a_hi = m_a.upper_value().unwrap_or(a_lo);
-        let b_lo = m_b.value();
-        let b_hi = m_b.upper_value().unwrap_or(b_lo);
         let a_to_b_weight = EdgeFactor {
             lower: b_lo / a_hi,
             upper: b_hi / a_lo,
@@ -467,8 +612,8 @@ pub fn make_graph(mappings: &[(Measure, Measure)]) -> MeasureGraph {
             upper: a_hi / b_lo,
         };
 
-        upsert_edge(&mut g, n_a, n_b, a_to_b_weight, &m_a, &m_b);
-        upsert_edge(&mut g, n_b, n_a, b_to_a_weight, &m_b, &m_a);
+        upsert_edge(&mut g, n_a, n_b, a_to_b_weight, m_a, m_b);
+        upsert_edge(&mut g, n_b, n_a, b_to_a_weight, m_b, m_a);
     }
 
     // Bridge the two volume normalization bases (teaspoon for the US/spoon family,
@@ -686,12 +831,143 @@ fn tiny_volume_in_tsp(unit: &Unit) -> Option<f64> {
 ///
 /// # Returns
 /// `Some(converted_measure)` if a conversion path exists, `None` otherwise
+/// Convert a measure to a target kind using qualifier-aware portion matching.
+///
+/// Resolution order:
+/// 1. Exact `(unit, qualifier)` match in `graph` (supporting US/metric volume
+///    bridging so `2 tbsp chopped` or `240 ml chopped` hits `cup chopped`).
+/// 2. Bare unit match (`convert_measure_with_graph_explained`).
+/// 3. Primary qualified volume portion fallback when converting a volume measure
+///    and the graph only has qualified volume portions (e.g. only `"cup, chopped"`).
+pub fn convert_measure_with_qualifier(
+    measure: &Measure,
+    qualifier: Option<DensityQualifier>,
+    target: MeasureKind,
+    graph: &MeasureGraph,
+) -> Option<Measure> {
+    convert_measure_with_qualifier_explained(measure, qualifier, target, graph).map(|(m, _)| m)
+}
+
+/// Explained variant of [`convert_measure_with_qualifier`].
+pub fn convert_measure_with_qualifier_explained(
+    measure: &Measure,
+    qualifier: Option<DensityQualifier>,
+    target: MeasureKind,
+    graph: &MeasureGraph,
+) -> Option<(Measure, Vec<ConversionStep>)> {
+    // If `measure` itself carries a USDA portion label like `"cup chopped"`,
+    // decompose it into its base unit and qualifier.
+    let (base_measure, eff_qualifier) = if let Unit::Other(raw) = measure.unit() {
+        let (base_u, parsed_q) = parse_portion_label(raw);
+        if let Some(q) = parsed_q
+            && !matches!(base_u, Unit::Other(_))
+        {
+            (
+                Measure::new_with_upper(base_u, measure.value(), measure.upper_value()),
+                qualifier.or(Some(q)),
+            )
+        } else {
+            (measure.clone(), qualifier)
+        }
+    } else {
+        (measure.clone(), qualifier)
+    };
+
+    // Tier 1: Exact qualifier match.
+    if let Some(q) = eff_qualifier
+        && let Some(hit) = convert_from_qualified_node(&base_measure, q, target.clone(), graph)
+    {
+        return Some(hit);
+    }
+
+    // Tier 2: Bare unit conversion.
+    if let Some(hit) = convert_measure_with_graph_explained(&base_measure, target.clone(), graph) {
+        return Some(hit);
+    }
+
+    // Tier 3: Primary qualified volume portion fallback.
+    if matches!(base_measure.kind(), MeasureKind::Volume) {
+        let norm = base_measure.normalize();
+        for idx in graph.node_indices() {
+            let node = &graph[idx];
+            if let Some(node_vol_base) = qualified_volume_base(node) {
+                let rescaled = rescale_volume_base(&norm, &node_vol_base);
+                let qualified_input =
+                    Measure::new_with_upper(node.clone(), rescaled.value(), rescaled.upper_value());
+                if let Some(hit) =
+                    convert_measure_with_graph_explained(&qualified_input, target.clone(), graph)
+                {
+                    return Some(hit);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn convert_from_qualified_node(
+    measure: &Measure,
+    qualifier: DensityQualifier,
+    target: MeasureKind,
+    graph: &MeasureGraph,
+) -> Option<(Measure, Vec<ConversionStep>)> {
+    let norm = measure.normalize();
+    let norm_unit = norm.unit().normalize();
+
+    // Direct normalized base unit + qualifier (e.g. `tsp (chopped)` or `ml (chopped)`).
+    let direct_node = qualified_unit_node(&norm_unit, qualifier);
+    if graph.node_indices().any(|i| graph[i] == direct_node) {
+        let qualified_input =
+            Measure::new_with_upper(direct_node, norm.value(), norm.upper_value());
+        if let Some(hit) =
+            convert_measure_with_graph_explained(&qualified_input, target.clone(), graph)
+        {
+            return Some(hit);
+        }
+    }
+
+    // Volume bridge across tsp <-> ml for qualified nodes (`240 ml` -> `tsp (chopped)`).
+    let alt_base = match norm_unit {
+        Unit::Teaspoon => Some(Unit::Milliliter),
+        Unit::Milliliter => Some(Unit::Teaspoon),
+        _ => None,
+    };
+    if let Some(alt_base) = alt_base {
+        let bridged_node = qualified_unit_node(&alt_base, qualifier);
+        if graph.node_indices().any(|i| graph[i] == bridged_node) {
+            let rescaled = rescale_volume_base(&norm, &alt_base);
+            let qualified_input =
+                Measure::new_with_upper(bridged_node, rescaled.value(), rescaled.upper_value());
+            return convert_measure_with_graph_explained(&qualified_input, target, graph);
+        }
+    }
+
+    None
+}
+
+fn rescale_volume_base(norm: &Measure, target_base: &Unit) -> Measure {
+    match (norm.unit(), target_base) {
+        (Unit::Teaspoon, Unit::Milliliter) => Measure::new_with_upper(
+            Unit::Milliliter,
+            norm.value() * TSP_TO_ML,
+            norm.upper_value().map(|u| u * TSP_TO_ML),
+        ),
+        (Unit::Milliliter, Unit::Teaspoon) => Measure::new_with_upper(
+            Unit::Teaspoon,
+            norm.value() / TSP_TO_ML,
+            norm.upper_value().map(|u| u / TSP_TO_ML),
+        ),
+        _ => norm.clone(),
+    }
+}
+
 pub fn convert_measure_with_graph(
     measure: &Measure,
     target: MeasureKind,
     graph: &MeasureGraph,
 ) -> Option<Measure> {
-    convert_measure_with_graph_explained(measure, target, graph).map(|(m, _)| m)
+    convert_measure_with_qualifier_explained(measure, None, target, graph).map(|(m, _)| m)
 }
 
 /// Like [`convert_measure_with_graph`], but also returns the traversed path —

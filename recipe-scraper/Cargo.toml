@@ -17,7 +17,6 @@ serde_json.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-ingredient.workspace = true
 recipe-types.workspace = true
 [dev-dependencies]
 pretty_assertions = "1"

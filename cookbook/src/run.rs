@@ -17,6 +17,7 @@ use crate::chunk::Chunk;
 use crate::contract::{CONTRACT_VERSION, ChunkRequest, Kind, Lowered, build_request, lower};
 use crate::cost::{Usage, cost_for_usage};
 use crate::crosscheck::{ExtractedTitle, crosscheck, titles_match};
+use crate::decision::{ChunkQaSummary, DecisionTransport, HeuristicDecisionTransport, QaVerdict};
 use crate::epub::nav::Nav;
 use crate::eta::{EtaTracker, RemainingInput, chunk_tokens};
 use crate::executor::{ModelCall, ModelExecutor};
@@ -613,6 +614,7 @@ fn flag_feedback(chunk: &Chunk, flags: &[Flag]) -> String {
                 format!("{count} lines were left out of the previous answer; assign every line.")
             }
             Flag::ProseIngredients { title } => format!("Every ingredient line of {title:?} is a sentence; if the book prints an ingredient list for it, select those lines instead, otherwise keep the paragraphs as steps."),
+            Flag::QaEscalated => "The previous extraction failed QA review; carefully re-read all lines and include every ingredient and step.".to_string(),
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -625,7 +627,11 @@ fn amount_lines(lowered: &Lowered) -> usize {
         .items
         .iter()
         .flat_map(|i| i.sections.iter().flat_map(|s| s.ingredients.iter()))
-        .filter(|t| !ingredient::from_str(&t.text).amounts.is_empty())
+        .filter(|t| {
+            !ingredient::from_str(&t.text)
+                .effective_measures()
+                .is_empty()
+        })
         .count()
 }
 
@@ -704,6 +710,20 @@ fn choose(first: &ChunkResult, second: &Settled, missing_titles: &[String]) -> (
 pub async fn run<T: ModelExecutor, C: ChunkCache>(
     input: &RunInput<'_>,
     transport: &T,
+    cache: &C,
+    cancel: &CancelToken,
+    progress: crate::report::ProgressSink<'_>,
+) -> RunOutput {
+    run_with_decision::<T, C, HeuristicDecisionTransport>(
+        input, transport, None, cache, cancel, progress,
+    )
+    .await
+}
+
+pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTransport>(
+    input: &RunInput<'_>,
+    transport: &T,
+    decision: Option<&D>,
     cache: &C,
     cancel: &CancelToken,
     progress: crate::report::ProgressSink<'_>,
@@ -908,46 +928,108 @@ pub async fn run<T: ModelExecutor, C: ChunkCache>(
         }
     }
 
-    // Phase 4: whole-book escalation.
-    let mut escalation = None;
-    if input.options.whole_book_escalation && !settled_results.is_empty() {
-        // Parse-rate and prose-ingredient flags describe how a book prints
-        // its lists, which a stronger model cannot change; they do not
-        // count towards re-reading the whole book. Nor do unassigned lines:
-        // most of them are the structural labels and page furniture that
-        // `lower` ignores on the model's behalf, the rest at most three
-        // prose lines (a quantity line left unassigned fails the answer
-        // outright), and the chunk's own second opinion already re-reads
-        // them. Each still flags its chunk; they just do not add up to a
-        // whole-book re-read.
-        let flagged = settled_results
-            .iter()
-            .filter(|r| {
-                r.lowered.is_none()
-                    || r.report.flags.iter().any(|f| {
-                        !matches!(
-                            f,
-                            Flag::ProseIngredients { .. }
-                                | Flag::LowAmountParseRate { .. }
-                                | Flag::UnassignedLines { .. }
-                        )
-                    })
-            })
-            .count();
-        let fraction = flagged as f32 / settled_results.len() as f32;
-        let low_recall = check.recall.is_some_and(|r| r < ESCALATION_RECALL_FLOOR);
-        if fraction > ESCALATION_FLAG_FRACTION || low_recall {
-            let max_tier = settled_results
+    // Phase 3.5: optional post-extraction QA gate via DecisionTransport.
+    if let Some(decision) = decision {
+        for r in &mut settled_results {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let Some(lowered) = &r.lowered else {
+                continue;
+            };
+            let chunk = &input.chunks[r.chunk_index];
+            let ingredient_lines: usize = lowered.items.iter().map(|i| i.ingredient_count()).sum();
+            let step_lines: usize = lowered.items.iter().map(|i| i.step_count()).sum();
+            let ignored_quantity_lines = lowered
+                .ignored
                 .iter()
-                .filter_map(|r| r.report.final_model.as_deref())
-                .filter_map(|id| ladder.iter().find(|(_, m)| m.id == id).map(|(t, _)| *t))
-                .max()
+                .filter(|&&idx| input.book.quantity_like(idx))
+                .count();
+            let summary = ChunkQaSummary {
+                chunk_id: chunk.id.clone(),
+                chunk_index: r.chunk_index,
+                lines: chunk.lines(),
+                chars: chunk.chars,
+                recipes: r.report.recipes,
+                items: lowered.items.len(),
+                ingredient_lines,
+                step_lines,
+                ignored_quantity_lines,
+                flags: r
+                    .report
+                    .flags
+                    .iter()
+                    .map(|f| f.kind().to_string())
+                    .collect(),
+                titles: lowered.items.iter().map(|i| i.title.clone()).collect(),
+            };
+            if let Ok(QaVerdict::Escalate) = decision.qa_chunk(&summary, cancel).await
+                && !r
+                    .report
+                    .flags
+                    .iter()
+                    .any(|f| matches!(f, Flag::QaEscalated))
+            {
+                r.report.flags.push(Flag::QaEscalated);
+            }
+        }
+    }
+
+    // Phase 4: targeted escalation for flagged/failed/QA-escalated chunks.
+    // Clean chunks are never re-run, and a single chunk settled at a higher
+    // tier during second-opinion does not block remaining lower-tier flagged
+    // chunks from climbing the ladder.
+    let mut escalation = None;
+    if !settled_results.is_empty() {
+        let is_escalatable = |r: &ChunkResult| -> bool {
+            r.lowered.is_none()
+                || r.report.flags.iter().any(|f| {
+                    !matches!(
+                        f,
+                        Flag::ProseIngredients { .. }
+                            | Flag::LowAmountParseRate { .. }
+                            | Flag::UnassignedLines { .. }
+                    )
+                })
+        };
+        let flagged_indices: Vec<usize> = settled_results
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| is_escalatable(r))
+            .map(|(i, _)| i)
+            .collect();
+        let any_qa_escalated = settled_results.iter().any(|r| {
+            r.report
+                .flags
+                .iter()
+                .any(|f| matches!(f, Flag::QaEscalated))
+        });
+        let fraction = flagged_indices.len() as f32 / settled_results.len() as f32;
+        let low_recall = check.recall.is_some_and(|r| r < ESCALATION_RECALL_FLOOR);
+        let should_escalate = (input.options.whole_book_escalation
+            && (fraction > ESCALATION_FLAG_FRACTION || low_recall))
+            || any_qa_escalated;
+        if should_escalate {
+            let tier_of = |id: &str| ladder.iter().find(|(_, m)| m.id == id).map(|(t, _)| *t);
+            let target_indices: Vec<usize> = if !flagged_indices.is_empty() {
+                flagged_indices
+            } else {
+                (0..settled_results.len()).collect()
+            };
+            let from_tier = target_indices
+                .iter()
+                .filter_map(|&idx| settled_results[idx].report.final_model.as_deref())
+                .filter_map(tier_of)
+                .min()
                 .unwrap_or(0);
             let from = ladder
-                .get(max_tier)
+                .get(from_tier)
                 .map(|(_, m)| m.id.to_string())
                 .unwrap_or_default();
-            let reason = if low_recall {
+            let reason = if any_qa_escalated && !(fraction > ESCALATION_FLAG_FRACTION || low_recall)
+            {
+                "QA gate flagged chunk(s) for escalation".to_string()
+            } else if low_recall {
                 format!(
                     "contents recall {:.0}% below {:.0}%",
                     check.recall.unwrap_or(0.0) * 100.0,
@@ -956,66 +1038,95 @@ pub async fn run<T: ModelExecutor, C: ChunkCache>(
             } else {
                 format!("{:.0}% of chunks flagged", fraction * 100.0)
             };
-            let next = ladder
+
+            let jobs: Vec<(usize, (usize, &'static Model), Option<String>)> = target_indices
                 .iter()
-                .copied()
-                .skip(max_tier + 1)
-                .find(|(_, m)| !shared.is_exhausted(m));
-            match next {
-                Some(next) => {
-                    progress(shared.progress(Phase::Escalation, &results, settled_results.len()));
-                    let rerun: Vec<(usize, Settled)> = {
-                        let mut stream = stream::iter(input.chunks.iter())
-                            .map(move |chunk| async move {
-                                (
-                                    chunk.index,
-                                    shared
-                                        .settle(chunk, &[next], CallPurpose::Escalation, None)
-                                        .await,
-                                )
-                            })
-                            .buffer_unordered(concurrency);
-                        let mut out = Vec::new();
-                        while let Some(item) = stream.next().await {
-                            out.push(item);
-                        }
-                        out
+                .filter_map(|&idx| {
+                    let r = &settled_results[idx];
+                    let skip_tiers = match r.report.final_model.as_deref().and_then(tier_of) {
+                        Some(t) => t + 1,
+                        None => MODELS_PER_CHUNK,
                     };
-                    for (index, settled) in rerun {
-                        let attempts = settled_results[index].report.attempts + settled.attempts;
-                        if settled.lowered.is_some() {
-                            let mut replaced = to_result(&input.chunks[index], settled, Vec::new());
-                            replaced.report.attempts = attempts;
-                            settled_results[index] = replaced;
-                        } else {
-                            settled_results[index].report.attempts = attempts;
-                        }
+                    let next = ladder
+                        .iter()
+                        .copied()
+                        .skip(skip_tiers)
+                        .find(|(_, m)| !shared.is_exhausted(m))?;
+                    let feedback = (!r.report.flags.is_empty())
+                        .then(|| flag_feedback(&input.chunks[idx], &r.report.flags));
+                    Some((idx, next, feedback))
+                })
+                .collect();
+
+            if !jobs.is_empty() {
+                let to_model = jobs
+                    .iter()
+                    .map(|(_, (t, m), _)| (*t, m.id))
+                    .max_by_key(|(t, _)| *t)
+                    .map(|(_, id)| id.to_string())
+                    .unwrap_or_default();
+                progress(shared.progress(Phase::Escalation, &results, jobs.len()));
+                let chunks = input.chunks;
+                let rerun: Vec<(usize, Settled)> = {
+                    let mut stream = stream::iter(jobs)
+                        .map(move |(index, next, feedback)| async move {
+                            (
+                                index,
+                                shared
+                                    .settle(
+                                        &chunks[index],
+                                        &[next],
+                                        CallPurpose::Escalation,
+                                        feedback.as_deref(),
+                                    )
+                                    .await,
+                            )
+                        })
+                        .buffer_unordered(concurrency);
+                    let mut out = Vec::new();
+                    while let Some(item) = stream.next().await {
+                        out.push(item);
                     }
-                    let (recheck, flags) = crosscheck(
-                        input.book,
-                        input.nav,
-                        input.chunks,
-                        &extracted_titles(&settled_results),
-                    );
-                    check = recheck;
-                    for (chunk_index, flag) in flags {
-                        settled_results[chunk_index].report.flags.push(flag);
+                    out
+                };
+                for (index, settled) in rerun {
+                    let attempts = settled_results[index].report.attempts + settled.attempts;
+                    if settled.lowered.is_some() {
+                        let mut replaced = to_result(&input.chunks[index], settled, Vec::new());
+                        replaced.report.attempts = attempts;
+                        settled_results[index] = replaced;
+                    } else {
+                        settled_results[index].report.attempts = attempts;
                     }
-                    escalation = Some(Escalation {
-                        reason,
-                        flagged_fraction: fraction,
-                        from_model: from,
-                        to_model: next.1.id.to_string(),
+                }
+                let (recheck, flags) = crosscheck(
+                    input.book,
+                    input.nav,
+                    input.chunks,
+                    &extracted_titles(&settled_results),
+                );
+                check = recheck;
+                for r in &mut settled_results {
+                    r.report.flags.retain(|f| {
+                        !matches!(f, Flag::MissingNavTitle { .. } | Flag::PhantomTitle { .. })
                     });
                 }
-                None => {
-                    escalation = Some(Escalation {
-                        reason,
-                        flagged_fraction: fraction,
-                        from_model: from,
-                        to_model: String::new(),
-                    });
+                for (chunk_index, flag) in flags {
+                    settled_results[chunk_index].report.flags.push(flag);
                 }
+                escalation = Some(Escalation {
+                    reason,
+                    flagged_fraction: fraction,
+                    from_model: from,
+                    to_model,
+                });
+            } else {
+                escalation = Some(Escalation {
+                    reason,
+                    flagged_fraction: fraction,
+                    from_model: from,
+                    to_model: String::new(),
+                });
             }
         }
     }
@@ -1214,18 +1325,18 @@ mod tests {
         let (b, c) = (book.clone(), chunks.clone());
         let transport = ScriptedTransport::new(move |req, _| {
             let (model_id, chunk_id, _) = request_meta(req).unwrap();
-            // The first model never claims every line for chunk k001.
+            // The first model returns an out-of-range span for k001.
             if chunk_id == "k001" && model_id == "gemini-2.5-flash" {
                 let user = crate::test_support::request_user_text(req);
                 if req.body.to_string().contains("rejected") {
                     assert!(
-                        user.contains("not assigned"),
+                        user.contains("out of range"),
                         "feedback is appended: {user}"
                     );
                 }
                 return Ok(tool_response(
                     Route::CompatChat,
-                    &json!({"items": [], "ignored": [0]}),
+                    &json!({"items": [{"kind": "recipe", "title": [[0, 0]], "sections": [{"ingredients": [[1, 99]]}]}]}),
                     Usage::default(),
                     false,
                 ));
@@ -1716,11 +1827,12 @@ mod tests {
             },
         );
         assert_eq!(chunks.len(), 4, "{chunks:?}");
-        // Every line claimed but the bare timing, which `lower` auto-ignores.
+        // Every line claimed except the bare timing, which defaults to ignored
+        // in v2 without triggering any flag or escalation.
         let transport = ScriptedTransport::new(move |_req, _| {
             Ok(tool_response(
                 Route::CompatChat,
-                &json!({"items":[{"title":[0],"sections":[{"ingredients":[2,3,4,5,6],"steps":[7]}]}]}),
+                &json!({"items":[{"title":[[0,0]],"sections":[{"ingredients":[[2,6]],"steps":[[7,7]]}]}]}),
                 Usage::default(),
                 false,
             ))
@@ -1735,18 +1847,7 @@ mod tests {
             &options(false, true),
         )
         .await;
-        assert!(
-            out.chunks.iter().all(|r| r
-                .report
-                .flags
-                .iter()
-                .any(|f| matches!(f, Flag::UnassignedLines { count: 1 }))),
-            "{:?}",
-            out.chunks
-                .iter()
-                .map(|r| &r.report.flags)
-                .collect::<Vec<_>>()
-        );
+        assert!(out.chunks.iter().all(|r| r.report.flags.is_empty()));
         assert!(out.escalation.is_none());
         assert_eq!(transport.calls_with_purpose("escalation"), 0);
     }
@@ -1819,5 +1920,69 @@ mod tests {
         assert_eq!(executor.0.load(Ordering::SeqCst), 1);
         assert!(result.cancelled);
         assert!(cancel.failure().unwrap().contains("allowance"));
+    }
+
+    #[tokio::test]
+    async fn escalation_only_reruns_flagged_chunks_and_ignores_unrelated_higher_tier_chunk() {
+        let (book, nav, chunks) = book();
+        let (b, c) = (book.clone(), chunks.clone());
+        let transport = ScriptedTransport::new(move |req, _| {
+            let (model_id, chunk_id, _) = request_meta(req).unwrap();
+            // k000 is clean on tier 0.
+            // k001 fails tier 0, settles clean on tier 1 (claude-haiku-4-5).
+            // k002 and k003 are flagged on tier 0 (50% flagged > 25% threshold).
+            if chunk_id == "k001" && model_id == "gemini-2.5-flash" {
+                return Ok(error_response(400, "bad"));
+            }
+            if (chunk_id == "k002" || chunk_id == "k003") && model_id == "gemini-2.5-flash" {
+                return Ok(tool_response(
+                    Route::CompatChat,
+                    &json!({"items":[{"title":[[0,0]],"sections":[{"ingredients":[[1,1]]}]}]}),
+                    Usage::default(),
+                    false,
+                ));
+            }
+            Ok(oracle_answer(req, &b, &c))
+        });
+        // Second opinion off so k002 and k003 stay at tier 0 when escalation runs,
+        // while k001 is already at tier 1 (the top of this 2-model ladder).
+        let (out, _) = drive(
+            &transport,
+            &NoCache,
+            &book,
+            &nav,
+            &chunks,
+            ladder(&["gemini-2.5-flash", "claude-haiku-4-5"]),
+            &options(false, true),
+        )
+        .await;
+        let esc = out.escalation.as_ref().unwrap();
+        assert_eq!(esc.to_model, "claude-haiku-4-5");
+        let escalated_chunks: Vec<&str> = out
+            .calls
+            .iter()
+            .filter(|c| c.purpose == CallPurpose::Escalation)
+            .map(|c| c.chunk_id.as_str())
+            .collect();
+        assert_eq!(
+            escalated_chunks.len(),
+            2,
+            "only flagged chunks k002 and k003 escalate (not clean k000/k001): {escalated_chunks:?}"
+        );
+        assert!(escalated_chunks.contains(&"k002"));
+        assert!(escalated_chunks.contains(&"k003"));
+        assert_eq!(
+            out.chunks[0].report.final_model.as_deref(),
+            Some("gemini-2.5-flash"),
+            "clean k000 is never re-run"
+        );
+        assert_eq!(
+            out.chunks[2].report.final_model.as_deref(),
+            Some("claude-haiku-4-5")
+        );
+        assert_eq!(
+            out.chunks[3].report.final_model.as_deref(),
+            Some("claude-haiku-4-5")
+        );
     }
 }

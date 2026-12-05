@@ -1,0 +1,416 @@
+//! Comprehensive v2 AST, quantity, canonicalization, yield, drift, and
+//! qualifier-aware MeasureGraph integration tests.
+
+#![allow(clippy::unwrap_used)]
+
+use ingredient::unit::{
+    ConversionTarget, Measure, MeasureConversions, MeasureKind, Unit, convert_measure_with_graph,
+    convert_measure_with_qualifier, make_graph, parse_portion_label, singular,
+};
+use ingredient::{
+    DensityQualifier, DriftField, EdibleState, ItemsRelation, PARSER_VERSION, Quantity,
+    ServingsRange, SubRecipeHint, SubRecipeRefMethod, YieldAmount, YieldUnitKind,
+    canonicalize_ingredient_name, from_str, parse_drift, parse_yield,
+};
+
+#[test]
+fn container_size_multiplies_in_effective_measures_and_canonical_weight() {
+    let ing = from_str("2 (14.5 oz) cans diced tomatoes");
+    assert_eq!(ing.parser_version, PARSER_VERSION);
+    assert_eq!(ing.raw, "2 (14.5 oz) cans diced tomatoes");
+    assert_eq!(ing.primary_name(), "tomatoes");
+    assert_eq!(ing.primary_canonical_name(), "tomato");
+    assert_eq!(ing.density_qualifier, Some(DensityQualifier::Diced));
+    assert!(ing.parse_notes.container_size);
+
+    let mq = ing.quantity.as_measured().unwrap();
+    assert_eq!(mq.equivalents.len(), 1);
+    assert_eq!(mq.equivalents[0].terms.len(), 1);
+    assert_eq!(mq.equivalents[0].terms[0].measure, Measure::new("can", 2.0));
+    assert_eq!(
+        mq.equivalents[0].terms[0].per_unit,
+        Some(Measure::new("oz", 14.5))
+    );
+
+    assert_eq!(
+        ing.effective_measures(),
+        vec![Measure::new("can", 2.0), Measure::new("oz", 29.0)]
+    );
+    assert_eq!(ing.canonical_weight(), Some(Measure::new("oz", 29.0)));
+
+    // Scaling doubles count while keeping per-unit can size fixed at 14.5 oz.
+    let doubled = ing.scale(2.0);
+    assert_eq!(
+        doubled.effective_measures(),
+        vec![Measure::new("can", 4.0), Measure::new("oz", 58.0)]
+    );
+    assert_eq!(
+        doubled.quantity.as_measured().unwrap().equivalents[0].terms[0].per_unit,
+        Some(Measure::new("oz", 14.5))
+    );
+}
+
+#[test]
+fn additive_compound_sum_and_divided_flag() {
+    let ing = from_str("1 cup plus 2 tbsp flour, divided");
+    assert_eq!(ing.primary_name(), "flour");
+    assert_eq!(ing.primary_canonical_name(), "flour");
+    assert!(ing.quantity.divided());
+    assert!(ing.parse_notes.compound_sum);
+
+    let mq = ing.quantity.as_measured().unwrap();
+    assert_eq!(mq.equivalents.len(), 1);
+    assert_eq!(mq.equivalents[0].terms.len(), 2);
+    assert_eq!(mq.equivalents[0].terms[0].measure, Measure::new("cup", 1.0));
+    assert_eq!(
+        mq.equivalents[0].terms[1].measure,
+        Measure::new("tbsp", 2.0)
+    );
+    assert_eq!(ing.effective_measures().len(), 1);
+    assert_eq!(ing.effective_measures()[0].to_string(), "1⅛ cups");
+
+    // Without comma: "divided" must not leak into `name`.
+    let no_comma = from_str("1 cup flour divided");
+    assert_eq!(no_comma.primary_name(), "flour");
+    assert!(no_comma.quantity.divided());
+}
+
+#[test]
+fn plus_extra_captures_surplus_specification() {
+    let ing = from_str("3 cups all-purpose flour, plus more for dusting");
+    assert_eq!(ing.primary_name(), "all-purpose flour");
+    let extra = ing.quantity.plus_extra().unwrap();
+    assert_eq!(extra.text, "plus more for dusting");
+    assert_eq!(extra.purpose.as_deref(), Some("for dusting"));
+    assert!(extra.amount.is_none());
+
+    let quantified = from_str("1 teaspoon sesame seeds, plus 4 teaspoons to garnish");
+    let extra_q = quantified.quantity.plus_extra().unwrap();
+    assert_eq!(extra_q.purpose.as_deref(), Some("to garnish"));
+    assert_eq!(
+        extra_q.amount.as_ref().map(|a| a.effective_measures()),
+        Some(vec![Measure::new("tsp", 4.0)])
+    );
+}
+
+#[test]
+fn european_decimal_commas_and_thousands_separators_coexist() {
+    let eu = from_str("1,5 kg potatoes");
+    assert_eq!(eu.primary_name(), "potatoes");
+    assert_eq!(eu.primary_canonical_name(), "potato");
+    assert_eq!(eu.effective_measures(), vec![Measure::new("kg", 1.5)]);
+
+    let small_eu = from_str("0,25 l milk");
+    assert_eq!(small_eu.effective_measures(), vec![Measure::new("l", 0.25)]);
+
+    let en_thousands = from_str("1,000 g flour");
+    assert_eq!(
+        en_thousands.effective_measures(),
+        vec![Measure::new("g", 1000.0)]
+    );
+}
+
+#[test]
+fn alternate_and_compound_items_relations() {
+    let alt = from_str("1 cup buttermilk or plain yogurt");
+    assert_eq!(alt.items_relation, ItemsRelation::Alternate);
+    assert_eq!(alt.items.len(), 2);
+    assert_eq!(alt.items[0].name, "buttermilk");
+    assert_eq!(alt.items[1].name, "plain yogurt");
+    assert!(alt.parse_notes.alternate_items);
+
+    let comp = from_str("salt and freshly ground black pepper");
+    assert_eq!(comp.items_relation, ItemsRelation::Compound);
+    assert_eq!(comp.items.len(), 2);
+    assert_eq!(comp.items[0].name, "salt");
+    assert_eq!(comp.items[1].name, "black pepper");
+    assert_eq!(comp.items[1].prep, vec!["freshly ground"]);
+}
+
+#[test]
+fn expanded_units_pint_stick_metric_and_each_vs_whole() {
+    let pint = from_str("1 pint cherry tomatoes");
+    assert_eq!(*pint.effective_measures()[0].unit(), Unit::Pint);
+    // 1 pint = 2 cups = 96 tsp ~= 473.18 ml
+    let g = make_graph(&[(Measure::new("cup", 1.0), Measure::new("g", 150.0))]);
+    let converted =
+        convert_measure_with_graph(&Measure::new("pint", 1.0), MeasureKind::Weight, &g).unwrap();
+    assert!((converted.value() - 300.0).abs() < 1e-3);
+
+    let butter = from_str("1 stick (113g) unsalted butter");
+    assert_eq!(butter.primary_name(), "unsalted butter");
+    assert_eq!(butter.items[0].form.as_deref(), Some("unsalted"));
+    let mq = butter.quantity.as_measured().unwrap();
+    assert_eq!(mq.equivalents.len(), 2);
+    assert_eq!(
+        mq.equivalents[0].terms[0].measure,
+        Measure::new("stick", 1.0)
+    );
+    assert_eq!(mq.equivalents[1].terms[0].measure, Measure::new("g", 113.0));
+
+    // Stick = 1/2 cup = 24 tsp
+    let stick_to_cup =
+        MeasureConversions::new(&[(Measure::new("cup", 1.0), Measure::new("g", 227.0))])
+            .convert(
+                &Measure::new("stick", 1.0),
+                ConversionTarget::Unit(Unit::Cup),
+            )
+            .unwrap();
+    assert!((stick_to_cup.value() - 0.5).abs() < 1e-4);
+
+    // Whole vs Each are distinct
+    assert_ne!(Unit::Whole, Unit::Each);
+    assert_eq!(Measure::new("whole", 2.0).unit(), &Unit::Whole);
+    assert_eq!(Measure::new("each", 2.0).unit(), &Unit::Each);
+
+    // Bare degree is context-neutral Temperature, not hardcoded Fahrenheit
+    let deg = Measure::new("°", 180.0);
+    assert_eq!(deg.unit(), &Unit::Degree);
+    assert_eq!(deg.kind(), MeasureKind::Temperature);
+    assert_eq!(deg.scale(2.0), deg);
+
+    // Milligram, Deciliter, Centiliter conversions
+    let mg = Measure::new("mg", 500.0);
+    let g_res = convert_measure_with_graph(&mg, MeasureKind::Weight, &make_graph(&[])).unwrap();
+    assert!((g_res.value() - 0.5).abs() < 1e-6);
+
+    let dl = Measure::new("dl", 2.5);
+    let ml_res = convert_measure_with_graph(&dl, MeasureKind::Volume, &make_graph(&[])).unwrap();
+    assert!((ml_res.value() - 250.0).abs() < 1e-6);
+
+    let cl = Measure::new("cl", 5.0);
+    let cl_ml = convert_measure_with_graph(&cl, MeasureKind::Volume, &make_graph(&[])).unwrap();
+    assert!((cl_ml.value() - 50.0).abs() < 1e-6);
+}
+
+#[test]
+fn sub_recipe_hint_extracts_page_number_and_batch_unit() {
+    let ing = from_str("1/2 recipe Quick Pickled Red Onions (page 214)");
+    assert_eq!(ing.primary_name(), "Quick Pickled Red Onions");
+    assert_eq!(ing.effective_measures(), vec![Measure::new("batch", 0.5)]);
+    assert_eq!(
+        ing.sub_recipe_hint,
+        Some(SubRecipeHint {
+            referenced_title: "Quick Pickled Red Onions".to_string(),
+            page: Some(214),
+            method: SubRecipeRefMethod::PageRef,
+        })
+    );
+
+    let this_page = from_str("1 batch of Marshmallow Meringue (this page)");
+    assert_eq!(
+        this_page.sub_recipe_hint,
+        Some(SubRecipeHint {
+            referenced_title: "Marshmallow Meringue".to_string(),
+            page: None,
+            method: SubRecipeRefMethod::ThisPage,
+        })
+    );
+}
+
+#[test]
+fn edible_state_and_brand_extraction() {
+    let drained = from_str("1 (15 oz) can black beans, drained and rinsed");
+    assert_eq!(drained.items[0].edible_state, Some(EdibleState::Drained));
+    assert_eq!(drained.items[0].form.as_deref(), Some("drained"));
+
+    let branded = from_str("2 tsp Diamond Crystal kosher salt");
+    assert_eq!(branded.items[0].brand.as_deref(), Some("Diamond Crystal"));
+    assert_eq!(branded.items[0].canonical_name, "kosher salt");
+
+    let bone_in = from_str("2 lb bone-in skin-on chicken thighs");
+    assert_eq!(
+        bone_in.items[0].edible_state,
+        Some(EdibleState::AsPurchased)
+    );
+
+    let boneless = from_str("1 lb boneless skinless chicken breast");
+    assert_eq!(
+        boneless.items[0].edible_state,
+        Some(EdibleState::EdiblePortion)
+    );
+}
+
+#[test]
+fn structured_recipe_yield_preserves_nouns_and_ranges() {
+    let pancakes = parse_yield("Makes 12 pancakes").unwrap();
+    assert_eq!(pancakes.servings, None);
+    assert_eq!(
+        pancakes.equivalents,
+        vec![YieldAmount {
+            value: 12.0,
+            upper_value: None,
+            unit: "pancake".to_string(),
+            unit_kind: YieldUnitKind::Count,
+        }]
+    );
+
+    let cookies = parse_yield("Makes 10-12 cookies").unwrap();
+    assert_eq!(
+        cookies.equivalents,
+        vec![YieldAmount {
+            value: 10.0,
+            upper_value: Some(12.0),
+            unit: "cookie".to_string(),
+            unit_kind: YieldUnitKind::Count,
+        }]
+    );
+
+    let serves = parse_yield("Serves 4-6").unwrap();
+    assert_eq!(
+        serves.servings,
+        Some(ServingsRange {
+            min: 4,
+            max: Some(6),
+        })
+    );
+
+    let multi = parse_yield("Makes 2 cups (480 g), serves 8").unwrap();
+    assert_eq!(multi.servings, Some(ServingsRange { min: 8, max: None }));
+    assert_eq!(multi.equivalents.len(), 3);
+}
+
+#[test]
+fn qualifier_aware_measure_graph_prefers_exact_then_bare_then_primary_volume() {
+    assert_eq!(
+        parse_portion_label("cup chopped"),
+        (Unit::Cup, Some(DensityQualifier::Chopped))
+    );
+    assert_eq!(
+        parse_portion_label("cup, shredded"),
+        (Unit::Cup, Some(DensityQualifier::Shredded))
+    );
+    assert_eq!(
+        parse_portion_label("cup firmly packed"),
+        (Unit::Cup, Some(DensityQualifier::Packed))
+    );
+
+    // Graph with both qualified ("cup chopped" = 160 g) and bare ("cup" = 115 g)
+    let mappings = [
+        (Measure::new("cup chopped", 1.0), Measure::new("g", 160.0)),
+        (Measure::new("cup, shredded", 1.0), Measure::new("g", 113.0)),
+        (Measure::new("cup", 1.0), Measure::new("g", 115.0)),
+    ];
+    let graph = make_graph(&mappings);
+    let conv = MeasureConversions::new(&mappings);
+
+    // Tier 1: Exact qualifier match (1 cup chopped -> 160 g; 2 tbsp chopped -> 20 g)
+    let chopped = convert_measure_with_qualifier(
+        &Measure::new("cup", 1.0),
+        Some(DensityQualifier::Chopped),
+        MeasureKind::Weight,
+        &graph,
+    )
+    .unwrap();
+    assert!((chopped.value() - 160.0).abs() < 1e-3);
+
+    let tbsp_chopped = conv
+        .convert_with_qualifier(
+            &Measure::new("tbsp", 2.0),
+            Some(DensityQualifier::Chopped),
+            ConversionTarget::Kind(MeasureKind::Weight),
+        )
+        .unwrap();
+    assert!((tbsp_chopped.value() - 20.0).abs() < 1e-3);
+
+    let shredded = conv
+        .convert_with_qualifier(
+            &Measure::new("cup", 1.0),
+            Some(DensityQualifier::Shredded),
+            ConversionTarget::Kind(MeasureKind::Weight),
+        )
+        .unwrap();
+    assert!((shredded.value() - 113.0).abs() < 1e-3);
+
+    // Tier 2: Unmatched qualifier ("sliced") falls back cleanly to bare "cup" (115 g)
+    let sliced = conv
+        .convert_with_qualifier(
+            &Measure::new("cup", 1.0),
+            Some(DensityQualifier::Sliced),
+            ConversionTarget::Kind(MeasureKind::Weight),
+        )
+        .unwrap();
+    assert!((sliced.value() - 115.0).abs() < 1e-3);
+
+    // Tier 3: Graph with ONLY qualified USDA portions falls back to primary volume portion
+    let qual_only =
+        MeasureConversions::new(&[(Measure::new("cup, chopped", 1.0), Measure::new("g", 160.0))]);
+    let bare_fallback = qual_only
+        .convert(
+            &Measure::new("cup", 1.0),
+            ConversionTarget::Kind(MeasureKind::Weight),
+        )
+        .unwrap();
+    assert!((bare_fallback.value() - 160.0).abs() < 1e-3);
+
+    // End-to-end Ingredient conversion picks density_qualifier automatically
+    let parsed_onion = from_str("1 cup onion, finely chopped");
+    let onion_g = conv
+        .convert_ingredient(&parsed_onion, ConversionTarget::Kind(MeasureKind::Weight))
+        .unwrap();
+    assert!((onion_g.value() - 160.0).abs() < 1e-3);
+}
+
+#[test]
+fn singular_preserves_glass_and_handles_irregulars() {
+    assert_eq!(singular("glass"), "glass");
+    assert_eq!(singular("glasses"), "glass");
+    assert_eq!(singular("tbs"), "tbs");
+    assert_eq!(singular("leaves"), "leaf");
+    assert_eq!(singular("loaves"), "loaf");
+    assert_eq!(singular("batches"), "batch");
+}
+
+#[test]
+fn canonicalize_is_idempotent_across_entire_corpus() {
+    let rows = ingredient_corpus::parse(ingredient_corpus::embedded())
+        .into_rows_strict()
+        .unwrap();
+    for row in rows {
+        let parsed = from_str(&row.input);
+        assert!(!parsed.items.is_empty(), "empty items for {:?}", row.input);
+        for item in &parsed.items {
+            let twice = canonicalize_ingredient_name(&item.canonical_name);
+            assert_eq!(
+                twice, item.canonical_name,
+                "canonical_name not idempotent for {:?} (item {:?})",
+                row.input, item.name
+            );
+        }
+    }
+}
+
+#[test]
+fn parse_drift_distinguishes_version_bump_from_semantic_change() {
+    let a = from_str("2 cups AP flour, sifted");
+    let mut b = a.clone();
+    b.parser_version = "2.1.0".to_string();
+
+    let version_only = parse_drift(&a, &b);
+    assert!(version_only.version_changed);
+    assert!(!version_only.semantic_changed);
+    assert_eq!(version_only.changed_fields, vec![DriftField::ParserVersion]);
+
+    let c = from_str("3 cups AP flour, sifted");
+    let semantic = parse_drift(&a, &c);
+    assert!(!semantic.version_changed);
+    assert!(semantic.semantic_changed);
+    assert!(semantic.changed_fields.contains(&DriftField::Quantity));
+    assert!(
+        semantic
+            .changed_fields
+            .contains(&DriftField::EffectiveMeasures)
+    );
+
+    let same = parse_drift(&a, &a);
+    assert!(!same.version_changed);
+    assert!(!same.semantic_changed);
+    assert!(same.changed_fields.is_empty());
+
+    // Confirm Quantity::None round-trips through serde
+    let unmeasured = from_str("salt to taste");
+    assert_eq!(unmeasured.quantity, Quantity::None);
+    let json = serde_json::to_string(&unmeasured).unwrap();
+    let decoded: ingredient::Ingredient = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded, unmeasured);
+}

@@ -142,9 +142,10 @@ fn test_custom_units(
     #[case] expected_amount: f64,
 ) {
     let result = parser_custom_units.from_str(input);
-    assert_eq!(result.name, expected_name);
-    assert_eq!(result.amounts[0].value(), expected_amount);
-    assert_eq!(result.amounts[0].unit_as_string(), expected_unit);
+    let eff = result.effective_measures();
+    assert_eq!(result.primary_name(), expected_name);
+    assert_eq!(eff[0].value(), expected_amount);
+    assert_eq!(eff[0].unit_as_string(), expected_unit);
 }
 
 // ============================================================================
@@ -250,7 +251,7 @@ fn test_display_formatting(#[case] input: &str, #[case] expected: &str) {
 #[test]
 fn test_display_empty_amounts() {
     assert_eq!(
-        Ingredient::new("apples", vec![], None).to_string(),
+        Ingredient::new("apples", ingredient::Quantity::None, None).to_string(),
         "n/a apples"
     );
 }
@@ -410,10 +411,10 @@ fn test_measurement_amount_shapes(
     #[case] amounts: &[&str],
 ) {
     let ingredient = parser.from_str(input);
-    assert_eq!(ingredient.name, name, "name for: {input}");
+    assert_eq!(ingredient.primary_name(), name, "name for: {input}");
     assert_eq!(
         ingredient
-            .amounts
+            .effective_measures()
             .iter()
             .map(|m| m.to_string())
             .collect::<Vec<_>>(),
@@ -536,11 +537,12 @@ fn test_rich_text_dimension_is_non_scalable() {
 fn pie_crust_dimension_is_not_scaled() {
     let parsed = from_str("1 (9-inch) pie crust");
     let doubled = parsed.scale(2.0);
+    let eff = doubled.effective_measures();
     assert_eq!(doubled.modifier, parsed.modifier);
     assert_eq!(doubled.modifier.as_deref(), Some("9-inch"));
-    assert_eq!(doubled.amounts.len(), 1);
-    assert_eq!(*doubled.amounts[0].unit(), Unit::Whole);
-    assert_eq!(doubled.amounts[0].value(), 2.0);
+    assert_eq!(eff.len(), 1);
+    assert_eq!(*eff[0].unit(), Unit::Whole);
+    assert_eq!(eff[0].value(), 2.0);
 }
 
 // ============================================================================
@@ -558,7 +560,7 @@ fn test_trailing_temp_only_not_used(parser: IngredientParser, #[case] input: &st
     // not become an amount at all. (The old disjunctive assertion passed even
     // when the temperature WAS taken as the primary amount.)
     assert!(
-        result.amounts.is_empty(),
+        result.effective_measures().is_empty(),
         "Temperature-only trailing should not be used as amount: {input} -> {result:?}"
     );
 }

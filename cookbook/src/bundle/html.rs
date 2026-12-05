@@ -103,7 +103,7 @@ pub(super) fn render(extraction: &Extraction, manifest: &BundleManifest) -> Stri
                                             @for section in &recipe.sections {
                                                 @if let Some(name) = &section.name { h4 { (name) } }
                                                 ul { @for line in &section.ingredients {
-                                                    li { (line.raw) @if let Some(reference) = &line.reference { " " (references(std::slice::from_ref(reference), &anchors)) } }
+                                                    li { (line.raw) @if !line.refs.is_empty() { " " (references(&line.refs, &anchors)) } }
                                                 } }
                                                 (steps(&section.steps, &anchors))
                                             }

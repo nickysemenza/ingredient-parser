@@ -13,6 +13,7 @@ import { RichText } from "../../components/recipe";
 import { Badge, Button, Spinner, Textarea } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { HERO_EXAMPLES, RECIPE_URL, RICH_TEXT, RICH_TEXT_NAMES } from "../../lib/examples";
+import { ingredientDisplayName } from "../../lib/ingredient";
 import { useQuery } from "../../lib/query";
 
 const GITHUB = "https://github.com/nickysemenza/ingredient-parser";
@@ -143,7 +144,7 @@ function Hero() {
                   <dl aria-label="Parsed ingredient" className="grid gap-3 sm:grid-cols-[1.1fr_1fr_1fr_auto]">
                     <div>
                       <dt className="text-[11px] font-medium text-muted">Name</dt>
-                      <dd className="mt-0.5 truncate text-[15px] font-semibold text-name">{row.ingredient.name || "—"}</dd>
+                      <dd className="mt-0.5 truncate text-[15px] font-semibold text-name">{ingredientDisplayName(row.ingredient) || "—"}</dd>
                     </div>
                     <div>
                       <dt className="text-[11px] font-medium text-muted">Amounts</dt>
@@ -244,7 +245,7 @@ function Install() {
   const snippet = `use ingredient::from_str;
 
 let ingredient = from_str("2 cups all-purpose flour, sifted");
-assert_eq!(ingredient.name, "all-purpose flour");
+assert_eq!(ingredient.primary_name(), "all-purpose flour");
 assert_eq!(ingredient.modifier, Some("sifted".to_string()));`;
   return (
     <div className="overflow-hidden rounded-panel border border-line bg-evidence">

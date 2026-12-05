@@ -5,6 +5,8 @@ import type {
   Flag,
   Item,
   Measure,
+  Quantity,
+  QuantityTerm,
   Span,
 } from "../../api";
 
@@ -87,6 +89,8 @@ export function describeFlag(flag: Flag): string {
       return `${flag.count} unassigned lines`;
     case "prose_ingredients":
       return `ingredients written as prose: ${flag.title}`;
+    case "qa_escalated":
+      return "escalated by QA review";
   }
 }
 export interface ItemCounts {
@@ -106,7 +110,7 @@ export function itemCounts(item: Item): ItemCounts {
         sections.reduce(
           (n, s) =>
             n +
-            s.ingredients.filter((line) => line.ref).length +
+            s.ingredients.reduce((m, line) => m + line.refs.length, 0) +
             s.steps.reduce((m, step) => m + step.refs.length, 0),
           0,
         ) + item.notes.reduce((n, note) => n + note.refs.length, 0),
@@ -179,14 +183,32 @@ export function orderChunks(chunks: ChunkReport[]): ChunkReport[] {
 
 const number = (value: number) =>
   Number.isInteger(value) ? String(value) : String(Number(value.toFixed(3)));
+const measureValue = (measure: Measure) =>
+  measure.upper_value === null || measure.upper_value === undefined
+    ? number(measure.value)
+    : `${number(measure.value)}–${number(measure.upper_value)}`;
 /** One parsed amount, with its range when the line carried one. */
 export function formatMeasure(measure: Measure): string {
-  const value =
-    measure.upper_value === null || measure.upper_value === undefined
-      ? number(measure.value)
-      : `${number(measure.value)}–${number(measure.upper_value)}`;
+  const value = measureValue(measure);
   return measure.unit ? `${value} ${measure.unit}` : value;
 }
-export function formatAmounts(amounts: Measure[]): string {
-  return amounts.map(formatMeasure).join(" / ");
+export function formatTerm(term: QuantityTerm): string {
+  if (!term.per_unit) return formatMeasure(term.measure);
+  const perUnit = formatMeasure(term.per_unit);
+  if (!term.measure.unit || term.measure.unit === "whole") {
+    return `${formatMeasure(term.measure)} (${perUnit})`;
+  }
+  return `${measureValue(term.measure)} (${perUnit}) ${term.measure.unit}`;
+}
+export function formatQuantity(quantity: Quantity): string {
+  if (quantity.kind === "none") return "";
+  const parts = quantity.value.equivalents
+    .map((expr) => expr.terms.map(formatTerm).join(" + "))
+    .filter(Boolean);
+  const base = parts.join(" / ");
+  if (!base) return "";
+  const extras: string[] = [];
+  if (quantity.value.divided) extras.push("divided");
+  if (quantity.value.plus_extra?.text) extras.push(quantity.value.plus_extra.text);
+  return extras.length ? `${base}, ${extras.join(", ")}` : base;
 }

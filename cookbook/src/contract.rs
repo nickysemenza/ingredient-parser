@@ -1,14 +1,15 @@
 //! The model contract: what a chunk request looks like and how an answer is
 //! lowered to text.
 //!
-//! The model never writes prose. It answers with zero-based *line numbers* of
-//! the chunk it was shown, grouped into items and fields; Rust copies the
-//! source lines. Every line must be claimed exactly once across all items,
-//! `captions`, `chapter_headings`, and `ignored`, so nothing can be dropped or
-//! duplicated silently. The tool schema is derived from [`Payload`] and bounded
-//! to the chunk's line count on every request.
+//! The model never writes prose. It answers with compact inclusive
+//! `[start, end]` zero-based *line spans* of the chunk it was shown, grouped
+//! into items and fields; Rust expands each span and copies the verbatim source
+//! lines. Unlisted lines default to ignored so the model does not waste output
+//! tokens enumerating filler. The tool schema is frozen across every chunk so
+//! provider prompt prefix caching hits on every call in a book.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::LazyLock;
 
 use recipe_types::RecipeTimes;
 use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
@@ -20,7 +21,7 @@ use crate::lines::BookLines;
 
 /// Bump when the prompt, schema, or lowering changes meaning; it is part of
 /// every cache key.
-pub const CONTRACT_VERSION: &str = "cookbook-indexed-v1";
+pub const CONTRACT_VERSION: &str = "cookbook-spans-v2";
 pub const TOOL_NAME: &str = "emit_items";
 
 /// A fully built model request, provider-neutral. `gateway` turns it into an
@@ -50,88 +51,176 @@ pub enum Kind {
     Essay,
 }
 
-/// A list of line numbers. Deserializes from a bare integer or `null` too,
-/// because some models answer `"page": 33` where the schema says `[33]`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, JsonSchema)]
+/// Schema helper emitting a 2-element `[start, end]` non-negative integer array
+/// without Draft 2020-12 `prefixItems` or tuple `items` arrays, so every
+/// provider (OpenAI, Anthropic, Gemini) accepts it verbatim.
+#[derive(JsonSchema)]
 #[schemars(transparent)]
-pub struct IndexList(pub Vec<usize>);
+#[allow(dead_code)]
+struct SchemaSpan(#[schemars(length(min = 2, max = 2))] Vec<usize>);
 
-impl<'de> Deserialize<'de> for IndexList {
+/// An inclusive range `[start, end]` of chunk-local zero-based line numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LineSpan {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl LineSpan {
+    pub const fn new(start: usize, end: usize) -> Self {
+        Self { start, end }
+    }
+
+    pub const fn single(line: usize) -> Self {
+        Self {
+            start: line,
+            end: line,
+        }
+    }
+
+    pub fn validate_bounds(self, line_count: usize, field: &str) -> Result<(), Invalid> {
+        if self.start > self.end {
+            return Err(Invalid(format!(
+                "invalid line span [{}, {}] in {field}: start exceeds end",
+                self.start, self.end
+            )));
+        }
+        if self.end >= line_count {
+            return Err(Invalid(format!(
+                "line span [{}, {}] is out of range (0..{line_count}) in {field}",
+                self.start, self.end
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for LineSpan {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        [self.start, self.end].serialize(serializer)
+    }
+}
+
+/// A compact list of inclusive `[start, end]` line spans.
+///
+/// Deserializes from `[[start, end], ...]` spans, and also tolerates single
+/// integer indices (`3`, `[3, 4]`, `[0, [2, 5]]`) or `null` for robustness.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(transparent)]
+#[schemars(with = "Vec<SchemaSpan>")]
+pub struct LineSelection(pub Vec<LineSpan>);
+
+impl LineSelection {
+    /// Compact an arbitrary slice of line indices into minimal contiguous
+    /// inclusive `[start, end]` spans.
+    pub fn from_indices(indices: &[usize]) -> Self {
+        if indices.is_empty() {
+            return Self(Vec::new());
+        }
+        let mut sorted = indices.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut spans = Vec::new();
+        let mut start = sorted[0];
+        let mut end = sorted[0];
+        for &idx in &sorted[1..] {
+            if idx == end + 1 {
+                end = idx;
+            } else {
+                spans.push(LineSpan::new(start, end));
+                start = idx;
+                end = idx;
+            }
+        }
+        spans.push(LineSpan::new(start, end));
+        Self(spans)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Validate every span against `line_count` without expanding.
+    pub fn validate_bounds(&self, line_count: usize, field: &str) -> Result<(), Invalid> {
+        for &span in &self.0 {
+            span.validate_bounds(line_count, field)?;
+        }
+        Ok(())
+    }
+
+    /// Validate and expand every span into exact sorted, deduplicated line indices.
+    pub fn expand(&self, line_count: usize, field: &str) -> Result<Vec<usize>, Invalid> {
+        let mut out = Vec::new();
+        for &span in &self.0 {
+            span.validate_bounds(line_count, field)?;
+            out.extend(span.start..=span.end);
+        }
+        out.sort_unstable();
+        out.dedup();
+        Ok(out)
+    }
+}
+
+fn parse_one_index(v: &Value) -> Option<usize> {
+    match v {
+        Value::Number(n) => n.as_u64().map(|n| n as usize).or_else(|| {
+            n.as_f64()
+                .filter(|f| f.fract() == 0.0 && *f >= 0.0)
+                .map(|f| f as usize)
+        }),
+        Value::String(s) => s.trim().parse::<usize>().ok(),
+        _ => None,
+    }
+}
+
+impl<'de> Deserialize<'de> for LineSelection {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let raw = Value::deserialize(d)?;
-        let one = |v: &Value| -> Option<usize> {
-            match v {
-                Value::Number(n) => n.as_u64().map(|n| n as usize).or_else(|| {
-                    n.as_f64()
-                        .filter(|f| f.fract() == 0.0 && *f >= 0.0)
-                        .map(|f| f as usize)
-                }),
-                Value::String(s) => s.trim().parse::<usize>().ok(),
-                _ => None,
-            }
-        };
         let bad = |v: &Value| {
             serde::de::Error::custom(format!(
-                "expected a line number or a list of line numbers, got {v}"
+                "expected a [start, end] line span or line number, got {v}"
             ))
         };
+        let parse_span = |v: &Value| -> Result<LineSpan, D::Error> {
+            match v {
+                Value::Array(pair) => match pair.as_slice() {
+                    [only] => Ok(LineSpan::single(
+                        parse_one_index(only).ok_or_else(|| bad(only))?,
+                    )),
+                    [a, b] => {
+                        let start = parse_one_index(a).ok_or_else(|| bad(a))?;
+                        let end = parse_one_index(b).ok_or_else(|| bad(b))?;
+                        if start > end {
+                            return Err(serde::de::Error::custom(format!(
+                                "invalid line span [{start}, {end}]: start exceeds end"
+                            )));
+                        }
+                        Ok(LineSpan::new(start, end))
+                    }
+                    _ => Err(bad(v)),
+                },
+                other => Ok(LineSpan::single(
+                    parse_one_index(other).ok_or_else(|| bad(other))?,
+                )),
+            }
+        };
         Ok(match &raw {
-            Value::Null => IndexList(Vec::new()),
-            Value::Array(items) => IndexList(
+            Value::Null => LineSelection(Vec::new()),
+            Value::Array(items) => LineSelection(
                 items
                     .iter()
-                    .map(|v| one(v).ok_or_else(|| bad(v)))
+                    .map(parse_span)
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            v => IndexList(vec![one(v).ok_or_else(|| bad(v))?]),
+            v => LineSelection(vec![parse_span(v)?]),
         })
     }
 }
 
-impl std::ops::Deref for IndexList {
-    type Target = Vec<usize>;
-
-    fn deref(&self) -> &Vec<usize> {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for IndexList {
-    fn deref_mut(&mut self) -> &mut Vec<usize> {
-        &mut self.0
-    }
-}
-
-impl<'a> IntoIterator for &'a IndexList {
-    type Item = &'a usize;
-    type IntoIter = std::slice::Iter<'a, usize>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut IndexList {
-    type Item = &'a mut usize;
-    type IntoIter = std::slice::IterMut<'a, usize>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
-    }
-}
-
-impl IntoIterator for IndexList {
-    type Item = usize;
-    type IntoIter = std::vec::IntoIter<usize>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-/// The tool input. Every leaf is a list of zero-based line numbers of the
-/// chunk shown to the model. Unknown top-level fields are ignored: any lines
-/// they carried show up as unassigned and are handled there.
+/// The tool input. Every leaf is a compact list of inclusive `[start, end]`
+/// zero-based line spans of the chunk shown to the model. Unlisted lines
+/// default to ignored. Unknown top-level fields (such as a legacy `ignored`
+/// field) are silently ignored.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Payload {
@@ -139,11 +228,9 @@ pub struct Payload {
     pub items: Vec<PayloadItem>,
     /// Photo captions that belong to no item. A caption naming another recipe
     /// is a caption, never a title.
-    pub captions: IndexList,
+    pub captions: LineSelection,
     /// Chapter or part headings.
-    pub chapter_headings: IndexList,
-    /// Navigation, running heads, filler, and unrelated prose.
-    pub ignored: IndexList,
+    pub chapter_headings: LineSelection,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -151,58 +238,54 @@ pub struct Payload {
 #[schemars(deny_unknown_fields)]
 pub struct PayloadItem {
     pub kind: Kind,
-    /// Models sometimes nest `ignored` inside an item; accepted (and folded
-    /// into the chunk's ignored lines) but not part of the schema.
-    #[schemars(skip)]
-    pub ignored: IndexList,
     /// The item's complete printed name and subtitle. Empty only for the
     /// first item when it continues a recipe cut at the previous chunk.
-    pub title: IndexList,
-    /// For a variation: the title line(s) of the recipe it varies.
-    pub variation_of: IndexList,
+    pub title: LineSelection,
+    /// For a variation: the title line span(s) of the recipe it varies.
+    pub variation_of: LineSelection,
     /// Headnote paragraphs.
-    pub description: IndexList,
+    pub description: LineSelection,
     /// Every line of the serves/makes statement.
-    pub recipe_yield: IndexList,
+    pub recipe_yield: LineSelection,
     pub times: PayloadTimes,
     /// Equipment lists and their headings.
-    pub equipment: IndexList,
+    pub equipment: LineSelection,
     /// A printed category line.
     #[schemars(length(max = 1))]
-    pub category: IndexList,
+    pub category: LineSelection,
     /// A printed page number line.
     #[schemars(length(max = 1))]
-    pub page: IndexList,
+    pub page: LineSelection,
     /// The authored ingredient groups and their steps.
     pub sections: Vec<PayloadSection>,
     /// Tips, do-ahead, storage, serving suggestions, dietary flags,
     /// parenthetical group notes, and combined metadata lines.
-    pub notes: IndexList,
+    pub notes: LineSelection,
     /// Caption lines of this item's photos.
-    pub photos: IndexList,
+    pub photos: LineSelection,
     /// Some models put ingredient lines at item level; they fold into the
     /// unnamed main section.
     #[schemars(skip)]
-    pub ingredients: IndexList,
+    pub ingredients: LineSelection,
     /// Some models put steps at item level; they fold into the main section.
     #[schemars(skip)]
-    pub steps: IndexList,
+    pub steps: LineSelection,
 }
 
-/// Explicitly printed timing lines, one line per field. A line that combines
+/// Explicitly printed timing lines, one span per field. A line that combines
 /// several times, or a time with other metadata, goes to `notes` instead.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(default)]
 #[schemars(deny_unknown_fields)]
 pub struct PayloadTimes {
     #[schemars(length(max = 1))]
-    pub prep: IndexList,
+    pub prep: LineSelection,
     #[schemars(length(max = 1))]
-    pub cook: IndexList,
+    pub cook: LineSelection,
     #[schemars(length(max = 1))]
-    pub active: IndexList,
+    pub active: LineSelection,
     #[schemars(length(max = 1))]
-    pub total: IndexList,
+    pub total: LineSelection,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -211,21 +294,58 @@ pub struct PayloadTimes {
 pub struct PayloadSection {
     /// The printed component heading ("For the filling"); empty for the main
     /// or only group.
-    pub name: IndexList,
-    pub ingredients: IndexList,
+    pub name: LineSelection,
+    pub ingredients: LineSelection,
     /// Method paragraphs in order. A shared method belongs to the unnamed
     /// main section.
-    pub steps: IndexList,
+    pub steps: LineSelection,
+}
+
+/// Expanded form of [`PayloadItem`] using exact chunk-local line indices for
+/// lossless normalization during lowering.
+#[derive(Debug, Default)]
+struct ExpandedItem {
+    kind: Kind,
+    title: Vec<usize>,
+    variation_of: Vec<usize>,
+    description: Vec<usize>,
+    recipe_yield: Vec<usize>,
+    prep: Vec<usize>,
+    cook: Vec<usize>,
+    active: Vec<usize>,
+    total: Vec<usize>,
+    equipment: Vec<usize>,
+    category: Vec<usize>,
+    page: Vec<usize>,
+    sections: Vec<ExpandedSection>,
+    notes: Vec<usize>,
+    photos: Vec<usize>,
+    ingredients: Vec<usize>,
+    steps: Vec<usize>,
+}
+
+#[derive(Debug, Default)]
+struct ExpandedSection {
+    name: Vec<usize>,
+    ingredients: Vec<usize>,
+    steps: Vec<usize>,
 }
 
 const SYSTEM_PROMPT: &str = "\
 You read numbered source lines from a cookbook and return their structure through the tool. \
-Every field is a list of zero-based line numbers; never rewrite text. Account for EVERY line \
-exactly once across item fields, captions, chapter_headings, and ignored.
+Every line-selection field is a compact list of inclusive [start, end] zero-based line ranges \
+(for example [[4, 15]] for lines 4 through 15, or [[0, 0]] for line 0); never rewrite text. \
+Assign each relevant line to at most one field. Unlisted lines default to ignored — do NOT \
+enumerate filler, running heads, or unrelated prose.
+
+Markup prefixes. Some lines carry a compact structural tag before the colon, such as [h1]–[h6] \
+(headings), [li] (list items), [aside] or [sidebar] (callouts/sidebars), [table] (table rows), \
+[figcaption] or [caption] (figure captions), [recipe-title], [ingredient], [headnote], [yield], \
+or [step]. Use these tags as structural hints; Rust copies the original text verbatim by index.
 
 Items, in source order. kind `recipe`: a title plus at least one ingredient line. kind \
 `variation`: a titled variant of the nearest preceding recipe; set variation_of to that \
-recipe's title line; give it its own sections when the book prints ingredients for it, \
+recipe's title line span; give it its own sections when the book prints ingredients for it, \
 otherwise put its text in notes. kind `technique`: a titled method with steps but no \
 ingredient list. kind `essay`: titled prose with neither.
 
@@ -241,29 +361,26 @@ lists and their headings; non-food wrappers listed there stay in equipment. cate
 page: a printed category or page line. sections: keep the authored ingredient groups, an \
 unnamed main group plus named components; a short heading over an ingredient list such as \
 \"Paste\", \"Fish\", or \"For the sauce\" is a section name, never an item; each ingredient \
-line stays in its printed group, \
-including unquantified ones such as frying oil or salt; steps are the method paragraphs in \
-order and belong to the group they prepare, with a shared method in the unnamed main group. A \
-required procedure is always a step, even when printed before the ingredients, labelled as a \
-note, or ending with a serving or storage aside. Do not split a line or move part of it. \
-notes: tips, do-ahead, storage, serving suggestions, dietary flags, parenthetical group notes. \
-photos: caption lines of this item's photos.
+line stays in its printed group, including unquantified ones such as frying oil or salt; \
+steps are the method paragraphs in order and belong to the group they prepare, with a shared \
+method in the unnamed main group. A required procedure is always a step, even when printed \
+before the ingredients, labelled as a note, or ending with a serving or storage aside. Do not \
+split a line or move part of it. notes: tips, do-ahead, storage, serving suggestions, dietary \
+flags, parenthetical group notes. photos: caption lines of this item's photos.
 
-Outside items. captions: photo captions belonging to no item; lines marked [caption] sit \
-inside a figure and go in photos or captions, never in title, even when they name the dish. \
-chapter_headings: chapter or part titles. ignored: \
-navigation, running heads, filler, and prose that belongs to no titled item.
+Outside items. captions: photo captions belonging to no item; lines marked [caption] or \
+[figcaption] sit inside a figure and go in photos or captions, never in title, even when they \
+name the dish. chapter_headings: chapter or part titles. Any line you omit is ignored.
 
 Only the first item may continue a recipe cut before this chunk: then its title is [] and \
 the continuation title given in the message applies. Every other item needs its own title \
-line. Never invent a title from a caption, a link, or a neighbouring recipe. A line naming \
+span. Never invent a title from a caption, a link, or a neighbouring recipe. A line naming \
 another recipe with \"this page\" or a page number is an ingredient, step, or note, never a \
 title; a bare label such as \"Do Ahead\", \"Note\", or \"Special Equipment:\" is not a title \
-either. If nothing here \
-belongs to a titled item, return items=[] and list every line under ignored or \
-chapter_headings.";
+either. If nothing here belongs to a titled item, return items=[].";
 
-/// Build the request for one chunk.
+/// Build the request for one chunk. The system prompt and tool schema are
+/// frozen across every chunk in a book so provider prompt prefix caching hits.
 pub fn build_request(chunk: &Chunk, book: &BookLines) -> ChunkRequest {
     let text = chunk.text(book);
     let user = match &chunk.title_hint {
@@ -276,14 +393,11 @@ pub fn build_request(chunk: &Chunk, book: &BookLines) -> ChunkRequest {
         system: SYSTEM_PROMPT.to_string(),
         user,
         tool_name: TOOL_NAME.to_string(),
-        tool_schema: tool_schema(chunk.lines()),
+        tool_schema: tool_schema(),
     }
 }
 
-/// The tool schema with every index bounded to `[0, line_count)`. Subschemas
-/// are inlined and formats stripped because Gemini's function declarations
-/// accept neither `$ref` nor `format`.
-pub fn tool_schema(line_count: usize) -> Value {
+static FROZEN_SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     let settings = SchemaSettings::draft07().with(|s| {
         s.inline_subschemas = true;
         s.meta_schema = None;
@@ -294,17 +408,25 @@ pub fn tool_schema(line_count: usize) -> Value {
         obj.remove("$schema");
         obj.remove("title");
     }
-    bound_integers(&mut value, line_count.saturating_sub(1));
+    normalize_schema(&mut value);
     value
+});
+
+/// The frozen tool schema, byte-identical across every chunk in a book for
+/// optimal Anthropic/OpenAI prompt prefix caching. Subschemas are inlined,
+/// `format` and per-chunk `maximum` are stripped, and documented enums are
+/// folded into plain `enum` arrays for Gemini compatibility.
+pub fn tool_schema() -> Value {
+    FROZEN_SCHEMA.clone()
 }
 
-fn bound_integers(value: &mut Value, max: usize) {
+fn normalize_schema(value: &mut Value) {
     match value {
         Value::Object(map) => {
             if map.get("type").and_then(Value::as_str) == Some("integer") {
                 map.remove("format");
+                map.remove("maximum");
                 map.insert("minimum".into(), Value::from(0));
-                map.insert("maximum".into(), Value::from(max));
             }
             // A documented enum comes out as `oneOf: [{const, description}]`;
             // fold it into a plain `enum` with the descriptions merged.
@@ -331,12 +453,12 @@ fn bound_integers(value: &mut Value, max: usize) {
                 }
             }
             for v in map.values_mut() {
-                bound_integers(v, max);
+                normalize_schema(v);
             }
         }
         Value::Array(items) => {
             for v in items {
-                bound_integers(v, max);
+                normalize_schema(v);
             }
         }
         _ => {}
@@ -469,6 +591,7 @@ fn title_from_prose(text: &str) -> String {
 /// Page furniture the models rightly skip: dot leaders and rules, one or
 /// two characters, a bare time ("10 minutes", "1 hr"), a table cell of
 /// symbols and a number ("* 6 * PLACE").
+#[cfg(test)]
 fn is_furniture(text: &str) -> bool {
     let t = text.trim();
     let alnum = t.chars().filter(|c| c.is_alphanumeric()).count();
@@ -509,14 +632,51 @@ fn is_furniture(text: &str) -> bool {
         || (t.starts_with('*') && t.split_whitespace().count() <= 4)
 }
 
-/// Lower a tool answer for `chunk` into text with global line indices.
-pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered, Invalid> {
-    let mut payload: Payload = serde_json::from_value(unwrap_string_payload(payload)?)
-        .map_err(|e| Invalid(format!("the answer does not match the tool schema: {e}")))?;
-    for item in &mut payload.items {
-        payload.ignored.extend(std::mem::take(&mut item.ignored));
+fn expand_item(item: PayloadItem, n: usize) -> Result<ExpandedItem, Invalid> {
+    let mut sections = Vec::with_capacity(item.sections.len());
+    for s in item.sections {
+        sections.push(ExpandedSection {
+            name: s.name.expand(n, "section name")?,
+            ingredients: s.ingredients.expand(n, "ingredients")?,
+            steps: s.steps.expand(n, "steps")?,
+        });
     }
+    Ok(ExpandedItem {
+        kind: item.kind,
+        title: item.title.expand(n, "title")?,
+        variation_of: item.variation_of.expand(n, "variation_of")?,
+        description: item.description.expand(n, "description")?,
+        recipe_yield: item.recipe_yield.expand(n, "recipe_yield")?,
+        prep: item.times.prep.expand(n, "times.prep")?,
+        cook: item.times.cook.expand(n, "times.cook")?,
+        active: item.times.active.expand(n, "times.active")?,
+        total: item.times.total.expand(n, "times.total")?,
+        equipment: item.equipment.expand(n, "equipment")?,
+        category: item.category.expand(n, "category")?,
+        page: item.page.expand(n, "page")?,
+        sections,
+        notes: item.notes.expand(n, "notes")?,
+        photos: item.photos.expand(n, "photos")?,
+        ingredients: item.ingredients.expand(n, "ingredients")?,
+        steps: item.steps.expand(n, "steps")?,
+    })
+}
+
+/// Lower a tool answer for `chunk` into text with global line indices.
+/// Every `LineSelection` span is bounds-checked and expanded into verbatim
+/// lines; unlisted lines default to `ignored` (or `captions` when inside a
+/// figure).
+pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered, Invalid> {
+    let payload: Payload = serde_json::from_value(unwrap_string_payload(payload)?)
+        .map_err(|e| Invalid(format!("the answer does not match the tool schema: {e}")))?;
     let n = chunk.lines();
+    let expanded_captions = payload.captions.expand(n, "captions")?;
+    let expanded_headings = payload.chapter_headings.expand(n, "chapter_headings")?;
+    let mut payload_items = Vec::with_capacity(payload.items.len());
+    for item in payload.items {
+        payload_items.push(expand_item(item, n)?);
+    }
+
     let mut used: HashMap<usize, (&'static str, usize)> = HashMap::new();
     let mut take = |indices: &[usize],
                     field: &'static str,
@@ -538,12 +698,12 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
                         return Ok(None);
                     }
                     if owner == usize::MAX && previous_owner != usize::MAX {
-                        // Also listed under captions or ignored: the item's
+                        // Also listed under captions or chapter_headings: the item's
                         // use wins.
                         return Ok(None);
                     }
                     return Err(Invalid(format!(
-                        "line {i} is assigned to both {previous} and {field}; every line belongs to exactly one field"
+                        "line {i} is assigned to both {previous} and {field}; every line belongs to at most one field"
                     )));
                 }
                 used.insert(i, (field, owner));
@@ -556,7 +716,6 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
             .collect()
     };
 
-    let mut payload_items = payload.items;
     payload_items.sort_by_key(first_index);
     fold_untitled_items(&mut payload_items);
     fold_prose_variations(&mut payload_items, chunk, book);
@@ -630,10 +789,10 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
         let page = take(&item.page, "page", index)?.into_iter().next();
         let mut times = RecipeTimes::default();
         for (field, indices, slot) in [
-            ("times.prep", &item.times.prep, &mut times.prep),
-            ("times.cook", &item.times.cook, &mut times.cook),
-            ("times.active", &item.times.active, &mut times.active),
-            ("times.total", &item.times.total, &mut times.total),
+            ("times.prep", &item.prep, &mut times.prep),
+            ("times.cook", &item.cook, &mut times.cook),
+            ("times.active", &item.active, &mut times.active),
+            ("times.total", &item.total, &mut times.total),
         ] {
             *slot = take(indices, field, index)?
                 .into_iter()
@@ -721,83 +880,40 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
             }
         }
     }
-    let mut captions: Vec<usize> = take(&payload.captions, "captions", usize::MAX)?
+    let mut captions: Vec<usize> = take(&expanded_captions, "captions", usize::MAX)?
         .into_iter()
         .map(|t| t.line)
         .collect();
-    let chapter_headings: Vec<usize> =
-        take(&payload.chapter_headings, "chapter_headings", usize::MAX)?
-            .into_iter()
-            .map(|t| t.line)
-            .collect();
-    let mut ignored: Vec<usize> = take(&payload.ignored, "ignored", usize::MAX)?
+    let chapter_headings: Vec<usize> = take(&expanded_headings, "chapter_headings", usize::MAX)?
         .into_iter()
         .map(|t| t.line)
         .collect();
-    let mut auto_ignored = Vec::new();
-    let mut prose_missing = Vec::new();
+    // Unlisted lines default to ignored (or captions when inside a figure).
+    let mut ignored = Vec::new();
     for i in (0..n).filter(|i| !used.contains_key(i)) {
         let global = chunk.global(i);
-        let line = &book.lines[global];
-        let text = book.text(global);
-        if line.clean.in_figure {
-            // A caption the model skipped is still a caption.
+        if book.lines[global].clean.in_figure {
             captions.push(global);
-        } else if is_structural_label(text, line.clean.heading.is_some()) || is_furniture(text) {
-            // Method sub-headings ("MAKE THE PASTE"), bare labels, headings,
-            // and page furniture (dot leaders, "10 minutes", "* 6 *") carry
-            // no recipe text; leaving them out is harmless.
-            auto_ignored.push(global);
         } else {
-            prose_missing.push(i);
+            ignored.push(global);
         }
     }
-    if !prose_missing.is_empty() {
-        let losable = prose_missing.len() <= MAX_AUTO_IGNORED
-            && prose_missing
-                .iter()
-                .all(|&i| !crate::lines::looks_like_quantity_text(book.text(chunk.global(i))));
-        if !losable {
-            return Err(Invalid(format!(
-                "lines {prose_missing:?} are not assigned to any field; put every line in an item field, captions, chapter_headings, or ignored"
-            )));
-        }
-        auto_ignored.extend(prose_missing.iter().map(|&i| chunk.global(i)));
-    }
-    auto_ignored.sort_unstable();
-    ignored.extend(auto_ignored.iter().copied());
+    ignored.sort_unstable();
     captions.sort_unstable();
     Ok(Lowered {
         items,
         captions,
         chapter_headings,
         ignored,
-        auto_ignored,
+        auto_ignored: Vec::new(),
     })
-}
-
-/// Unassigned prose lines tolerated per chunk (they are ignored and flagged);
-/// an unassigned quantity line always fails the answer.
-pub const MAX_AUTO_IGNORED: usize = 3;
-
-/// A short heading-like line: a heading tag, an upper-case label ("MAKE THE
-/// PASTE"), or a label ending in a colon. Never a quantity.
-fn is_structural_label(text: &str, heading: bool) -> bool {
-    let t = text.trim();
-    if t.is_empty() || t.len() > 60 || crate::lines::looks_like_quantity_text(t) {
-        return false;
-    }
-    if heading || t.ends_with(':') || crate::validate::is_label(t) {
-        return true;
-    }
-    t.chars().any(|c| c.is_alphabetic()) && !t.chars().any(|c| c.is_lowercase())
 }
 
 /// An untitled item after the first is a component the model split off (a
 /// pizza's per-pie blocks, a sauce printed under its dish): fold it into the
 /// item before it as extra sections, notes, and photos. Nothing is lost and
 /// the first item keeps its continuation meaning.
-fn fold_untitled_items(items: &mut Vec<PayloadItem>) {
+fn fold_untitled_items(items: &mut Vec<ExpandedItem>) {
     let mut i = 1;
     while i < items.len() {
         if !items[i].title.is_empty() {
@@ -822,12 +938,7 @@ fn fold_untitled_items(items: &mut Vec<PayloadItem>) {
         }
         prev.notes.extend(orphan.category.iter().copied());
         prev.notes.extend(orphan.page.iter().copied());
-        for t in [
-            orphan.times.prep,
-            orphan.times.cook,
-            orphan.times.active,
-            orphan.times.total,
-        ] {
+        for t in [orphan.prep, orphan.cook, orphan.active, orphan.total] {
             prev.notes.extend(t.iter().copied());
         }
     }
@@ -835,9 +946,9 @@ fn fold_untitled_items(items: &mut Vec<PayloadItem>) {
 
 /// A line listed in two fields of the same item is a lossless duplicate:
 /// keep it in the field with higher precedence and drop the other.
-fn dedupe_within_item(item: &mut PayloadItem) {
+fn dedupe_within_item(item: &mut ExpandedItem) {
     let mut seen: HashSet<usize> = HashSet::new();
-    let mut keep = |list: &mut IndexList| list.retain(|i| seen.insert(*i));
+    let mut keep = |list: &mut Vec<usize>| list.retain(|i| seen.insert(*i));
     keep(&mut item.title);
     for s in &mut item.sections {
         keep(&mut s.name);
@@ -849,10 +960,10 @@ fn dedupe_within_item(item: &mut PayloadItem) {
         keep(&mut s.steps);
     }
     keep(&mut item.recipe_yield);
-    keep(&mut item.times.prep);
-    keep(&mut item.times.cook);
-    keep(&mut item.times.active);
-    keep(&mut item.times.total);
+    keep(&mut item.prep);
+    keep(&mut item.cook);
+    keep(&mut item.active);
+    keep(&mut item.total);
     keep(&mut item.equipment);
     keep(&mut item.category);
     keep(&mut item.page);
@@ -866,7 +977,7 @@ fn dedupe_within_item(item: &mut PayloadItem) {
 /// A variation whose "title" is a whole paragraph ("Mint: Omit the malted
 /// milk powder and add ½ teaspoon peppermint…") is a note on the recipe
 /// before it, not an item; fold its lines into that recipe's notes.
-fn fold_prose_variations(items: &mut Vec<PayloadItem>, chunk: &Chunk, book: &BookLines) {
+fn fold_prose_variations(items: &mut Vec<ExpandedItem>, chunk: &Chunk, book: &BookLines) {
     let mut i = 1;
     while i < items.len() {
         let prose = items[i].kind == Kind::Variation
@@ -882,8 +993,7 @@ fn fold_prose_variations(items: &mut Vec<PayloadItem>, chunk: &Chunk, book: &Boo
         let Some(prev) = items.get_mut(i - 1) else {
             continue;
         };
-        prev.notes.extend(orphan.title.drain(..));
-        orphan.title.clear();
+        prev.notes.append(&mut orphan.title);
         prev.notes.extend(orphan.description.iter().copied());
         prev.notes.extend(orphan.notes.iter().copied());
         prev.notes.extend(orphan.recipe_yield.iter().copied());
@@ -901,7 +1011,7 @@ fn fold_prose_variations(items: &mut Vec<PayloadItem>, chunk: &Chunk, book: &Boo
 
 /// Items sort by their title line; an untitled continuation sorts by its
 /// first claimed line.
-fn first_index(item: &PayloadItem) -> usize {
+fn first_index(item: &ExpandedItem) -> usize {
     if let Some(&t) = item.title.iter().min() {
         return t;
     }
@@ -913,10 +1023,10 @@ fn first_index(item: &PayloadItem) -> usize {
         &item.equipment,
         &item.category,
         &item.page,
-        &item.times.prep,
-        &item.times.cook,
-        &item.times.active,
-        &item.times.total,
+        &item.prep,
+        &item.cook,
+        &item.active,
+        &item.total,
         &item.photos,
     ]
     .into_iter()
@@ -933,14 +1043,14 @@ fn first_index(item: &PayloadItem) -> usize {
 
 /// A printed line that several metadata fields point at ("Prep 10 min | Cook
 /// 20 min") has one owner: it moves to notes and those fields empty out.
-fn move_combined_metadata_to_notes(item: &mut PayloadItem) {
+fn move_combined_metadata_to_notes(item: &mut ExpandedItem) {
     let mut counts: HashMap<usize, usize> = HashMap::new();
     for indices in [
         &item.category,
-        &item.times.prep,
-        &item.times.cook,
-        &item.times.active,
-        &item.times.total,
+        &item.prep,
+        &item.cook,
+        &item.active,
+        &item.total,
     ] {
         for &i in indices {
             *counts.entry(i).or_default() += 1;
@@ -956,10 +1066,10 @@ fn move_combined_metadata_to_notes(item: &mut PayloadItem) {
     }
     for indices in [
         &mut item.category,
-        &mut item.times.prep,
-        &mut item.times.cook,
-        &mut item.times.active,
-        &mut item.times.total,
+        &mut item.prep,
+        &mut item.cook,
+        &mut item.active,
+        &mut item.total,
     ] {
         indices.retain(|i| !combined.contains(i));
     }
@@ -975,10 +1085,10 @@ fn move_combined_metadata_to_notes(item: &mut PayloadItem) {
 /// section. When the whole method is printed after every ingredient group, it
 /// is one shared method and lives in the main section. Sections are then
 /// ordered by source position.
-fn normalize_sections(item: &mut PayloadItem) {
+fn normalize_sections(item: &mut ExpandedItem) {
     if !item.ingredients.is_empty() || !item.steps.is_empty() {
-        item.sections.push(PayloadSection {
-            name: IndexList::default(),
+        item.sections.push(ExpandedSection {
+            name: Vec::new(),
             ingredients: std::mem::take(&mut item.ingredients),
             steps: std::mem::take(&mut item.steps),
         });
@@ -990,7 +1100,7 @@ fn normalize_sections(item: &mut PayloadItem) {
         .collect();
     ingredients.sort_unstable();
     if !item.sections.iter().any(|s| s.name.is_empty()) {
-        item.sections.push(PayloadSection::default());
+        item.sections.push(ExpandedSection::default());
     }
     for line in ingredients {
         let target = item
@@ -1036,7 +1146,7 @@ fn normalize_sections(item: &mut PayloadItem) {
             .collect();
         steps.sort_unstable();
         if let Some(main) = item.sections.iter_mut().find(|s| s.name.is_empty()) {
-            main.steps = IndexList(steps);
+            main.steps = steps;
         }
     }
     item.sections
@@ -1255,11 +1365,10 @@ mod tests {
     }
 
     #[rstest]
-    #[case::unassigned_quantity(json!({"items":[{"title":[0],"sections":[{"ingredients":[2]}]}],"ignored":[1,3,5,6]}), "not assigned")]
-    #[case::too_many_unassigned(json!({"items":[{"title":[0],"sections":[{"ingredients":[2,4]}]}],"ignored":[]}), "not assigned")]
-    #[case::double_across_items(json!({"items":[{"title":[0],"sections":[{"ingredients":[2]}]},{"title":[3],"sections":[{"ingredients":[2,4]}]}],"ignored":[1,5,6]}), "assigned to both")]
-    #[case::out_of_range(json!({"items":[{"title":[0],"sections":[{"ingredients":[9]}]}],"ignored":[1,2,3,4,5,6]}), "out of range")]
-    #[case::continuation_without_hint(json!({"items":[{"title":[],"sections":[{"ingredients":[2]}]}],"ignored":[0,1,3,4,5,6]}), "no continuation title")]
+    #[case::double_across_items(json!({"items":[{"title":[[0,0]],"sections":[{"ingredients":[[2,2]]}]},{"title":[[3,3]],"sections":[{"ingredients":[[2,2],[4,4]]}]}]}), "assigned to both")]
+    #[case::out_of_range(json!({"items":[{"title":[[0,0]],"sections":[{"ingredients":[[2,9]]}]}]}), "out of range")]
+    #[case::reversed_span(json!({"items":[{"title":[[0,0]],"sections":[{"ingredients":[[5,2]]}]}]}), "start exceeds end")]
+    #[case::continuation_without_hint(json!({"items":[{"title":[],"sections":[{"ingredients":[[2,2]]}]}]}), "no continuation title")]
     fn rejects_bad_coverage(#[case] payload: Value, #[case] message: &str) {
         let (book, chunk) = book_and_chunk(SOUP, 0);
         let err = lower(&chunk, &book, payload).unwrap_err();
@@ -1356,15 +1465,14 @@ mod tests {
     }
 
     #[test]
-    fn a_few_dropped_prose_lines_are_ignored_and_reported() {
+    fn unlisted_lines_default_to_ignored() {
         let (book, chunk) = book_and_chunk(SOUP, 0);
-        // Lines 3 ("Paste") and 6 ("(V)") are left out. ("A translation"
-        // parses as a quantity — "a" is one — so it would not be losable.)
-        let payload =
-            json!({"items":[{"title":[0,1],"sections":[{"ingredients":[2,4],"steps":[5]}]}]});
+        // Lines 3 ("Paste") and 6 ("(V)") are unlisted and default to ignored
+        // without requiring an explicit `ignored` array in the payload.
+        let payload = json!({"items":[{"title":[[0,1]],"sections":[{"ingredients":[[2,2],[4,4]],"steps":[[5,5]]}]}]});
         let lowered = lower(&chunk, &book, payload).unwrap();
-        assert_eq!(lowered.auto_ignored, [3, 6]);
-        assert!(lowered.ignored.contains(&3) && lowered.ignored.contains(&6));
+        assert_eq!(lowered.ignored, [3, 6]);
+        assert!(lowered.auto_ignored.is_empty());
     }
 
     #[test]
@@ -1384,7 +1492,7 @@ mod tests {
         let item = lower(&chunk, &book, payload).unwrap().items.remove(0);
         assert_eq!(item.ingredient_count(), 2);
         assert_eq!(item.step_count(), 1);
-        let schema = tool_schema(7).to_string();
+        let schema = tool_schema().to_string();
         assert!(
             !schema.contains("\"steps\":{\"type\":\"array\"},\"title\""),
             "item-level fields stay out of the schema"
@@ -1550,21 +1658,37 @@ mod tests {
     }
 
     #[test]
-    fn schema_is_bounded_inlined_and_format_free() {
-        let schema = tool_schema(7);
+    fn schema_is_frozen_inlined_and_format_free() {
+        let schema = tool_schema();
         let text = schema.to_string();
         assert!(!text.contains("$ref"), "{text}");
         assert!(!text.contains("$defs"), "{text}");
         assert!(!text.contains("\"format\""), "{text}");
         assert!(!text.contains("$schema"));
-        assert!(text.contains("\"maximum\":6"));
+        assert!(
+            !text.contains("\"maximum\""),
+            "no per-chunk maximum so prompt prefix caching hits: {text}"
+        );
+        assert!(
+            !text.contains("\"ignored\""),
+            "ignored is dropped from schema; unlisted lines default to ignored: {text}"
+        );
         assert!(text.contains("\"maxItems\":1"));
+        assert!(text.contains("\"minItems\":2"));
+        assert!(text.contains("\"maxItems\":2"));
         assert!(text.contains("\"additionalProperties\":false"));
         assert!(!text.contains("oneOf"), "{text}");
         assert!(!text.contains("const"), "{text}");
         assert_eq!(
             schema["properties"]["items"]["items"]["properties"]["kind"]["enum"],
             json!(["recipe", "variation", "technique", "essay"])
+        );
+        // Frozen across different chunk sizes.
+        let (book_a, chunk_a) = book_and_chunk(&["A", "B"], 0);
+        let (book_b, chunk_b) = book_and_chunk(&["A", "B", "C", "D", "E", "F", "G", "H"], 0);
+        assert_eq!(
+            build_request(&chunk_a, &book_a).tool_schema,
+            build_request(&chunk_b, &book_b).tool_schema
         );
     }
 
@@ -1575,6 +1699,6 @@ mod tests {
         let request = build_request(&chunk, &book);
         assert!(request.user.starts_with("Continuation title (use only if the source starts mid-recipe): Cut Recipe\n\n0: alpha\n1: beta"));
         assert_eq!(request.tool_name, TOOL_NAME);
-        assert!(request.system.contains("exactly once"));
+        assert!(request.system.contains("[start, end]"));
     }
 }

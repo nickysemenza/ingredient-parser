@@ -128,6 +128,7 @@ mod tests {
             confidence: Confidence::High,
             fell_back: false,
             unparsed_digit: false,
+            ..ParseNotes::default()
         };
         let spans = vec![
             span(Field::Amount, 0..6, "2 cups"),
@@ -149,6 +150,7 @@ mod tests {
             confidence: Confidence::Low,
             fell_back: false,
             unparsed_digit: true,
+            ..ParseNotes::default()
         };
         let spans = vec![span(Field::Name, 0..26, "Pierre Ferrand 1840 Cognac")];
         let out = render(&decomp("Pierre Ferrand 1840 Cognac", spans), &diag, false);

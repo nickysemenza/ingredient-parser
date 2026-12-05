@@ -9,8 +9,10 @@
 
 use std::collections::HashSet;
 
+use crate::canonical::SubRecipeRefMethod;
 use crate::parser::token::matching_close_paren;
 use crate::parser::{MeasurementMode, MeasurementParser};
+use crate::quantity::AmountExpr;
 use crate::unit::Measure;
 
 /// The kind of a single top-level parenthetical, judged from its inner text.
@@ -169,12 +171,46 @@ pub(crate) fn is_descriptive(inner: &str) -> bool {
     false
 }
 
-/// Parse a parenthetical's amount payload once. Explicit quantities and
-/// approximation qualifiers are supported; source/yield descriptions are not.
-pub(crate) fn amounts(inner: &str, units: &std::collections::HashSet<String>) -> Vec<Measure> {
+/// Extract structured sub-recipe reference details `(page, method)` from a
+/// parenthetical's inner text (e.g. `"see page 123"`, `"page 214"`, `"this page"`,
+/// `"this page; optional"`, `"recipe follows; optional"`, `"see note"`).
+pub(crate) fn extract_sub_recipe_ref(inner: &str) -> Option<(Option<u32>, SubRecipeRefMethod)> {
+    let trimmed = inner.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    // Check for an explicit page number anywhere in a cross-ref / cross-ref-optional paren.
+    crate::lazy_regex!(PAGE_NUM, r"(?i)\bpage\s+(\d+)\b");
+    if (is_cross_reference(trimmed) || is_optional(trimmed))
+        && let Some(caps) = PAGE_NUM.captures(trimmed)
+        && let Ok(page) = caps[1].parse::<u32>()
+    {
+        return Some((Some(page), SubRecipeRefMethod::PageRef));
+    }
+
+    if lower.contains("recipe follows") {
+        return Some((None, SubRecipeRefMethod::RecipeFollows));
+    }
+
+    if is_cross_reference(trimmed)
+        || CROSS_REF_OPTIONAL.is_match(&format!("({trimmed})"))
+        || optional_note(trimmed).is_some_and(is_cross_reference)
+    {
+        return Some((None, SubRecipeRefMethod::ThisPage));
+    }
+
+    if is_note_reference(trimmed) || optional_note(trimmed).is_some_and(is_note_reference) {
+        return Some((None, SubRecipeRefMethod::SeeNote));
+    }
+
+    None
+}
+
+/// Parse a parenthetical's structured [`AmountExpr`] payload once.
+pub(crate) fn amount_exprs(
+    inner: &str,
+    units: &std::collections::HashSet<String>,
+) -> Vec<AmountExpr> {
     let mut text = inner.trim();
-    // A per-item weight describes the counted food; it is not an equivalent
-    // total amount. Do not mistake "each" for an opaque counted noun.
     if text
         .split_whitespace()
         .next_back()
@@ -199,12 +235,8 @@ pub(crate) fn amounts(inner: &str, units: &std::collections::HashSet<String>) ->
         return Vec::new();
     }
     let parser = MeasurementParser::new(units, MeasurementMode::IngredientList);
-    let mut amounts = Vec::new();
-    // A counted noun can separate equivalent measures: "12 peaches, 4 pounds".
-    // Every comma-delimited part must independently be a measure; a descriptive
-    // continuation such as "12 peaches, peeled" keeps the entire aside intact.
+    let mut exprs = Vec::new();
     let separators = text.match_indices(',').filter_map(|(i, _)| {
-        // A thousands separator belongs to the quantity, not the aside list.
         let numeric = i > 0
             && text.as_bytes()[i - 1].is_ascii_digit()
             && text.as_bytes().get(i + 1).is_some_and(u8::is_ascii_digit);
@@ -214,7 +246,7 @@ pub(crate) fn amounts(inner: &str, units: &std::collections::HashSet<String>) ->
     for end in separators.chain(std::iter::once(text.len())) {
         let part = &text[start..end];
         start = end + 1;
-        let Ok((remaining, mut measures)) = parser.parse_measurement_list(part.trim()) else {
+        let Ok((remaining, mut parsed_exprs)) = parser.parse_amount_expr_list(part.trim()) else {
             return Vec::new();
         };
         let remaining = remaining.trim();
@@ -237,14 +269,24 @@ pub(crate) fn amounts(inner: &str, units: &std::collections::HashSet<String>) ->
             return Vec::new();
         }
         if let Some(size) = count_size
-            && let Some(measure) = measures.last_mut()
-            && matches!(measure.unit(), crate::unit::Unit::Whole)
+            && let Some(expr) = parsed_exprs.last_mut()
+            && let Some(term) = expr.terms.last_mut()
+            && matches!(term.measure.unit(), crate::unit::Unit::Whole)
         {
-            *measure = measure.relabel_unit(size);
+            term.measure = term.measure.relabel_unit(size);
         }
-        amounts.extend(measures);
+        exprs.extend(parsed_exprs);
     }
-    amounts
+    exprs
+}
+
+/// Parse a parenthetical's amount payload once. Explicit quantities and
+/// approximation qualifiers are supported; source/yield descriptions are not.
+pub(crate) fn amounts(inner: &str, units: &std::collections::HashSet<String>) -> Vec<Measure> {
+    amount_exprs(inner, units)
+        .into_iter()
+        .flat_map(|e| e.effective_measures())
+        .collect()
 }
 
 /// The inner is a bare alias — non-empty, no digits, no vulgar fractions.

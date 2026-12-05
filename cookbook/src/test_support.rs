@@ -401,23 +401,35 @@ impl Oracle {
                 _ if steps > 0 => "technique",
                 _ => "essay",
             };
+            let to_spans = |v: &[usize]| crate::contract::LineSelection::from_indices(v);
             let sections: Vec<Value> = d
                 .sections
                 .iter()
-                .map(|(n, i, s)| json!({"name": n, "ingredients": i, "steps": s}))
+                .map(|(n, i, s)| {
+                    json!({
+                        "name": to_spans(n),
+                        "ingredients": to_spans(i),
+                        "steps": to_spans(s),
+                    })
+                })
                 .collect();
             items.push(json!({
                 "kind": kind,
-                "title": d.title,
-                "variation_of": d.variation_of,
-                "description": d.description,
-                "recipe_yield": d.recipe_yield,
-                "equipment": d.equipment,
-                "notes": d.notes,
+                "title": to_spans(&d.title),
+                "variation_of": to_spans(&d.variation_of),
+                "description": to_spans(&d.description),
+                "recipe_yield": to_spans(&d.recipe_yield),
+                "equipment": to_spans(&d.equipment),
+                "notes": to_spans(&d.notes),
                 "sections": sections,
             }));
         }
-        json!({"items": items, "captions": captions, "chapter_headings": chapter_headings, "ignored": ignored})
+        let _ = ignored; // Unlisted lines default to ignored in v2.
+        json!({
+            "items": items,
+            "captions": crate::contract::LineSelection::from_indices(&captions),
+            "chapter_headings": crate::contract::LineSelection::from_indices(&chapter_headings),
+        })
     }
 }
 

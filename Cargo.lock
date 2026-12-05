@@ -4085,7 +4085,6 @@ name = "recipe-scraper"
 version = "0.1.0"
 dependencies = [
  "html-escape",
- "ingredient",
  "pretty_assertions",
  "recipe-parsing",
  "recipe-types",

@@ -251,7 +251,7 @@ pub fn assemble(
                                         line: t.line,
                                         parsed,
                                         confidence,
-                                        reference: None,
+                                        refs: Vec::new(),
                                     }
                                 })
                                 .collect(),

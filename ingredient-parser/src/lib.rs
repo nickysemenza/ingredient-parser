@@ -164,8 +164,8 @@
 //! use ingredient::from_str;
 //!
 //! let ingredient = from_str("2 cups all-purpose flour, sifted");
-//! assert_eq!(ingredient.name, "all-purpose flour");
-//! assert_eq!(ingredient.amounts.len(), 1);
+//! assert_eq!(ingredient.primary_name(), "all-purpose flour");
+//! assert_eq!(ingredient.effective_measures().len(), 1);
 //! assert_eq!(ingredient.modifier, Some("sifted".to_string()));
 //! ```
 //!
@@ -178,22 +178,38 @@
 //!
 //! let parser = IngredientParser::new();
 //! let ingredient = parser.from_str("1¼ cups / 155.5g flour");
-//! assert_eq!(ingredient.amounts.len(), 2); // Multiple units parsed
+//! assert_eq!(ingredient.effective_measures().len(), 2); // Multiple units parsed
 //! ```
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+/// Semver version of the ingredient parser AST and parsing rules.
+pub const PARSER_VERSION: &str = "2.0.0";
+
+pub use crate::canonical::{
+    DensityQualifier, EdibleState, IngredientItem, ItemsRelation, SubRecipeHint,
+    SubRecipeRefMethod, canonicalize_ingredient_name,
+};
+pub use crate::drift::{DriftField, ParseDrift, parse_drift};
 pub use crate::error::{IngredientError, IngredientResult};
 pub use crate::ingredient::Ingredient;
+pub use crate::quantity::{AmountExpr, MeasuredQuantity, PlusExtra, Quantity, QuantityTerm};
+pub use crate::recipe_yield::{
+    ParsedRecipeYield, ServingsRange, YieldAmount, YieldUnitKind, parse_yield,
+};
 pub use crate::usage::{IngredientUsage, classify_usage};
 use parser::{MeasurementMode, MeasurementParser};
-use unit::Measure;
+use unit::{Measure, Unit};
 
+pub mod canonical;
+pub mod drift;
 pub mod error;
 pub mod fraction;
 pub mod ingredient;
 pub(crate) mod parser;
+pub mod quantity;
+pub mod recipe_yield;
 pub mod rich_text;
 pub mod trace;
 pub mod unit;
@@ -214,7 +230,7 @@ pub(crate) use parser::Res;
 ///
 /// # Returns
 ///
-/// An [`Ingredient`] struct containing the parsed name, amounts, and modifier.
+/// An [`Ingredient`] struct containing the structured items, quantity, and modifier.
 /// If parsing fails completely, returns an ingredient with just the input as the name.
 ///
 /// # Examples
@@ -223,22 +239,32 @@ pub(crate) use parser::Res;
 /// use ingredient::from_str;
 ///
 /// let ingredient = from_str("2 cups all-purpose flour, sifted");
-/// assert_eq!(ingredient.name, "all-purpose flour");
-/// assert_eq!(ingredient.amounts.len(), 1);
+/// assert_eq!(ingredient.primary_name(), "all-purpose flour");
+/// assert_eq!(ingredient.effective_measures().len(), 1);
 /// assert_eq!(ingredient.modifier, Some("sifted".to_string()));
 ///
 /// // Handles fractions and multiple units
 /// let ingredient = from_str("1¼ cups / 155.5g flour");
-/// assert_eq!(ingredient.amounts.len(), 2);
+/// assert_eq!(ingredient.effective_measures().len(), 2);
 ///
 /// // Gracefully handles unparseable input
 /// let ingredient = from_str("some weird ingredient");
-/// assert_eq!(ingredient.name, "some weird ingredient");
+/// assert_eq!(ingredient.primary_name(), "some weird ingredient");
 /// ```
 ///
 /// Use [`IngredientParser`] directly for more control over parsing behavior.
 pub fn from_str(input: &str) -> Ingredient {
     DEFAULT_PARSER.from_str(input)
+}
+
+/// Parse a standalone amount string using the shared default parser.
+pub fn parse_amount(input: &str) -> IngredientResult<Vec<Measure>> {
+    DEFAULT_PARSER.parse_amount(input)
+}
+
+/// Borrow the shared process-lifetime default [`IngredientParser`].
+pub fn default_parser() -> &'static IngredientParser {
+    &DEFAULT_PARSER
 }
 
 /// Decompose a line into final-field spans over the authored source, using the
@@ -263,11 +289,12 @@ pub fn parse_line(input: &str, options: ParseOptions) -> ParseExecution {
     DEFAULT_PARSER.parse_line(input, options)
 }
 
-/// Shared default parser used by the free [`from_str`]. Building an
+/// Shared default parser used by convenience functions ([`from_str`],
+/// [`parse_amount`], [`parse_yield`], [`rich_text::RichParser::new`]). Building an
 /// [`IngredientParser`] allocates two `HashSet<String>` of default vocab, so we
 /// construct it once and borrow it for every call. `IngredientParser` is
-/// `Send + Sync` and immutable in `from_str`, so a process-lifetime static is safe.
-static DEFAULT_PARSER: LazyLock<IngredientParser> = LazyLock::new(IngredientParser::new);
+/// `Send + Sync` and immutable, so a process-lifetime static is safe.
+pub(crate) static DEFAULT_PARSER: LazyLock<IngredientParser> = LazyLock::new(IngredientParser::new);
 
 /// How confident the parser is in a result, derived from how it was reached.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -309,16 +336,35 @@ pub enum Confidence {
 /// [`fell_back`]: ParseNotes::fell_back
 /// [`unparsed_digit`]: ParseNotes::unparsed_digit
 /// [`confidence`]: ParseNotes::confidence
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 pub struct ParseNotes {
     /// Overall confidence in the parse (a convenience rollup of the booleans).
+    #[serde(default)]
     pub confidence: Confidence,
     /// The parse fell back to a name-only ingredient (no recognizer/core parse).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fell_back: bool,
     /// A quantity remained unresolved with no parsed measure: digits in the name
     /// or a recognized but unsupported quantity expression. Descriptive
     /// dimensions and discarded references do not trigger this review heuristic.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unparsed_digit: bool,
+    /// A unit in the parsed quantity is vague or non-standard (e.g. `pinch`,
+    /// `dash`, `handful`, `bunch`, `head`, or `Unit::Other`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambiguous_unit: bool,
+    /// The quantity contains an additive compound sum (e.g. `"1 cup plus 2 tbsp"`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compound_sum: bool,
+    /// The quantity contains a per-unit container/package size (e.g. `"2 (14.5 oz) cans"`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub container_size: bool,
+    /// The line expresses alternative food items (`ItemsRelation::Alternate` or
+    /// an alternative clause in the modifier).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alternate_items: bool,
 }
 
 /// A reason a parse is worth a human look, in report order.
@@ -391,13 +437,16 @@ impl ParseNotes {
         ingredient: &Ingredient,
         fell_back: bool,
         unresolved_quantity: bool,
+        has_alternative_modifier: bool,
     ) -> Self {
-        let had_digit = ingredient
-            .name
-            .chars()
-            .any(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c));
-        let unparsed_digit = (had_digit || unresolved_quantity) && ingredient.amounts.is_empty();
-        let confidence = if !ingredient.amounts.is_empty() {
+        let had_digit = ingredient.items.iter().any(|item| {
+            item.name
+                .chars()
+                .any(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
+        });
+        let has_quantity = ingredient.quantity.is_measured();
+        let unparsed_digit = (had_digit || unresolved_quantity) && !has_quantity;
+        let confidence = if has_quantity {
             // A structured parse with at least one amount.
             Confidence::High
         } else if unparsed_digit {
@@ -407,10 +456,31 @@ impl ParseNotes {
             // A plausible name-only ingredient (no digit, e.g. "salt to taste").
             Confidence::Medium
         };
+
+        let (ambiguous_unit, compound_sum, container_size) = match &ingredient.quantity {
+            Quantity::None => (false, false, false),
+            Quantity::Measured(mq) => {
+                let compound_sum = mq.equivalents.iter().any(AmountExpr::is_compound_sum);
+                let container_size = mq.equivalents.iter().any(AmountExpr::has_per_unit);
+                let ambiguous_unit = mq
+                    .equivalents
+                    .iter()
+                    .flat_map(|e| e.terms.iter())
+                    .any(|t| matches!(t.measure.unit(), Unit::Other(_)));
+                (ambiguous_unit, compound_sum, container_size)
+            }
+        };
+        let alternate_items =
+            ingredient.items_relation == ItemsRelation::Alternate || has_alternative_modifier;
+
         ParseNotes {
             confidence,
             fell_back,
             unparsed_digit,
+            ambiguous_unit,
+            compound_sum,
+            container_size,
+            alternate_items,
         }
     }
 }
@@ -720,7 +790,7 @@ pub struct ParseExecution {
 ///     .with_units(&["handful", "handfuls"]);
 ///
 /// let ingredient = parser.from_str("2 handfuls of nuts");
-/// assert_eq!(ingredient.name, "nuts");
+/// assert_eq!(ingredient.primary_name(), "nuts");
 /// ```
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct IngredientParser {
@@ -780,7 +850,7 @@ impl IngredientParser {
     ///     .with_units(&["sprig", "sprigs"]);
     ///
     /// let ingredient = parser.from_str("3 sprigs thyme");
-    /// assert_eq!(ingredient.name, "thyme");
+    /// assert_eq!(ingredient.primary_name(), "thyme");
     /// ```
     pub fn with_units(mut self, units: &[&str]) -> Self {
         self.units.extend(units.iter().map(|&s| s.to_string()));
@@ -833,7 +903,7 @@ impl IngredientParser {
     ///
     /// // Access the parsed ingredient
     /// if let Ok(ingredient) = result.result {
-    ///     println!("Parsed: {}", ingredient.name);
+    ///     println!("Parsed: {}", ingredient.primary_name());
     /// }
     /// ```
     pub fn parse_with_trace(&self, input: &str) -> trace::ParseWithTrace<Ingredient> {
@@ -919,6 +989,7 @@ mod review_reason_tests {
             confidence: Confidence::Low,
             fell_back: true,
             unparsed_digit: true,
+            ..Default::default()
         };
         assert_eq!(
             notes.review_reasons(),

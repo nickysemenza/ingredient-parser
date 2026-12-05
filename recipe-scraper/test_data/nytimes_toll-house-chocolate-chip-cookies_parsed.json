@@ -3,135 +3,370 @@
     {
       "ingredients": [
         {
-          "name": "all-purpose flour",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "2 1/4 cups all-purpose flour",
+          "items": [
             {
-              "unit": "cup",
-              "value": 2.25,
-              "upper_value": null
+              "name": "all-purpose flour",
+              "canonical_name": "all-purpose flour"
             }
           ],
-          "modifier": null,
-          "usage": "normal"
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "cup",
+                        "value": 2.25,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "usage": "normal",
+          "parse_notes": {
+            "confidence": "high"
+          }
         },
         {
-          "name": "baking soda",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "1 teaspoon baking soda",
+          "items": [
             {
-              "unit": "tsp",
-              "value": 1.0,
-              "upper_value": null
+              "name": "baking soda",
+              "canonical_name": "baking soda"
             }
           ],
-          "modifier": null,
-          "usage": "normal"
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "tsp",
+                        "value": 1.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "usage": "normal",
+          "parse_notes": {
+            "confidence": "high"
+          }
         },
         {
-          "name": "salt",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "1 teaspoon salt",
+          "items": [
             {
-              "unit": "tsp",
-              "value": 1.0,
-              "upper_value": null
+              "name": "salt",
+              "canonical_name": "salt"
             }
           ],
-          "modifier": null,
-          "usage": "normal"
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "tsp",
+                        "value": 1.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "usage": "normal",
+          "parse_notes": {
+            "confidence": "high"
+          }
         },
         {
-          "name": "butter",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "1 cup butter (2 sticks), softened",
+          "items": [
             {
-              "unit": "cup",
-              "value": 1.0,
-              "upper_value": null
-            },
-            {
-              "unit": "stick",
-              "value": 2.0,
-              "upper_value": null
+              "name": "butter",
+              "canonical_name": "butter"
             }
           ],
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "cup",
+                        "value": 1.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                },
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "stick",
+                        "value": 2.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "modifier": "softened",
-          "usage": "normal"
+          "usage": "normal",
+          "parse_notes": {
+            "confidence": "high"
+          }
         },
         {
-          "name": "granulated sugar",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "3/4 cup granulated sugar",
+          "items": [
             {
-              "unit": "cup",
-              "value": 0.75,
-              "upper_value": null
+              "name": "granulated sugar",
+              "canonical_name": "granulated sugar",
+              "form": "granulated"
             }
           ],
-          "modifier": null,
-          "usage": "normal"
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "cup",
+                        "value": 0.75,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "usage": "normal",
+          "parse_notes": {
+            "confidence": "high"
+          }
         },
         {
-          "name": "brown sugar",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "3/4 cup packed brown sugar",
+          "items": [
             {
-              "unit": "cup",
-              "value": 0.75,
-              "upper_value": null
+              "name": "brown sugar",
+              "canonical_name": "brown sugar",
+              "prep": [
+                "packed"
+              ]
             }
           ],
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "cup",
+                        "value": 0.75,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "modifier": "packed",
-          "usage": "normal"
+          "usage": "normal",
+          "density_qualifier": "packed",
+          "parse_notes": {
+            "confidence": "high"
+          }
         },
         {
-          "name": "vanilla extract",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "1 teaspoon vanilla extract",
+          "items": [
             {
-              "unit": "tsp",
-              "value": 1.0,
-              "upper_value": null
+              "name": "vanilla extract",
+              "canonical_name": "vanilla extract"
             }
           ],
-          "modifier": null,
-          "usage": "normal"
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "tsp",
+                        "value": 1.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "usage": "normal",
+          "parse_notes": {
+            "confidence": "high"
+          }
         },
         {
-          "name": "eggs",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "2 large eggs",
+          "items": [
             {
-              "unit": "large",
-              "value": 2.0,
-              "upper_value": null
+              "name": "eggs",
+              "canonical_name": "egg"
             }
           ],
-          "modifier": null,
-          "usage": "normal"
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "large",
+                        "value": 2.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "usage": "normal",
+          "parse_notes": {
+            "confidence": "high",
+            "ambiguous_unit": true
+          }
         },
         {
-          "name": "semisweet chocolate chips",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "2 cups/12 ounces semisweet chocolate chips",
+          "items": [
             {
-              "unit": "cup",
-              "value": 2.0,
-              "upper_value": null
-            },
-            {
-              "unit": "oz",
-              "value": 12.0,
-              "upper_value": null
+              "name": "semisweet chocolate chips",
+              "canonical_name": "semisweet chocolate chip"
             }
           ],
-          "modifier": null,
-          "usage": "normal"
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "cup",
+                        "value": 2.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                },
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "oz",
+                        "value": 12.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "usage": "normal",
+          "parse_notes": {
+            "confidence": "high"
+          }
         },
         {
-          "name": "nuts",
-          "amounts": [
+          "parser_version": "2.0.0",
+          "raw": "1 cup chopped nuts (optional)",
+          "items": [
             {
-              "unit": "cup",
-              "value": 1.0,
-              "upper_value": null
+              "name": "nuts",
+              "canonical_name": "nut",
+              "prep": [
+                "chopped"
+              ]
             }
           ],
+          "items_relation": "single",
+          "quantity": {
+            "kind": "measured",
+            "value": {
+              "equivalents": [
+                {
+                  "terms": [
+                    {
+                      "measure": {
+                        "unit": "cup",
+                        "value": 1.0,
+                        "upper_value": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
           "modifier": "chopped",
           "optional": true,
-          "usage": "normal"
+          "usage": "normal",
+          "density_qualifier": "chopped",
+          "parse_notes": {
+            "confidence": "high"
+          }
         }
       ],
       "instructions": [
@@ -240,7 +475,7 @@
           },
           {
             "kind": "Text",
-            "value": ", if using. Drop by rounded tablespoon onto ungreased baking sheets. "
+            "value": ", if using. Drop by rounded tablespoon onto ungreased baking sheets."
           }
         ],
         [
@@ -274,7 +509,7 @@
           },
           {
             "kind": "Text",
-            "value": "; remove to wire racks to cool completely. "
+            "value": "; remove to wire racks to cool completely."
           }
         ]
       ]

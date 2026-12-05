@@ -1,20 +1,39 @@
 import { describe, expect, it } from "vitest";
-import type { Chapter, ChunkReport, Item, Recipe, Span } from "../../api";
+import type {
+  Chapter,
+  ChunkReport,
+  Ingredient,
+  Item,
+  Recipe,
+  Span,
+} from "../../api";
 import {
   describeFlag,
   findItem,
   flattenChapters,
-  formatAmounts,
   formatCost,
   formatCostRange,
   formatDuration,
   formatDurationRange,
   formatEta,
   formatPercent,
+  formatQuantity,
   formatSpan,
   itemCounts,
   orderChunks,
 } from "./format";
+
+function parsedIngredient(name: string): Ingredient {
+  return {
+    parser_version: "2.0.0",
+    raw: name,
+    items: [{ name, canonical_name: name.toLowerCase() }],
+    items_relation: "single",
+    quantity: { kind: "none" },
+    usage: "normal",
+    parse_notes: { confidence: "high" },
+  };
+}
 
 const span: Span = { start: 0, end: 4, doc_path: "OEBPS/c01.xhtml", page: "7" };
 function recipe(id: string, title: string, extra: Partial<Recipe> = {}): Item {
@@ -81,18 +100,65 @@ describe("money and duration", () => {
       }),
     ).toBe("finishing");
   });
-  it("formats shares and amounts from the parser", () => {
+  it("formats shares and v2 quantities from the parser", () => {
     expect(formatPercent(0.875, 1)).toBe("87.5%");
     expect(formatPercent(null)).toBe("—");
+    expect(formatQuantity({ kind: "none" })).toBe("");
     expect(
-      formatAmounts([
-        { unit: "cup", value: 1.5, upper_value: null },
-        { unit: "g", value: 360, upper_value: null },
-      ]),
+      formatQuantity({
+        kind: "measured",
+        value: {
+          equivalents: [
+            { terms: [{ measure: { unit: "cup", value: 1.5, upper_value: null } }] },
+            { terms: [{ measure: { unit: "g", value: 360, upper_value: null } }] },
+          ],
+        },
+      }),
     ).toBe("1.5 cup / 360 g");
-    expect(formatAmounts([{ unit: "clove", value: 2, upper_value: 3 }])).toBe(
-      "2–3 clove",
-    );
+    expect(
+      formatQuantity({
+        kind: "measured",
+        value: {
+          equivalents: [
+            { terms: [{ measure: { unit: "clove", value: 2, upper_value: 3 } }] },
+          ],
+        },
+      }),
+    ).toBe("2–3 clove");
+    expect(
+      formatQuantity({
+        kind: "measured",
+        value: {
+          equivalents: [
+            {
+              terms: [
+                {
+                  measure: { unit: "can", value: 2, upper_value: null },
+                  per_unit: { unit: "oz", value: 14.5, upper_value: null },
+                },
+              ],
+            },
+          ],
+          divided: true,
+        },
+      }),
+    ).toBe("2 (14.5 oz) can, divided");
+    expect(
+      formatQuantity({
+        kind: "measured",
+        value: {
+          equivalents: [
+            {
+              terms: [
+                { measure: { unit: "cup", value: 1, upper_value: null } },
+                { measure: { unit: "tbsp", value: 2, upper_value: null } },
+              ],
+            },
+          ],
+          plus_extra: { text: "plus more for dusting" },
+        },
+      }),
+    ).toBe("1 cup + 2 tbsp, plus more for dusting");
   });
   it("names the source document, page and line range", () => {
     expect(formatSpan(span)).toBe("OEBPS/c01.xhtml · page 7 · lines 0–4");
@@ -149,31 +215,23 @@ describe("book tree", () => {
             {
               raw: "2 cups flour",
               line: 1,
-              parsed: {
-                name: "flour",
-                amounts: [],
-                modifier: null,
-                usage: "normal",
-              },
+              parsed: parsedIngredient("flour"),
               confidence: "high",
-              ref: null,
+              refs: [],
             },
             {
               raw: "Graham Cracker Crust",
               line: 2,
-              parsed: {
-                name: "Graham Cracker Crust",
-                amounts: [],
-                modifier: null,
-                usage: "normal",
-              },
+              parsed: parsedIngredient("Graham Cracker Crust"),
               confidence: "medium",
-              ref: {
-                target_id: "001.0000",
-                text: "this page",
-                kind: "ingredient",
-                method: "anchor",
-              },
+              refs: [
+                {
+                  target_id: "001.0000",
+                  text: "this page",
+                  kind: "ingredient",
+                  method: "anchor",
+                },
+              ],
             },
           ],
           steps: [{ text: "Bake.", line: 3, refs: [] }],
@@ -219,6 +277,9 @@ describe("diagnostics ordering", () => {
     ).toBe("missing contents title “Pie” (line 4)");
     expect(describeFlag({ flag: "unassigned_lines", count: 3 })).toBe(
       "3 unassigned lines",
+    );
+    expect(describeFlag({ flag: "qa_escalated" })).toBe(
+      "escalated by QA review",
     );
   });
 });

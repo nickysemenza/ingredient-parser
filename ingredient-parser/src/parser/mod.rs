@@ -49,7 +49,8 @@ pub(crate) mod vocab;
 
 pub(crate) use helpers::parse_amount_string;
 pub(crate) use helpers::{
-    Res, byte_aligned_lowercase, parse_unit_text, text_number, thousands_number,
+    Res, byte_aligned_lowercase, decimal_comma_number, parse_unit_text, text_number,
+    thousands_number,
 };
 pub(crate) use measurement::guards::is_distance_unit;
 pub(crate) use measurement::{MeasurementMode, MeasurementParser};

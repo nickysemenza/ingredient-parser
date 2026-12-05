@@ -58,6 +58,14 @@ pub struct ExtractOptions {
     /// Override every model's catalog reasoning setting; `None` keeps each
     /// model's own.
     pub reasoning: Option<crate::models::Reasoning>,
+    /// Skip non-recipe spine sections (`front_or_back_matter`, `toc_or_index`,
+    /// `essay_or_technique`) before extraction using section triage.
+    #[serde(default)]
+    pub triage_sections: bool,
+    /// Filter out decorative/logo images while keeping multiple dish/step
+    /// photos per item using image triage.
+    #[serde(default)]
+    pub triage_images: bool,
 }
 
 impl Default for ExtractOptions {
@@ -71,6 +79,8 @@ impl Default for ExtractOptions {
             max_output_tokens: crate::models::MAX_OUTPUT_TOKENS,
             gateway_cache: true,
             reasoning: None,
+            triage_sections: false,
+            triage_images: false,
         }
     }
 }
@@ -109,6 +119,7 @@ pub enum Phase {
     Clean,
     Nav,
     Chunk,
+    Triage,
     Extract,
     Crosscheck,
     SecondOpinion,
@@ -288,6 +299,8 @@ pub enum Flag {
     ProseIngredients {
         title: String,
     },
+    /// Post-extraction QA gate routed this chunk to escalation.
+    QaEscalated,
 }
 
 impl Flag {
@@ -303,6 +316,7 @@ impl Flag {
             Flag::CaptionAsTitle { .. } => "caption_as_title",
             Flag::UnassignedLines { .. } => "unassigned_lines",
             Flag::ProseIngredients { .. } => "prose_ingredients",
+            Flag::QaEscalated => "qa_escalated",
         }
     }
 }

@@ -75,7 +75,7 @@ proptest! {
         let ingredient = from_str(&input);
 
         // Amounts vector should be valid (can be empty)
-        for amount in &ingredient.amounts {
+        for amount in &ingredient.effective_measures() {
             // Should be able to convert to string without panics
             let _display = format!("{amount}");
         }
@@ -120,8 +120,8 @@ proptest! {
         let ingredient = from_str(&ingredient_str);
 
         // Should successfully parse with a valid ingredient name
-        prop_assert!(!ingredient.name.is_empty());
-        prop_assert!(!ingredient.amounts.is_empty());
+        prop_assert!(!ingredient.primary_name().is_empty());
+        prop_assert!(ingredient.quantity.is_measured());
 
         // Should be able to format
         let _formatted = format!("{ingredient}");

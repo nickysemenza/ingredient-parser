@@ -11,7 +11,7 @@
 //! number or an exact fraction string (`"2/3"`, `"1 1/2"`); a truncated decimal
 //! (`0.667`) is a different value and a *quoted* decimal is rejected outright.
 
-use ingredient::{IngredientUsage, unit::Measure};
+use ingredient::{DensityQualifier, IngredientUsage, ItemsRelation, SubRecipeHint, unit::Measure};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::path::Path;
@@ -111,6 +111,21 @@ pub struct CorpusRow {
     /// ergonomic default only; the `Ingredient.usage` field itself has none.
     #[serde(default)]
     pub usage: IngredientUsage,
+    /// Optional v2 expected item surface names (checked when present).
+    #[serde(default)]
+    pub items: Option<Vec<String>>,
+    /// Optional v2 expected item relation (checked when present).
+    #[serde(default)]
+    pub items_relation: Option<ItemsRelation>,
+    /// Optional v2 expected `quantity.divided()` flag (checked when present).
+    #[serde(default)]
+    pub divided: Option<bool>,
+    /// Optional v2 expected `density_qualifier` (checked when present).
+    #[serde(default)]
+    pub density_qualifier: Option<DensityQualifier>,
+    /// Optional v2 expected `sub_recipe_hint` (checked when present).
+    #[serde(default)]
+    pub sub_recipe_hint: Option<SubRecipeHint>,
     /// When set, documents a known parser gap; the string explains it.
     #[serde(default)]
     pub xfail: Option<String>,
@@ -354,6 +369,8 @@ impl Scored {
 /// Score a row against `ingredient::from_str` — what every consumer does today.
 pub fn score(row: &CorpusRow) -> Scored {
     let got = ingredient::from_str(&row.input);
+    let got_name = got.display_name();
+    let got_measures = got.effective_measures();
 
     let diff = |field: LabeledField, ok: bool, want: String, got: String| FieldDiff {
         field,
@@ -361,26 +378,89 @@ pub fn score(row: &CorpusRow) -> Scored {
         want,
         got,
     };
+
+    let name_ok = if let Some(want_items) = &row.items {
+        let got_items: Vec<&str> = got.items.iter().map(|i| i.name.as_str()).collect();
+        let want_slice: Vec<&str> = want_items.iter().map(String::as_str).collect();
+        let rel_ok = row
+            .items_relation
+            .is_none_or(|rel| got.items_relation == rel);
+        got_items == want_slice && rel_ok
+    } else {
+        let rel_ok = row
+            .items_relation
+            .is_none_or(|rel| got.items_relation == rel);
+        got_name == row.name && rel_ok
+    };
+
+    let name_want = match (&row.items, row.items_relation) {
+        (Some(items), Some(rel)) => format!("{items:?} ({rel:?})"),
+        (Some(items), None) => format!("{items:?}"),
+        (None, Some(rel)) => format!("{:?} ({rel:?})", row.name),
+        (None, None) => format!("{:?}", row.name),
+    };
+    let name_got = if row.items.is_some() || row.items_relation.is_some() {
+        let got_items: Vec<&str> = got.items.iter().map(|i| i.name.as_str()).collect();
+        format!("{got_items:?} ({:?})", got.items_relation)
+    } else {
+        format!("{got_name:?}")
+    };
+
+    let divided_ok = row
+        .divided
+        .is_none_or(|want_div| got.quantity.divided() == want_div);
+    let amounts_ok = got_measures == row.measures() && divided_ok;
+
+    let mut modifier_ok = got.modifier == row.modifier;
+    if let Some(want_qual) = row.density_qualifier
+        && got.density_qualifier != Some(want_qual)
+    {
+        modifier_ok = false;
+    }
+    if let Some(want_hint) = &row.sub_recipe_hint
+        && got.sub_recipe_hint.as_ref() != Some(want_hint)
+    {
+        modifier_ok = false;
+    }
+
+    let modifier_want = match (&row.density_qualifier, &row.sub_recipe_hint) {
+        (None, None) => format!("{:?}", row.modifier),
+        (q, h) => format!("{:?} qual={q:?} hint={h:?}", row.modifier),
+    };
+    let modifier_got = match (&row.density_qualifier, &row.sub_recipe_hint) {
+        (None, None) => format!("{:?}", got.modifier),
+        _ => format!(
+            "{:?} qual={:?} hint={:?}",
+            got.modifier, got.density_qualifier, got.sub_recipe_hint
+        ),
+    };
+
+    let amounts_want = match row.divided {
+        Some(d) => format!(
+            "[{}] {:?} divided={d}",
+            render_parsed(&row.measures()),
+            row.measures()
+        ),
+        None => format!("[{}] {:?}", render_parsed(&row.measures()), row.measures()),
+    };
+    let amounts_got = match row.divided {
+        Some(_) => format!(
+            "[{}] {:?} divided={}",
+            render_parsed(&got_measures),
+            got_measures,
+            got.quantity.divided()
+        ),
+        None => format!("[{}] {:?}", render_parsed(&got_measures), got_measures),
+    };
+
     let fields = [
-        diff(
-            LabeledField::Name,
-            got.name == row.name,
-            format!("{:?}", row.name),
-            format!("{:?}", got.name),
-        ),
-        diff(
-            LabeledField::Amounts,
-            got.amounts == row.measures(),
-            // Display denormalizes units and rounds quantities: different
-            // stored measures can otherwise print identically in a failure.
-            format!("[{}] {:?}", render_parsed(&row.measures()), row.measures()),
-            format!("[{}] {:?}", render_parsed(&got.amounts), got.amounts),
-        ),
+        diff(LabeledField::Name, name_ok, name_want, name_got),
+        diff(LabeledField::Amounts, amounts_ok, amounts_want, amounts_got),
         diff(
             LabeledField::Modifier,
-            got.modifier == row.modifier,
-            format!("{:?}", row.modifier),
-            format!("{:?}", got.modifier),
+            modifier_ok,
+            modifier_want,
+            modifier_got,
         ),
         diff(
             LabeledField::Optional,
