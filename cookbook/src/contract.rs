@@ -777,27 +777,42 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
         }
         let notes = take(&item.notes, "notes", index)?;
         let equipment = take(&item.equipment, "equipment", index)?;
+        let join_text = |lines: &[Text]| -> Option<String> {
+            (!lines.is_empty()).then(|| {
+                lines
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        };
+        let join_single = |lines: &[Text]| -> Option<Text> {
+            lines.first().map(|first| Text {
+                line: first.line,
+                text: lines
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            })
+        };
         let yield_lines = take(&item.recipe_yield, "recipe_yield", index)?;
-        let recipe_yield = (!yield_lines.is_empty()).then(|| {
-            yield_lines
-                .iter()
-                .map(|t| t.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
-        let category = take(&item.category, "category", index)?.into_iter().next();
-        let page = take(&item.page, "page", index)?.into_iter().next();
+        let recipe_yield = join_text(&yield_lines);
+        let category_lines = take(&item.category, "category", index)?;
+        let category = join_single(&category_lines);
+        let page_lines = take(&item.page, "page", index)?;
+        let page = join_single(&page_lines);
         let mut times = RecipeTimes::default();
+        let mut time_lines: Vec<usize> = Vec::new();
         for (field, indices, slot) in [
             ("times.prep", &item.prep, &mut times.prep),
             ("times.cook", &item.cook, &mut times.cook),
             ("times.active", &item.active, &mut times.active),
             ("times.total", &item.total, &mut times.total),
         ] {
-            *slot = take(indices, field, index)?
-                .into_iter()
-                .next()
-                .map(|t| t.text);
+            let taken = take(indices, field, index)?;
+            time_lines.extend(taken.iter().map(|t| t.line));
+            *slot = join_text(&taken);
         }
         fill_time_minutes(&mut times);
         let times = (!times.is_empty()).then_some(times);
@@ -805,13 +820,7 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
         for section in &item.sections {
             let name_lines = take(&section.name, "section name", index)?;
             sections.push(ChunkSection {
-                name: (!name_lines.is_empty()).then(|| {
-                    name_lines
-                        .iter()
-                        .map(|t| t.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                }),
+                name: join_text(&name_lines),
                 name_lines: name_lines.into_iter().map(|t| t.line).collect(),
                 ingredients: take(&section.ingredients, "ingredients", index)?,
                 steps: take(&section.steps, "steps", index)?,
@@ -827,7 +836,9 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
         claimed.extend(notes.iter().map(|t| t.line));
         claimed.extend(equipment.iter().map(|t| t.line));
         claimed.extend(yield_lines.iter().map(|t| t.line));
-        claimed.extend(category.iter().chain(page.iter()).map(|t| t.line));
+        claimed.extend(category_lines.iter().map(|t| t.line));
+        claimed.extend(page_lines.iter().map(|t| t.line));
+        claimed.extend(time_lines.iter().copied());
         claimed.extend(sections.iter().flat_map(|s| {
             s.name_lines
                 .iter()
@@ -1690,6 +1701,71 @@ mod tests {
             build_request(&chunk_a, &book_a).tool_schema,
             build_request(&chunk_b, &book_b).tool_schema
         );
+    }
+
+    #[test]
+    fn multiline_metadata_spans_join_without_dropping_lines() {
+        let (book, chunk) = book_and_chunk(
+            &[
+                "Flatbread",
+                "Breads",
+                "Quick Flatbreads",
+                "Page",
+                "42",
+                "Prep:",
+                "15 minutes",
+                "Cook:",
+                "10 minutes",
+                "Active:",
+                "20 minutes",
+                "Total:",
+                "1 hour",
+                "2 cups flour",
+                "Bake until puffed.",
+            ],
+            0,
+        );
+        let payload = json!({
+            "items": [{
+                "title": [[0, 0]],
+                "category": [[1, 2]],
+                "page": [[3, 4]],
+                "times": {
+                    "prep": [[5, 6]],
+                    "cook": [[7, 8]],
+                    "active": [[9, 10]],
+                    "total": [[11, 12]]
+                },
+                "sections": [{
+                    "ingredients": [[13, 13]],
+                    "steps": [[14, 14]]
+                }]
+            }]
+        });
+        let lowered = lower(&chunk, &book, payload).unwrap();
+        assert!(lowered.ignored.is_empty());
+        let item = &lowered.items[0];
+        assert_eq!(
+            item.category,
+            Some(Text {
+                line: 1,
+                text: "Breads Quick Flatbreads".into()
+            })
+        );
+        assert_eq!(
+            item.page,
+            Some(Text {
+                line: 3,
+                text: "Page 42".into()
+            })
+        );
+        let times = item.times.as_ref().unwrap();
+        assert_eq!(times.prep.as_deref(), Some("Prep: 15 minutes"));
+        assert_eq!(times.cook.as_deref(), Some("Cook: 10 minutes"));
+        assert_eq!(times.active.as_deref(), Some("Active: 20 minutes"));
+        assert_eq!(times.total.as_deref(), Some("Total: 1 hour"));
+        assert_eq!(item.first, 0);
+        assert_eq!(item.last, 14);
     }
 
     #[test]

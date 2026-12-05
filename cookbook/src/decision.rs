@@ -252,49 +252,215 @@ pub fn section_summaries(book: &BookLines) -> Vec<SectionSummary> {
         .collect()
 }
 
-/// Deterministic fallback classifier for spine sections.
-pub fn heuristic_classify_section(summary: &SectionSummary) -> SectionClass {
-    let path_lower = summary.doc_path.to_ascii_lowercase();
-    let heading_lower: String = summary
-        .headings
-        .iter()
-        .map(|h| h.to_ascii_lowercase())
+fn normalize_words(text: &str) -> String {
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
-        .join(" ");
-    let preview_lower = summary.preview.to_ascii_lowercase();
+        .join(" ")
+}
 
-    let is_toc_or_index = ["toc", "contents", "index", "nav"]
-        .iter()
-        .any(|k| path_lower.contains(k) || heading_lower.contains(k));
-    if is_toc_or_index && summary.quantity_lines < 3 && !summary.has_yield {
-        return SectionClass::TocOrIndex;
+fn is_structural_code_prefix(tok: &str) -> bool {
+    let prefix = tok.trim_end_matches(|c: char| c.is_ascii_digit());
+    prefix.len() < tok.len()
+        && matches!(
+            prefix,
+            "c" | "ch" | "chap" | "chapter" | "p" | "pg" | "page" | "fm" | "bm" | "sec" | "part"
+        )
+}
+
+/// Normalize a spine document's filename stem (without directory or extension)
+/// into space-separated whole words for exact front-matter / TOC matching.
+fn doc_stem_phrase(doc_path: &str) -> String {
+    let file = doc_path.rsplit(['/', '\\']).next().unwrap_or(doc_path);
+    let stem = file.rsplit_once('.').map_or(file, |(base, _)| base);
+    let raw: Vec<String> = stem
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+
+    let mut words: Vec<&str> = Vec::with_capacity(raw.len());
+    for (idx, tok) in raw.iter().enumerate() {
+        if tok.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if idx == 0 && raw.len() > 1 && is_structural_code_prefix(tok) {
+            continue;
+        }
+        let trimmed = tok.trim_end_matches(|c: char| c.is_ascii_digit());
+        if !trimmed.is_empty() {
+            words.push(trimmed);
+        }
     }
+    words.join(" ")
+}
 
-    let is_front_or_back = [
-        "cover",
-        "titlepage",
-        "title-page",
-        "title_page",
+fn is_toc_or_index_stem(stem: &str) -> bool {
+    matches!(
+        stem,
+        "toc"
+            | "contents"
+            | "table of contents"
+            | "index"
+            | "recipe index"
+            | "subject index"
+            | "general index"
+            | "alphabetical index"
+            | "index of recipes"
+            | "nav"
+            | "navigation"
+            | "front toc"
+            | "back index"
+            | "book index"
+    )
+}
+
+fn is_toc_or_index_heading(heading: &str) -> bool {
+    let norm = normalize_words(heading);
+    matches!(
+        norm.as_str(),
+        "toc"
+            | "contents"
+            | "table of contents"
+            | "index"
+            | "recipe index"
+            | "subject index"
+            | "general index"
+            | "alphabetical index"
+            | "index of recipes"
+            | "navigation"
+    )
+}
+
+fn is_front_or_back_stem(stem: &str) -> bool {
+    matches!(
+        stem,
+        "cover"
+            | "front cover"
+            | "back cover"
+            | "frontcover"
+            | "backcover"
+            | "cover page"
+            | "coverpage"
+            | "title"
+            | "title page"
+            | "titlepage"
+            | "half title"
+            | "halftitle"
+            | "copyright"
+            | "copyright page"
+            | "colophon"
+            | "dedication"
+            | "acknowledgment"
+            | "acknowledgments"
+            | "acknowledgement"
+            | "acknowledgements"
+            | "about the author"
+            | "about the authors"
+            | "about author"
+            | "also by"
+            | "praise"
+            | "praise for"
+            | "epigraph"
+            | "bibliography"
+            | "credits"
+            | "photo credits"
+            | "image credits"
+            | "permissions"
+            | "imprint"
+            | "front matter"
+            | "frontmatter"
+            | "back matter"
+            | "backmatter"
+            | "end matter"
+            | "endmatter"
+            | "next reads"
+            | "newsletter"
+            | "adcard"
+            | "ad card"
+    )
+}
+
+fn starts_with_whole_phrase(text: &str, prefix: &str) -> bool {
+    text.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+fn is_front_or_back_heading(heading: &str) -> bool {
+    let norm = normalize_words(heading);
+    if matches!(
+        norm.as_str(),
+        "cover"
+            | "front cover"
+            | "back cover"
+            | "title page"
+            | "half title"
+            | "copyright"
+            | "copyright notice"
+            | "copyright page"
+            | "colophon"
+            | "dedication"
+            | "acknowledgment"
+            | "acknowledgments"
+            | "acknowledgement"
+            | "acknowledgements"
+            | "about the author"
+            | "about the authors"
+            | "about the chef"
+            | "about this book"
+            | "also by"
+            | "praise"
+            | "epigraph"
+            | "bibliography"
+            | "credits"
+            | "photo credits"
+            | "image credits"
+            | "illustration credits"
+            | "permissions"
+            | "imprint"
+            | "front matter"
+            | "back matter"
+    ) {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
         "copyright",
-        "colophon",
-        "dedication",
-        "acknowledg",
-        "about the author",
-        "about-the-author",
         "also by",
         "praise for",
-        "epigraph",
-        "bibliography",
-        "credits",
+        "about the author",
+        "about the authors",
+        "dedication",
+        "acknowledgments",
+        "acknowledgements",
+        "colophon",
         "permissions",
-    ]
-    .iter()
-    .any(|k| path_lower.contains(k) || heading_lower.contains(k) || preview_lower.contains(k));
-    if is_front_or_back && summary.quantity_lines < 3 && !summary.has_yield {
-        return SectionClass::FrontOrBackMatter;
+        "photo credits",
+        "image credits",
+    ];
+    PREFIXES.iter().any(|p| starts_with_whole_phrase(&norm, p))
+}
+
+/// Deterministic fallback classifier for spine sections.
+pub fn heuristic_classify_section(summary: &SectionSummary) -> SectionClass {
+    let has_recipe_signals = summary.quantity_lines >= 2 || summary.has_yield;
+
+    if !has_recipe_signals {
+        let stem = doc_stem_phrase(&summary.doc_path);
+        if is_toc_or_index_stem(&stem)
+            || summary.headings.iter().any(|h| is_toc_or_index_heading(h))
+        {
+            return SectionClass::TocOrIndex;
+        }
+        if is_front_or_back_stem(&stem)
+            || summary.headings.iter().any(|h| is_front_or_back_heading(h))
+        {
+            return SectionClass::FrontOrBackMatter;
+        }
     }
 
-    if summary.quantity_lines >= 3 || (summary.has_yield && summary.quantity_lines >= 1) {
+    if summary.quantity_lines >= 2 || (summary.has_yield && summary.quantity_lines >= 1) {
         if summary.quantity_lines >= 12 || summary.headings.len() >= 3 {
             SectionClass::MultiRecipe
         } else {
@@ -307,50 +473,68 @@ pub fn heuristic_classify_section(summary: &SectionSummary) -> SectionClass {
     }
 }
 
-/// Deterministic fallback classifier for item images.
-pub fn heuristic_classify_image(summary: &ImageSummary) -> ImageClass {
-    let haystack = format!(
-        "{} {} {}",
-        summary.path.to_ascii_lowercase(),
-        summary.alt.as_deref().unwrap_or("").to_ascii_lowercase(),
-        summary
-            .caption
-            .as_deref()
-            .unwrap_or("")
-            .to_ascii_lowercase()
-    );
-    const DECORATIVE: &[&str] = &[
+/// Tokenize an image path on `/`, `\`, `_`, `-`, `.` into normalized tokens
+/// (lowercased, with trailing digits stripped so `icon01.png` -> `icon` while
+/// `iconic.jpg` stays `iconic`).
+fn image_path_tokens(path: &str) -> Vec<String> {
+    path.to_ascii_lowercase()
+        .split(['/', '\\', '_', '-', '.'])
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            let trimmed = t.trim_end_matches(|c: char| c.is_ascii_digit());
+            if trimmed.is_empty() { t } else { trimmed }.to_string()
+        })
+        .collect()
+}
+
+fn has_decorative_path_token(path: &str) -> bool {
+    const DECORATIVE_TOKENS: &[&str] = &[
         "logo",
+        "logos",
         "icon",
+        "icons",
         "ornament",
+        "ornaments",
         "dingbat",
+        "dingbats",
         "divider",
+        "dividers",
         "flourish",
+        "flourishes",
         "publisher",
         "colophon",
         "imprint",
-        "banner",
-        "badge",
-        "bullet",
-        "rule",
         "separator",
+        "separators",
         "watermark",
         "qrcode",
-        "qr-code",
         "barcode",
         "social",
-        "author",
+        "nextreads",
         "headshot",
     ];
-    if DECORATIVE.iter().any(|k| haystack.contains(k)) {
-        return ImageClass::DecorativeOrLogo;
+    let tokens = image_path_tokens(path);
+    if tokens
+        .iter()
+        .any(|t| DECORATIVE_TOKENS.contains(&t.as_str()))
+    {
+        return true;
     }
-    const PROCESS: &[&str] = &[
+    tokens.windows(2).any(|pair| {
+        matches!(
+            (pair[0].as_str(), pair[1].as_str()),
+            ("next", "reads") | ("qr", "code") | ("bar", "code")
+        )
+    })
+}
+
+fn has_process_word(text: &str) -> bool {
+    const PROCESS_TOKENS: &[&str] = &[
         "step",
+        "steps",
         "process",
         "technique",
         "howto",
-        "how-to",
         "method",
         "folding",
         "shaping",
@@ -358,7 +542,32 @@ pub fn heuristic_classify_image(summary: &ImageSummary) -> ImageClass {
         "kneading",
         "whisking",
     ];
-    if PROCESS.iter().any(|k| haystack.contains(k)) {
+    let tokens: Vec<String> = text
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            let trimmed = t.trim_end_matches(|c: char| c.is_ascii_digit());
+            if trimmed.is_empty() { t } else { trimmed }.to_string()
+        })
+        .collect();
+    if tokens.iter().any(|t| PROCESS_TOKENS.contains(&t.as_str())) {
+        return true;
+    }
+    tokens
+        .windows(2)
+        .any(|pair| pair[0] == "how" && pair[1] == "to")
+}
+
+/// Deterministic fallback classifier for item images.
+pub fn heuristic_classify_image(summary: &ImageSummary) -> ImageClass {
+    if has_decorative_path_token(&summary.path) {
+        return ImageClass::DecorativeOrLogo;
+    }
+    if has_process_word(&summary.path)
+        || summary.alt.as_deref().is_some_and(has_process_word)
+        || summary.caption.as_deref().is_some_and(has_process_word)
+    {
         return ImageClass::ProcessStep;
     }
     ImageClass::FinishedDish
@@ -493,5 +702,235 @@ pub async fn filter_chapter_images<D: DecisionTransport>(
             }
             *item.photos_mut() = kept;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn section(
+        doc_path: &str,
+        headings: &[&str],
+        preview: &str,
+        quantity_lines: usize,
+        has_yield: bool,
+    ) -> SectionSummary {
+        SectionSummary {
+            doc_index: 0,
+            doc_path: doc_path.into(),
+            first_line: 0,
+            line_count: 10,
+            char_count: preview.len(),
+            quantity_lines,
+            has_yield,
+            headings: headings.iter().map(|h| (*h).to_string()).collect(),
+            preview: preview.into(),
+        }
+    }
+
+    fn image(path: &str, alt: Option<&str>, caption: Option<&str>) -> ImageSummary {
+        ImageSummary {
+            path: path.into(),
+            mime: "image/jpeg".into(),
+            alt: alt.map(str::to_string),
+            caption: caption.map(str::to_string),
+            item_title: "Roast Chicken".into(),
+        }
+    }
+
+    #[test]
+    fn section_triage_does_not_drop_recipes_on_substrings_or_body_prose() {
+        // "cover and bake" and "discovery" in body text must never trigger FrontOrBackMatter.
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/ch04.xhtml",
+                &["Braised Lamb"],
+                "Cover and bake at 350F until tender. A culinary discovery.",
+                2,
+                false,
+            )),
+            SectionClass::SingleRecipe
+        );
+        // Even with 0 quantity lines (an essay/technique), "cover and bake" / "discovery"
+        // in body prose must not be classified as FrontOrBackMatter.
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/ch04.xhtml",
+                &["Roasting Technique"],
+                "Cover and bake slowly; this discovery changes how you roast.",
+                0,
+                false,
+            )),
+            SectionClass::EssayOrTechnique
+        );
+        // "Navarin" must not match "nav", "Stock" must not match "toc", "Discovery" must not match "cover".
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/ch05-navarin-of-lamb.xhtml",
+                &["Navarin of Lamb"],
+                "A classic French stew.",
+                0,
+                false,
+            )),
+            SectionClass::EssayOrTechnique
+        );
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/ch02-chicken-stock.xhtml",
+                &["Chicken Stock"],
+                "Simmer bones gently.",
+                2,
+                false,
+            )),
+            SectionClass::SingleRecipe
+        );
+        // Sections with quantity_lines >= 2 are never FrontOrBackMatter or TocOrIndex,
+        // even if a filename or heading looks front-matter-like.
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/cover.xhtml",
+                &["Cover"],
+                "1 cup flour\n2 eggs",
+                2,
+                false,
+            )),
+            SectionClass::SingleRecipe
+        );
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/index.xhtml",
+                &["Index"],
+                "1 cup broth\n2 tbsp butter",
+                2,
+                false,
+            )),
+            SectionClass::SingleRecipe
+        );
+    }
+
+    #[test]
+    fn section_triage_still_catches_real_front_matter_and_toc() {
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/01_toc.xhtml",
+                &["Table of Contents"],
+                "Chapter 1 ... 12",
+                0,
+                false,
+            )),
+            SectionClass::TocOrIndex
+        );
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/nav.xhtml",
+                &["Navigation"],
+                "Contents",
+                0,
+                false,
+            )),
+            SectionClass::TocOrIndex
+        );
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/bm01_index.xhtml",
+                &["Recipe Index"],
+                "Apples, 12",
+                0,
+                false,
+            )),
+            SectionClass::TocOrIndex
+        );
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "OEBPS/text/cover.xhtml",
+                &["Cover"],
+                "",
+                0,
+                false,
+            )),
+            SectionClass::FrontOrBackMatter
+        );
+        assert_eq!(
+            heuristic_classify_section(&section(
+                "page-0001",
+                &["Copyright 2026 Synthetic Press"],
+                "All rights reserved.",
+                0,
+                false,
+            )),
+            SectionClass::FrontOrBackMatter
+        );
+    }
+
+    #[test]
+    fn image_triage_does_not_drop_dish_photos_from_caption_prose() {
+        assert_eq!(
+            heuristic_classify_image(&image(
+                "OEBPS/images/roast-01.jpg",
+                Some("Golden roast chicken"),
+                Some("Our iconic roast chicken for Sunday dinner"),
+            )),
+            ImageClass::FinishedDish
+        );
+        assert_eq!(
+            heuristic_classify_image(&image(
+                "OEBPS/images/dish-02.jpg",
+                None,
+                Some("Photo by the author at the market"),
+            )),
+            ImageClass::FinishedDish
+        );
+        assert_eq!(
+            heuristic_classify_image(&image(
+                "OEBPS/images/pasta.jpg",
+                Some("Fresh tagliatelle"),
+                Some("The golden rule of pasta dough"),
+            )),
+            ImageClass::FinishedDish
+        );
+        assert_eq!(
+            heuristic_classify_image(&image(
+                "OEBPS/images/feast.jpg",
+                None,
+                Some("A platter built for social gatherings"),
+            )),
+            ImageClass::FinishedDish
+        );
+        // Path tokens must match whole segments, never substrings like "iconic".
+        assert_eq!(
+            heuristic_classify_image(&image("OEBPS/images/iconic-roast.jpg", None, None)),
+            ImageClass::FinishedDish
+        );
+    }
+
+    #[test]
+    fn image_triage_drops_decorative_path_tokens_and_keeps_process_steps() {
+        for path in [
+            "OEBPS/images/publisher-logo.png",
+            "OEBPS/images/icon_01.svg",
+            "OEBPS/images/chapter-ornament.png",
+            "OEBPS/images/section_divider.png",
+            "OEBPS/images/colophon.jpg",
+            "OEBPS/images/next-reads-banner.jpg",
+            "OEBPS/images/social_share.png",
+            "OEBPS/images/qrcode.png",
+            "OEBPS/images/qr-code-02.png",
+            "OEBPS/images/barcode.svg",
+        ] {
+            assert_eq!(
+                heuristic_classify_image(&image(path, None, None)),
+                ImageClass::DecorativeOrLogo,
+                "expected decorative for {path}"
+            );
+        }
+        assert_eq!(
+            heuristic_classify_image(&image(
+                "OEBPS/images/pdf-p12-process-step-1.jpg",
+                Some("Folding the dough"),
+                None,
+            )),
+            ImageClass::ProcessStep
+        );
     }
 }

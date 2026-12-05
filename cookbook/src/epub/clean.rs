@@ -186,9 +186,8 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
     let mut skip_depth = 0usize;
     let mut open_anchor: Option<(usize, String)> = None;
     let mut table_depth = 0usize;
-    let mut table_headers_stack: Vec<Vec<String>> = Vec::new();
-    let mut row_cells: Vec<String> = Vec::new();
-    let mut row_has_th = false;
+    let mut table_stack: Vec<TableState> = Vec::new();
+    let mut row_cells: Vec<(String, bool)> = Vec::new();
     let mut in_cell = false;
     let mut in_caption = false;
     let mut transformed_ranges: Vec<(usize, usize)> = Vec::new();
@@ -251,19 +250,20 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                         "table" => {
                             buf.push(SEP);
                             table_depth += 1;
-                            table_headers_stack.push(Vec::new());
+                            table_stack.push(TableState::default());
+                        }
+                        "thead" if table_depth > 0 => {
+                            if let Some(table) = table_stack.last_mut() {
+                                table.in_thead = true;
+                            }
                         }
                         "tr" if table_depth > 0 => {
                             row_cells.clear();
-                            row_has_th = false;
                             in_cell = false;
                             blocks.push((buf.len(), "tr".into(), classes_of(e), None));
                         }
                         "td" | "th" if table_depth > 0 => {
-                            if name == "th" {
-                                row_has_th = true;
-                            }
-                            row_cells.push(String::new());
+                            row_cells.push((String::new(), name == "th"));
                             in_cell = true;
                         }
                         "a" if table_depth > 0 => {
@@ -353,7 +353,7 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                 Node::Text(t) if skip_depth == 0 => {
                     if table_depth > 0 {
                         if in_cell {
-                            if let Some(cell) = row_cells.last_mut() {
+                            if let Some((cell, _)) = row_cells.last_mut() {
                                 cell.push_str(t);
                             }
                             if let Some((_, text)) = &mut row_open_anchor {
@@ -417,8 +417,13 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                     }
                     "table" if table_depth > 0 => {
                         table_depth -= 1;
-                        table_headers_stack.pop();
+                        table_stack.pop();
                         buf.push(SEP);
+                    }
+                    "thead" if table_depth > 0 => {
+                        if let Some(table) = table_stack.last_mut() {
+                            table.in_thead = false;
+                        }
                     }
                     "td" | "th" if table_depth > 0 => in_cell = false,
                     "a" if table_depth > 0 => {
@@ -427,11 +432,7 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                         }
                     }
                     "tr" if table_depth > 0 => {
-                        let rendered = render_table_row(
-                            &row_cells,
-                            row_has_th,
-                            table_headers_stack.last_mut(),
-                        );
+                        let rendered = render_table_row(&row_cells, table_stack.last_mut());
                         if !rendered.is_empty() {
                             buf.push(SEP);
                             let start = buf.len();
@@ -446,7 +447,6 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                             buf.push(SEP);
                         }
                         row_cells.clear();
-                        row_has_th = false;
                         row_links.clear();
                         row_images.clear();
                         row_open_anchor = None;
@@ -1092,6 +1092,13 @@ fn is_void(tag: &str) -> bool {
     )
 }
 
+#[derive(Default)]
+struct TableState {
+    headers: Vec<String>,
+    in_thead: bool,
+    seen_data_row: bool,
+}
+
 /// Render one table row into a single line.
 ///
 /// - Multi-batch tables (e.g. `Half Batch | Full Batch` or multiple columns with
@@ -1101,49 +1108,66 @@ fn is_void(tag: &str) -> bool {
 ///   along with their headers.
 /// - Single-batch dual-unit tables (e.g. `750 g` and `5¾ cups`) render as
 ///   `"{name} ({weight} | {volume})"`.
-fn render_table_row(
-    cells: &[String],
-    row_has_th: bool,
-    table_headers: Option<&mut Vec<String>>,
-) -> String {
-    let cells: Vec<String> = cells
+fn render_table_row(raw_cells: &[(String, bool)], table: Option<&mut TableState>) -> String {
+    let non_empty: Vec<(String, bool)> = raw_cells
         .iter()
-        .map(|c| normalize_ws(c))
-        .filter(|c| !c.is_empty())
+        .map(|(c, is_th)| (normalize_ws(c), *is_th))
+        .filter(|(c, _)| !c.is_empty())
         .collect();
-    if cells.is_empty() {
+    if non_empty.is_empty() {
         return String::new();
     }
-    if cells.len() == 1 {
-        return cells[0].clone();
+    if non_empty.len() == 1 {
+        return non_empty[0].0.clone();
     }
 
+    let cells: Vec<String> = non_empty.iter().map(|(c, _)| c.clone()).collect();
+    let all_non_empty_th = non_empty.iter().all(|(_, is_th)| *is_th);
     let kinds: Vec<CellKind> = cells.iter().map(|c| classify_cell(c)).collect();
 
-    // Detect and capture the table's header row (first row with `<th>` or
-    // header-like labels).
-    if let Some(headers) = table_headers {
-        if headers.is_empty() {
-            let all_generic = cells.iter().all(|c| is_column_header(c));
-            let looks_like_header = row_has_th
-                || all_generic
-                || (kinds.iter().all(|k| matches!(k, CellKind::Text))
-                    && cells
+    // Detect and capture the table's column header row only when it is
+    // genuinely marked up as a header (`<thead>` / all-`<th>` cells) or when
+    // every cell matches a known column-header vocabulary (never silently
+    // discarding an ordinary ingredient row).
+    if let Some(table) = table {
+        if table.headers.is_empty() && (table.in_thead || !table.seen_data_row) {
+            let all_text = kinds.iter().all(|k| matches!(k, CellKind::Text));
+            let all_generic = all_text && cells.iter().all(|c| is_column_header(c));
+            let is_multi_batch_vocab = all_text
+                && is_column_header(&cells[0])
+                && is_multi_batch_headers(&cells)
+                && cells[1..].iter().all(|c| {
+                    is_column_header(c) || is_explicit_batch_header(c) || is_size_batch_header(c)
+                });
+            let is_bakers_pct_row = all_text
+                && cells.len() >= 3
+                && !looks_like_quantity_cell(&cells[0])
+                && cells[1..].iter().any(|c| is_bakers_pct_header(c))
+                && cells[1..]
+                    .iter()
+                    .all(|c| is_column_header(c) || is_explicit_batch_header(c));
+            let markup_header = (table.in_thead || all_non_empty_th)
+                && (all_text
+                    || cells
                         .iter()
-                        .any(|c| is_column_header(c) || is_batch_header(c)));
+                        .any(|c| is_column_header(c) || is_explicit_batch_header(c)));
+            let looks_like_header =
+                markup_header || all_generic || is_multi_batch_vocab || is_bakers_pct_row;
             if looks_like_header {
-                *headers = cells.clone();
-                if is_multi_batch_headers(headers)
-                    || headers.iter().any(|h| is_bakers_pct_header(h))
+                table.headers = cells.clone();
+                if is_multi_batch_headers(&table.headers)
+                    || table.headers.iter().any(|h| is_bakers_pct_header(h))
                 {
                     return cells.join(" | ");
                 }
-                // Pure generic single-batch headers (`INGREDIENT | QUANTITY`):
-                // carry no extra information.
+                // Pure generic single-batch headers (`INGREDIENT | QUANTITY`,
+                // `INGREDIENT | WEIGHT | VOLUME`): carry no extra information.
                 return String::new();
             }
         }
+        table.seen_data_row = true;
 
+        let headers = &table.headers;
         let multi_batch = is_multi_batch_headers(headers) || has_duplicate_unit_columns(&kinds);
         let pct_col = headers.iter().position(|h| is_bakers_pct_header(h));
         let has_pct = pct_col.is_some() || kinds.iter().any(|k| matches!(k, CellKind::Percent));
@@ -1253,44 +1277,242 @@ fn format_cell_for_header(cell: &str, header: &str) -> String {
     }
 }
 
+fn normalize_header_label(cell: &str) -> String {
+    cell.trim()
+        .to_lowercase()
+        .replace(['’', '‘'], "'")
+        .replace('×', "x")
+        .replace(['–', '—'], "-")
+}
+
+fn looks_like_quantity_cell(cell: &str) -> bool {
+    let trimmed = cell.trim();
+    trimmed
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_digit() || ingredient::fraction::is_vulgar(ch))
+}
+
 fn is_bakers_pct_header(cell: &str) -> bool {
-    let lower = cell.trim().to_lowercase().replace(['’', '‘'], "'");
+    let lower = normalize_header_label(cell);
     matches!(
         lower.as_str(),
         "baker's percentage" | "baker's %" | "bakers percentage" | "bakers %" | "percentage" | "%"
     )
 }
 
-fn is_batch_header(cell: &str) -> bool {
-    let lower = cell.trim().to_lowercase().replace(['’', '‘'], "'");
-    lower.contains("batch")
-        || lower.contains("loaf")
-        || lower.contains("loaves")
-        || lower.contains("serving")
-        || lower.contains("yield")
-        || matches!(
-            lower.as_str(),
-            "half" | "full" | "double" | "small" | "medium" | "large"
-        )
+fn is_scale_number(tok: &str) -> bool {
+    let t = tok.trim_end_matches(':');
+    if t.is_empty() {
+        return false;
+    }
+    if t.chars().all(ingredient::fraction::is_vulgar) {
+        return true;
+    }
+    // Simple fraction like `1/2` or range like `4-6`.
+    if let Some((a, b)) = t.split_once('/') {
+        return !a.is_empty()
+            && !b.is_empty()
+            && a.chars().all(|c| c.is_ascii_digit())
+            && b.chars().all(|c| c.is_ascii_digit());
+    }
+    if let Some((a, b)) = t.split_once('-') {
+        return !a.is_empty()
+            && !b.is_empty()
+            && a.chars().all(|c| c.is_ascii_digit())
+            && b.chars().all(|c| c.is_ascii_digit());
+    }
+    t.parse::<f64>().is_ok_and(|v| v > 0.0)
 }
 
-/// True when the headers after column 0 name multiple batch sizes rather than
-/// unit systems (e.g. `Half Batch | Full Batch` or `1 Loaf | 2 Loaves`).
+fn is_scale_adjective(tok: &str) -> bool {
+    matches!(
+        tok,
+        "half"
+            | "full"
+            | "single"
+            | "double"
+            | "triple"
+            | "small"
+            | "medium"
+            | "large"
+            | "mini"
+            | "standard"
+            | "regular"
+            | "one"
+            | "two"
+            | "three"
+            | "four"
+            | "six"
+            | "eight"
+            | "dozen"
+    )
+}
+
+fn is_batch_noun(tok: &str) -> bool {
+    matches!(
+        tok,
+        "batch"
+            | "batches"
+            | "loaf"
+            | "loaves"
+            | "serving"
+            | "servings"
+            | "portion"
+            | "portions"
+            | "recipe"
+            | "recipes"
+            | "cake"
+            | "cakes"
+            | "pie"
+            | "pies"
+            | "tart"
+            | "tarts"
+            | "pizza"
+            | "pizzas"
+            | "pan"
+            | "pans"
+            | "tray"
+            | "trays"
+            | "sheet"
+            | "sheets"
+            | "jar"
+            | "jars"
+            | "yield"
+            | "yields"
+            | "round"
+            | "rounds"
+            | "boule"
+            | "boules"
+    )
+}
+
+/// True when `cell` explicitly names a batch/yield scale (e.g. `"Half Batch"`,
+/// `"Full Batch"`, `"1 Loaf"`, `"2 Loaves"`, `"1x"`, `"2x"`, `"4 Servings"`,
+/// `"Serves 8"`), without matching ordinary ingredient text like `"for serving"`
+/// or `"Brioche loaf"`.
+fn is_explicit_batch_header(cell: &str) -> bool {
+    let lower = normalize_header_label(cell);
+    if lower.is_empty() {
+        return false;
+    }
+    // Multiplier forms: `1x`, `2x`, `0.5x`, `1/2x`, `½x`, `2 x`.
+    if let Some(prefix) = lower.strip_suffix('x') {
+        let num = prefix.trim();
+        if !num.is_empty() && is_scale_number(num) {
+            return true;
+        }
+    }
+    let tokens: Vec<&str> = lower.split_whitespace().collect();
+    if tokens.len() < 2 || tokens.len() > 4 {
+        return false;
+    }
+    // `serves 4`, `serves 6-8`, `makes 12`, `yield 2`, `yield: 4`.
+    let first = tokens[0].trim_end_matches(':');
+    if matches!(first, "serves" | "makes" | "yield") {
+        if tokens.len() == 2 && is_scale_number(tokens[1]) {
+            return true;
+        }
+        if tokens.len() == 3 && is_scale_number(tokens[1]) && is_batch_noun(tokens[2]) {
+            return true;
+        }
+    }
+    // Strip optional leading `for` (`for 4 servings` -> `4 servings`, never `for serving`).
+    let rest = if tokens[0] == "for" {
+        &tokens[1..]
+    } else {
+        &tokens[..]
+    };
+    match rest {
+        [scale, noun] => {
+            (is_scale_number(scale) || is_scale_adjective(scale)) && is_batch_noun(noun)
+                || (*scale == "batch"
+                    && (is_scale_number(noun) || matches!(*noun, "a" | "b" | "c" | "one" | "two")))
+        }
+        [a, b, noun] => is_scale_number(a) && is_scale_number(b) && is_batch_noun(noun),
+        [a, "to", b, noun] => is_scale_number(a) && is_scale_number(b) && is_batch_noun(noun),
+        _ => false,
+    }
+}
+
+/// Bare size/multiplier words (`Small`, `Large`, `Half`, `Full`, `Double`)
+/// that only act as batch headers when paired with another batch header.
+fn is_size_batch_header(cell: &str) -> bool {
+    let lower = normalize_header_label(cell);
+    matches!(
+        lower.as_str(),
+        "half"
+            | "full"
+            | "single"
+            | "double"
+            | "triple"
+            | "small"
+            | "medium"
+            | "large"
+            | "mini"
+            | "regular"
+            | "standard"
+    )
+}
+
+/// True when 2+ headers after column 0 explicitly denote distinct batch/yield
+/// scales (e.g. `Half Batch | Full Batch`, `1 Loaf | 2 Loaves`, `1x | 2x`,
+/// `4 Servings | 8 Servings`, or `Small | Large`), never misclassifying
+/// unit columns like `Weight (g)` or metadata columns like `Notes`/`Prep`.
 fn is_multi_batch_headers(headers: &[String]) -> bool {
     if headers.len() < 3 {
         return false;
     }
-    let non_pct: Vec<&String> = headers[1..]
+    let batch_cols = headers[1..]
         .iter()
-        .filter(|h| !is_bakers_pct_header(h))
-        .collect();
-    if non_pct.len() < 2 {
+        .filter(|h| {
+            !is_bakers_pct_header(h)
+                && !is_unit_column_header(h)
+                && (is_explicit_batch_header(h) || is_size_batch_header(h))
+        })
+        .count();
+    batch_cols >= 2
+}
+
+fn is_unit_qualifier(paren: &str) -> bool {
+    let inner = paren.trim();
+    if inner.is_empty() {
         return false;
     }
-    // If every non-percentage column is a known unit-system header (Weight/Volume/Metric/Imperial),
-    // it's a single-batch dual-unit table, not multi-batch.
-    let all_unit_columns = non_pct.iter().all(|h| is_unit_column_header(h));
-    !all_unit_columns
+    inner
+        .split(['/', ',', ' ', '|'])
+        .filter(|t| !t.is_empty())
+        .all(|tok| {
+            matches!(
+                tok,
+                "g" | "gm"
+                    | "gms"
+                    | "gram"
+                    | "grams"
+                    | "kg"
+                    | "oz"
+                    | "ounce"
+                    | "ounces"
+                    | "lb"
+                    | "lbs"
+                    | "pound"
+                    | "pounds"
+                    | "ml"
+                    | "l"
+                    | "liter"
+                    | "liters"
+                    | "cup"
+                    | "cups"
+                    | "tbsp"
+                    | "tsp"
+                    | "metric"
+                    | "imperial"
+                    | "us"
+                    | "u.s."
+                    | "weight"
+                    | "volume"
+            )
+        })
 }
 
 fn is_unit_column_header(cell: &str) -> bool {
@@ -1298,16 +1520,45 @@ fn is_unit_column_header(cell: &str) -> bool {
         "quantity",
         "quantities",
         "amount",
+        "amounts",
+        "measure",
+        "measures",
+        "measurement",
+        "measurements",
         "weight",
+        "weights",
         "volume",
+        "volumes",
         "metric",
         "imperial",
         "us",
+        "u.s.",
+        "us customary",
         "grams",
+        "gram",
+        "g",
         "ounces",
+        "ounce",
+        "oz",
+        "cups",
+        "cup",
+        "ml",
+        "metric weight",
+        "us weight",
+        "metric volume",
+        "us volume",
     ];
-    let lower = cell.trim().to_lowercase().replace(['’', '‘'], "'");
-    UNIT_HEADERS.contains(&lower.as_str())
+    let lower = normalize_header_label(cell);
+    if UNIT_HEADERS.contains(&lower.as_str()) {
+        return true;
+    }
+    if let Some((base, rest)) = lower.split_once('(')
+        && let Some(inner) = rest.strip_suffix(')')
+        && is_unit_qualifier(inner)
+    {
+        return UNIT_HEADERS.contains(&base.trim());
+    }
+    false
 }
 
 /// True when two or more columns in the same row use the exact same measurement
@@ -1325,29 +1576,27 @@ fn has_duplicate_unit_columns(kinds: &[CellKind]) -> bool {
     false
 }
 
-/// Generic measure-table column headers.
+/// Generic single-batch table column headers.
 fn is_column_header(cell: &str) -> bool {
     const HEADERS: &[&str] = &[
         "ingredient",
         "ingredients",
-        "quantity",
-        "quantities",
-        "amount",
-        "weight",
-        "volume",
-        "metric",
-        "imperial",
-        "us",
-        "grams",
-        "ounces",
-        "baker's percentage",
-        "baker's %",
-        "bakers percentage",
-        "bakers %",
-        "percentage",
-        "%",
+        "item",
+        "items",
+        "component",
+        "components",
+        "note",
+        "notes",
+        "prep",
+        "preparation",
+        "comment",
+        "comments",
+        "yield",
     ];
-    let lower = cell.trim().to_lowercase().replace(['’', '‘'], "'");
+    if is_unit_column_header(cell) || is_bakers_pct_header(cell) {
+        return true;
+    }
+    let lower = normalize_header_label(cell);
     HEADERS.contains(&lower.as_str())
 }
 
@@ -1717,5 +1966,116 @@ mod tests {
                 Some("table"),
             ]
         );
+    }
+
+    #[rstest]
+    #[case::egg_size_large(
+        "<table><tr><td>Eggs</td><td>large</td></tr><tr><td>Flour</td><td>200 g</td></tr></table>",
+        "Eggs large\nFlour (200 g)"
+    )]
+    #[case::onion_size_small(
+        "<table><tr><td>Onion</td><td>small</td><td>diced</td></tr></table>",
+        "Onion small diced"
+    )]
+    #[case::butter_half("<table><tr><td>Butter</td><td>half</td></tr></table>", "Butter half")]
+    #[case::for_serving(
+        "<table><tr><td>Olive oil</td><td>for serving</td></tr><tr><td>Salt</td><td>1 tsp</td></tr></table>",
+        "Olive oil for serving\nSalt (1 tsp)"
+    )]
+    #[case::brioche_loaf(
+        "<table><tr><td>Brioche loaf</td><td>sliced</td></tr></table>",
+        "Brioche loaf sliced"
+    )]
+    #[case::yield_metadata_row(
+        "<table><tr><td>Yield</td><td>4 servings</td></tr></table>",
+        "Yield 4 servings"
+    )]
+    #[case::row_header_th_not_dropped(
+        "<table><tr><th>Flour</th><td>500 g</td></tr></table>",
+        "Flour (500 g)"
+    )]
+    #[case::thead_generic_headers_dropped(
+        "<table><thead><tr><td>Ingredient</td><td>Weight (g)</td><td>Notes</td></tr></thead>\
+         <tbody><tr><td>Flour</td><td>500 g</td><td>sifted</td></tr></tbody></table>",
+        "Flour (500 g) sifted"
+    )]
+    #[case::unit_with_parens_not_multi_batch(
+        "<table><tr><th>Ingredient</th><th>Weight (g)</th><th>Volume (cups)</th></tr>\
+         <tr><td>White flour</td><td>750 g</td><td>5¾ cups</td></tr></table>",
+        "White flour (750 g | 5¾ cups)"
+    )]
+    #[case::notes_and_prep_columns_not_multi_batch(
+        "<table><tr><th>Ingredient</th><th>Quantity</th><th>Prep</th><th>Notes</th></tr>\
+         <tr><td>Carrots</td><td>300 g</td><td>diced</td><td>organic</td></tr></table>",
+        "Carrots (300 g) diced organic"
+    )]
+    #[case::explicit_loaves_multi_batch(
+        "<table><tr><td>Ingredient</td><td>1 Loaf</td><td>2 Loaves</td></tr>\
+         <tr><td>Flour</td><td>500 g</td><td>1000 g</td></tr></table>",
+        "Ingredient | 1 Loaf | 2 Loaves\nFlour | 1 Loaf: 500 g | 2 Loaves: 1000 g"
+    )]
+    #[case::multiplier_1x_2x_multi_batch(
+        "<table><tr><th>Ingredient</th><th>1x</th><th>2x</th></tr>\
+         <tr><td>Sugar</td><td>100 g</td><td>200 g</td></tr></table>",
+        "Ingredient | 1x | 2x\nSugar | 1x: 100 g | 2x: 200 g"
+    )]
+    #[case::servings_multi_batch(
+        "<table><tr><th>Ingredient</th><th>4 Servings</th><th>8 Servings</th></tr>\
+         <tr><td>Broth</td><td>4 cups</td><td>8 cups</td></tr></table>",
+        "Ingredient | 4 Servings | 8 Servings\nBroth | 4 Servings: 4 cups | 8 Servings: 8 cups"
+    )]
+    #[case::small_large_batch_headers(
+        "<table><tr><th>Ingredient</th><th>Small</th><th>Large</th></tr>\
+         <tr><td>Milk</td><td>250 ml</td><td>500 ml</td></tr></table>",
+        "Ingredient | Small | Large\nMilk | Small: 250 ml | Large: 500 ml"
+    )]
+    fn table_header_and_multi_batch_regressions(#[case] html: &str, #[case] expected: &str) {
+        assert_eq!(clean_to_text(html), expected);
+    }
+
+    #[test]
+    fn is_multi_batch_headers_rejects_unit_and_note_columns() {
+        let s = |cols: &[&str]| cols.iter().map(|c| (*c).to_string()).collect::<Vec<_>>();
+        assert!(!is_multi_batch_headers(&s(&[
+            "Ingredient",
+            "Weight (g)",
+            "Notes"
+        ])));
+        assert!(!is_multi_batch_headers(&s(&[
+            "Ingredient",
+            "Weight (g)",
+            "Volume (cups)"
+        ])));
+        assert!(!is_multi_batch_headers(&s(&[
+            "Ingredient",
+            "Quantity",
+            "Prep"
+        ])));
+        assert!(!is_multi_batch_headers(&s(&[
+            "Ingredient",
+            "Half Batch",
+            "Notes"
+        ])));
+        assert!(is_multi_batch_headers(&s(&[
+            "Ingredient",
+            "Half Batch",
+            "Full Batch"
+        ])));
+        assert!(is_multi_batch_headers(&s(&[
+            "Ingredient",
+            "1 Loaf",
+            "2 Loaves"
+        ])));
+        assert!(is_multi_batch_headers(&s(&["Ingredient", "1x", "2x"])));
+        assert!(is_multi_batch_headers(&s(&[
+            "Ingredient",
+            "4 Servings",
+            "8 Servings"
+        ])));
+        assert!(is_multi_batch_headers(&s(&[
+            "Ingredient",
+            "Small",
+            "Large"
+        ])));
     }
 }
