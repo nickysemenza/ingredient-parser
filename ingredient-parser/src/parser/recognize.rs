@@ -227,6 +227,14 @@ impl IngredientParser {
     fn try_parse_x_of_construction<'a>(&self, input: &'a str) -> Option<Shape<'a>> {
         let trimmed = input.trim();
 
+        // When the line already starts with an explicit quantity/measurement
+        // (e.g. "2 tablespoons (30ml) juice from 1 lemon", "1/2 cup juice of 1
+        // lemon"), the recipe wants the measured derived component, NOT the
+        // whole source fruit with the measurement buried in the modifier.
+        if starts_with_explicit_quantity(trimmed) {
+            return None;
+        }
+
         // Find the leading "… of " / "… from " clause whose pivot is immediately
         // followed by a number (e.g. "Seeds scraped from 1 …"). Uses the EARLIEST
         // qualifying pivot across both separators.
@@ -293,6 +301,17 @@ crate::define_stage_pipeline! {
         "x_of_construction",
         IngredientParser::try_parse_x_of_construction
     ),
+}
+
+fn starts_with_explicit_quantity(input: &str) -> bool {
+    let rest = match crate::parser::measurement::single::leading_qualifier(input) {
+        Ok((after, ())) => after,
+        Err(_) => input,
+    };
+    rest.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
+        || crate::parser::text_number(rest).is_ok()
 }
 
 fn is_descriptive_unit(unit: &unit::Unit) -> bool {

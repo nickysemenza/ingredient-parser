@@ -645,3 +645,16 @@
 {"input": "1 dsp honey", "name": "honey", "amounts": [{"unit": "dsp", "value": 1}]}
 {"input": "2 tbs olive oil", "name": "olive oil", "amounts": [{"unit": "tbsp", "value": 2}]}
 {"input": "1 cup onion, finely chopped", "name": "onion", "amounts": [{"unit": "cup", "value": 1}], "modifier": "finely chopped", "density_qualifier": "chopped"}
+// --- Serious Eats regressions: provenance pairs, measured juice from N, size + count unit ---
+{"input": "1 1/2 teaspoons (6g) store-bought or homemade garam masala, divided", "name": "garam masala", "items": ["garam masala"], "items_relation": "single", "amounts": [{"unit": "tsp", "value": 1.5}, {"unit": "g", "value": 6}], "modifier": "store-bought or homemade, divided", "divided": true}
+{"input": "1 1/2 teaspoons (6g) store-bought or homemade garam masala , divided", "name": "garam masala", "items": ["garam masala"], "items_relation": "single", "amounts": [{"unit": "tsp", "value": 1.5}, {"unit": "g", "value": 6}], "modifier": "store-bought or homemade, divided", "divided": true}
+{"input": "2 tablespoons (30ml) vegetable oil or ghee", "name": "vegetable oil or ghee", "items": ["vegetable oil", "ghee"], "items_relation": "alternate", "amounts": [{"unit": "tbsp", "value": 2}, {"unit": "ml", "value": 30}]}
+{"input": "2 tablespoons (30ml) juice from 1 lemon, divided", "name": "lemon juice", "items": ["lemon juice"], "items_relation": "single", "amounts": [{"unit": "tbsp", "value": 2}, {"unit": "ml", "value": 30}], "modifier": "from 1 lemon, divided", "divided": true}
+{"input": "1/2 cup juice of 1 lemon", "name": "lemon juice", "items": ["lemon juice"], "items_relation": "single", "amounts": [{"unit": "cup", "value": 0.5}], "modifier": "of 1 lemon"}
+{"input": "1/4 cup juice from 2 limes", "name": "lime juice", "items": ["lime juice"], "items_relation": "single", "amounts": [{"unit": "cup", "value": 0.25}], "modifier": "from 2 limes"}
+{"input": "2 tsp zest from 1 orange", "name": "orange zest", "items": ["orange zest"], "items_relation": "single", "amounts": [{"unit": "tsp", "value": 2}], "modifier": "from 1 orange"}
+{"input": "4 medium cloves garlic, roughly chopped", "name": "garlic", "items": ["garlic"], "items_relation": "single", "amounts": [{"unit": "clove", "value": 4}], "modifier": "medium, roughly chopped", "density_qualifier": "chopped"}
+{"input": "4 medium cloves of garlic, roughly chopped", "name": "garlic", "items": ["garlic"], "items_relation": "single", "amounts": [{"unit": "clove", "value": 4}], "modifier": "medium, roughly chopped", "density_qualifier": "chopped"}
+{"input": "3 fat cloves garlic, smashed", "name": "garlic", "items": ["garlic"], "items_relation": "single", "amounts": [{"unit": "clove", "value": 3}], "modifier": "fat, smashed"}
+{"input": "2 large stalks celery, chopped", "name": "celery", "items": ["celery"], "items_relation": "single", "amounts": [{"unit": "stalk", "value": 2}], "modifier": "large, chopped", "density_qualifier": "chopped"}
+{"input": "2 (14.5 oz) cans crushed tomatoes, drained", "name": "tomatoes", "items": ["tomatoes"], "items_relation": "single", "amounts": [{"unit": "can", "value": 2}, {"unit": "oz", "value": 29}], "modifier": "crushed, drained", "density_qualifier": "crushed"}

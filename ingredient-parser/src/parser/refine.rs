@@ -67,6 +67,11 @@ crate::define_stage_pipeline! {
         IngredientParser::extract_postfix_produce_unit
     ),
     (
+        ExtractSizeQualifiedUnit,
+        "extract_size_qualified_unit",
+        IngredientParser::extract_size_qualified_unit
+    ),
+    (
         ExtractSizeUnitFromName,
         "extract_size_unit_from_name",
         IngredientParser::extract_size_unit_from_name
@@ -90,6 +95,11 @@ crate::define_stage_pipeline! {
         ExtractAdjectivesFromName,
         "extract_adjectives_from_name",
         IngredientParser::extract_adjectives_from_name
+    ),
+    (
+        ExtractDerivedSourceFromName,
+        "extract_derived_source_from_name",
+        IngredientParser::extract_derived_source_from_name
     ),
 
 }

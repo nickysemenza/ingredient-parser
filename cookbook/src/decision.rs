@@ -16,13 +16,43 @@
 //! ([`HeuristicDecisionTransport`]) are available for offline and test runs.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use futures::{FutureExt, StreamExt, stream};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::Chunk;
 use crate::lines::{BookLines, looks_like_yield};
-use crate::model::{Chapter, ImageRef};
+use crate::model::Chapter;
+use crate::report::{Eta, Phase, Progress, ProgressSink};
 use crate::transport::{CancelToken, TransportError};
+
+/// Default bounded concurrency for section and image triage when no
+/// `ExtractOptions` concurrency is provided.
+pub const DEFAULT_TRIAGE_CONCURRENCY: usize = 8;
+
+/// Bounded concurrency for triage derived from [`crate::ExtractOptions::concurrency`].
+/// Keeps triage responsive (at least 4 in flight) without overwhelming
+/// lightweight classifier endpoints (capped at 8).
+pub fn triage_concurrency(option_concurrency: usize) -> usize {
+    option_concurrency.clamp(4, 8)
+}
+
+pub(crate) struct InFlightGuard<'a>(&'a AtomicUsize);
+
+impl<'a> InFlightGuard<'a> {
+    pub(crate) fn enter(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(counter)
+    }
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// Classification of one spine document / section during pre-extraction triage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -664,38 +694,144 @@ pub fn filter_chunks_by_triage(
         .collect()
 }
 
-/// Run image triage across every assembled item, dropping `DecorativeOrLogo`
-/// images and keeping multiple `FinishedDish` / `ProcessStep` photos per item.
+/// Run image triage across every assembled item with bounded concurrency,
+/// dropping `DecorativeOrLogo` images and keeping multiple `FinishedDish` /
+/// `ProcessStep` photos per item.
 pub async fn filter_chapter_images<D: DecisionTransport>(
     chapters: &mut [Chapter],
     decision: &D,
     cancel: &CancelToken,
 ) {
-    for chapter in chapters.iter_mut() {
-        for item in chapter.items.iter_mut() {
-            if cancel.is_cancelled() {
-                return;
-            }
+    let _ = filter_chapter_images_with_progress(
+        chapters,
+        decision,
+        DEFAULT_TRIAGE_CONCURRENCY,
+        Timestamp::now(),
+        0,
+        0.0,
+        cancel,
+        &mut |_| {},
+    )
+    .await;
+}
+
+/// Run image triage across every assembled item with bounded concurrency and
+/// live [`Progress`] updates (`Phase::Assemble`), preserving per-item photo
+/// order. Returns `true` if cancelled before all images settled; any
+/// unclassified photos remain attached.
+#[allow(clippy::too_many_arguments)]
+pub async fn filter_chapter_images_with_progress<D: DecisionTransport>(
+    chapters: &mut [Chapter],
+    decision: &D,
+    concurrency: usize,
+    started: Timestamp,
+    recipes_so_far: usize,
+    cost_so_far_usd: f64,
+    cancel: &CancelToken,
+    progress: ProgressSink<'_>,
+) -> bool {
+    let mut jobs: Vec<ImageSummary> = Vec::new();
+    for chapter in chapters.iter() {
+        for item in &chapter.items {
             let item_title = item.title().to_string();
-            let photos: Vec<ImageRef> = std::mem::take(item.photos_mut());
-            let mut kept = Vec::with_capacity(photos.len());
-            for photo in photos {
-                if cancel.is_cancelled() {
-                    kept.push(photo);
-                    continue;
-                }
-                let summary = ImageSummary {
+            for photo in item.photos() {
+                jobs.push(ImageSummary {
                     path: photo.path.clone(),
                     mime: photo.mime.clone(),
                     alt: photo.alt.clone(),
                     caption: photo.caption.clone(),
                     item_title: item_title.clone(),
-                };
-                let keep = match decision.classify_image(&summary, cancel).await {
-                    Ok(class) => class.keep(),
+                });
+            }
+        }
+    }
+
+    let total = jobs.len();
+    if total == 0 {
+        return false;
+    }
+    if cancel.is_cancelled() {
+        return true;
+    }
+
+    let emit = |progress: ProgressSink<'_>, done: usize, in_flight: usize, failed: usize| {
+        progress(Progress {
+            phase: Phase::Assemble,
+            done,
+            total,
+            in_flight,
+            failed,
+            cached: 0,
+            recipes_so_far,
+            cost_so_far_usd,
+            elapsed_ms: crate::elapsed_ms(started, Timestamp::now()),
+            eta: Eta {
+                remaining_low_ms: 0,
+                remaining_high_ms: 0,
+                projected_cost_usd: cost_so_far_usd,
+            },
+            active_models: Vec::new(),
+        });
+    };
+
+    let mut decisions: Vec<Option<bool>> = vec![None; total];
+    let in_flight_counter = AtomicUsize::new(0);
+    let in_flight_ref = &in_flight_counter;
+    let mut done = 0usize;
+    let mut failed = 0usize;
+
+    emit(progress, 0, 0, 0);
+
+    {
+        let mut stream = stream::iter(jobs.into_iter().enumerate())
+            .map(move |(pos, summary)| async move {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+                let _guard = InFlightGuard::enter(in_flight_ref);
+                let (keep, is_failed) = match decision.classify_image(&summary, cancel).await {
+                    Ok(class) => (class.keep(), false),
+                    Err(TransportError::Cancelled) => return None,
                     // Fall back to heuristic on transport error rather than losing photos.
-                    Err(_) => heuristic_classify_image(&summary).keep(),
+                    Err(_) => (heuristic_classify_image(&summary).keep(), true),
                 };
+                Some((pos, keep, is_failed))
+            })
+            .buffer_unordered(concurrency.max(1));
+
+        loop {
+            let next = futures::select_biased! {
+                _ = cancel.cancelled().fuse() => None,
+                item = stream.next().fuse() => item,
+            };
+            let Some(item) = next else {
+                break;
+            };
+            let Some((pos, keep, is_failed)) = item else {
+                break;
+            };
+            decisions[pos] = Some(keep);
+            done += 1;
+            if is_failed {
+                failed += 1;
+            }
+            emit(
+                progress,
+                done,
+                in_flight_counter.load(Ordering::Relaxed),
+                failed,
+            );
+        }
+    }
+
+    let mut cursor = 0usize;
+    for chapter in chapters.iter_mut() {
+        for item in chapter.items.iter_mut() {
+            let photos = std::mem::take(item.photos_mut());
+            let mut kept = Vec::with_capacity(photos.len());
+            for photo in photos {
+                let keep = decisions[cursor].unwrap_or(true);
+                cursor += 1;
                 if keep {
                     kept.push(photo);
                 }
@@ -703,6 +839,8 @@ pub async fn filter_chapter_images<D: DecisionTransport>(
             *item.photos_mut() = kept;
         }
     }
+
+    cancel.is_cancelled() && done < total
 }
 
 #[cfg(test)]

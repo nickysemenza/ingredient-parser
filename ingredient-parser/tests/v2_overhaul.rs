@@ -414,3 +414,85 @@ fn parse_drift_distinguishes_version_bump_from_semantic_change() {
     let decoded: ingredient::Ingredient = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded, unmeasured);
 }
+
+#[test]
+fn real_world_provenance_measured_juice_and_size_qualified_units() {
+    // 1. Compound provenance adjective pair modifying a single food head.
+    for line in [
+        "1 1/2 teaspoons (6g) store-bought or homemade garam masala, divided",
+        "1 1/2 teaspoons (6g) store-bought or homemade garam masala , divided",
+    ] {
+        let ing = from_str(line);
+        assert_eq!(ing.items_relation, ItemsRelation::Single, "line: {line}");
+        assert_eq!(ing.items.len(), 1, "line: {line}");
+        assert_eq!(ing.primary_name(), "garam masala", "line: {line}");
+        assert_eq!(ing.primary_canonical_name(), "garam masala", "line: {line}");
+        assert_eq!(
+            ing.effective_measures(),
+            vec![Measure::new("tsp", 1.5), Measure::new("g", 6.0)],
+            "line: {line}"
+        );
+        assert_eq!(
+            ing.modifier.as_deref(),
+            Some("store-bought or homemade, divided"),
+            "line: {line}"
+        );
+        assert!(ing.quantity.divided(), "line: {line}");
+    }
+
+    // True ingredient alternatives remain Alternate.
+    let oil_alt = from_str("2 tablespoons (30ml) vegetable oil or ghee");
+    assert_eq!(oil_alt.items_relation, ItemsRelation::Alternate);
+    assert_eq!(oil_alt.items.len(), 2);
+    assert_eq!(oil_alt.items[0].name, "vegetable oil");
+    assert_eq!(oil_alt.items[1].name, "ghee");
+
+    let butter_alt = from_str("2 tablespoons butter or margarine");
+    assert_eq!(butter_alt.items_relation, ItemsRelation::Alternate);
+    assert_eq!(butter_alt.items[0].name, "butter");
+    assert_eq!(butter_alt.items[1].name, "margarine");
+
+    // 2. Measured juice/zest from N fruit keeps the measured quantity and names the juice/zest.
+    let lemon_juice = from_str("2 tablespoons (30ml) juice from 1 lemon, divided");
+    assert_eq!(lemon_juice.items_relation, ItemsRelation::Single);
+    assert_eq!(lemon_juice.primary_name(), "lemon juice");
+    assert_eq!(lemon_juice.primary_canonical_name(), "lemon juice");
+    assert_eq!(
+        lemon_juice.effective_measures(),
+        vec![Measure::new("tbsp", 2.0), Measure::new("ml", 30.0)]
+    );
+    assert_eq!(
+        lemon_juice.modifier.as_deref(),
+        Some("from 1 lemon, divided")
+    );
+    assert!(lemon_juice.quantity.divided());
+
+    let cup_juice = from_str("1/2 cup juice of 1 lemon");
+    assert_eq!(cup_juice.primary_name(), "lemon juice");
+    assert_eq!(
+        cup_juice.effective_measures(),
+        vec![Measure::new("cup", 0.5)]
+    );
+    assert_eq!(cup_juice.modifier.as_deref(), Some("of 1 lemon"));
+
+    // Unmeasured "juice of 1 lemon" preserves existing x_of_construction semantics.
+    let unmeasured_juice = from_str("juice of 1 lemon");
+    assert_eq!(unmeasured_juice.primary_name(), "lemon");
+    assert_eq!(
+        unmeasured_juice.effective_measures(),
+        vec![Measure::new("whole", 1.0)]
+    );
+    assert_eq!(unmeasured_juice.modifier.as_deref(), Some("juice of"));
+
+    // 3. Size adjective before a known count/piece unit keeps the unit and food name.
+    let garlic = from_str("4 medium cloves garlic, roughly chopped");
+    assert_eq!(garlic.items_relation, ItemsRelation::Single);
+    assert_eq!(garlic.primary_name(), "garlic");
+    assert_eq!(garlic.primary_canonical_name(), "garlic");
+    assert_eq!(
+        garlic.effective_measures(),
+        vec![Measure::new("clove", 4.0)]
+    );
+    assert_eq!(garlic.modifier.as_deref(), Some("medium, roughly chopped"));
+    assert_eq!(garlic.density_qualifier, Some(DensityQualifier::Chopped));
+}
