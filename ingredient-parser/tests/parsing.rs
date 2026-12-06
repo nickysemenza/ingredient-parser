@@ -569,7 +569,7 @@ fn test_trailing_temp_only_not_used(parser: IngredientParser, #[case] input: &st
 // Parse Notes (Ingredient::parse_notes)
 // ============================================================================
 
-/// `Ingredient::parse_notes` carries parse confidence and the corpus-harvest
+/// `Ingredient::parse_notes` carries parse confidence and the corpus-harvesting
 /// "digit but no amount" signal on every parse, without changing the infallible
 /// result.
 #[rstest]

@@ -215,7 +215,13 @@ fn build_corpus_row(ip: &ingredient::IngredientParser, input: &str) -> Result<St
     let field = |k: &str, v: &serde_json::Value| format!("{}: {}", serde_json::json!(k), v);
 
     parts.push(field("input", &serde_json::json!(input)));
-    parts.push(field("name", &serde_json::json!(ing.primary_name())));
+    parts.push(field("name", &serde_json::json!(ing.display_name())));
+    if ing.items.len() > 1 {
+        let items: Vec<&str> = ing.items.iter().map(|i| i.name.as_str()).collect();
+        let relation = serde_json::to_value(ing.items_relation).map_err(|e| e.to_string())?;
+        parts.push(field("items", &serde_json::json!(items)));
+        parts.push(field("items_relation", &relation));
+    }
     let measures = ing.effective_measures();
     if !measures.is_empty() {
         let amounts: Vec<String> = measures.iter().map(corpus_amount_json).collect();

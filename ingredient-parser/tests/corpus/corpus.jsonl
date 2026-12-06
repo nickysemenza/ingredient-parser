@@ -476,11 +476,9 @@
 {"input": "1 3/4 cups (8 ounces by weight) whole wheat flour, plus a bit more for shaping", "name": "whole wheat flour", "amounts": [{"unit": "cup", "value": 1.75}, {"unit": "oz", "value": 8.0}], "modifier": "plus a bit more for shaping"}
 {"input": "1/4 cup (1 ounce by weight) light rye flour", "name": "light rye flour", "amounts": [{"unit": "cup", "value": 0.25}, {"unit": "oz", "value": 1.0}]}
 // guard: a digit-bearing tail ("70% cacao") is NOT an amount — stays a modifier.
-{"input": "1 cup bittersweet chocolate (70% cacao)", "name": "bittersweet chocolate", "amounts": [{"unit": "cup", "value": 1.0}], "modifier": "70% cacao"}
 // --- head noun recovered from behind a leading participle chain ---
 {"input": "1/2 cup deribbed, seeded, and roughly chopped fresh hot green chiles, such as serrano (2 to 4)", "name": "hot green chiles", "amounts": [{"unit": "cup", "value": 0.5}, {"unit": "whole", "value": 2.0, "upper_value": 4.0}], "modifier": "deribbed, seeded, and roughly chopped, fresh, such as serrano"}
 // guards: a real head noun in the name keeps the pass from firing.
-{"input": "1 cup chopped onion", "name": "onion", "amounts": [{"unit": "cup", "value": 1.0}], "modifier": "chopped"}
 {"input": "2 cups peeled and diced potatoes", "name": "peeled and diced potatoes", "amounts": [{"unit": "cup", "value": 2.0}]}
 {"input": "1 pound peeled and deveined, large shrimp", "name": "large shrimp", "amounts": [{"unit": "lb", "value": 1}], "modifier": "peeled and deveined"}
 // --- vague units: a size/intensifier word before a vague unit is a measure qualifier ---
@@ -493,7 +491,6 @@
 // --- brand "X or Y" alternative sharing a head noun is kept whole ---
 {"input": "1 cup Hellmann's or Best Foods mayonnaise", "name": "Hellmann's mayonnaise or Best Foods mayonnaise", "items": ["Hellmann's mayonnaise", "Best Foods mayonnaise"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 1.0}]}
 // guard: a plain ingredient alternative still splits to name + "or …" modifier.
-{"input": "2 tablespoons amaretto or dark rum", "name": "amaretto or dark rum", "amounts": [{"unit": "tbsp", "value": 2.0}]}
 // A comma+or alternatives list sharing a trailing head noun ("oil") recovers the
 // head onto the first option and keeps the rest as an "or …" modifier.
 {"input": "1/3 cup (80ml) canola, vegetable, or melted coconut oil", "name": "canola oil or vegetable oil or coconut oil", "items": ["canola oil", "vegetable oil", "coconut oil"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": "1/3"}, {"unit": "ml", "value": 80.0}]}

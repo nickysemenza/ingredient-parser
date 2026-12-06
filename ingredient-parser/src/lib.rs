@@ -14,147 +14,57 @@
 //!
 //! ## Design Decisions
 //!
-//! ### Size descriptors on an explicit count become the count unit
+//! Each example below is a doctest: `p(line)` renders `name | measures | modifier`.
+//! The accuracy corpus (`tests/corpus/corpus.jsonl`) is the full contract;
+//! `docs/parser-semantics.md` records the rules behind contested cases.
 //!
-//! When a size word ("small"/"medium"/"large"/"jumbo"/"extra large") sits between
-//! an explicit count and the produce, it is consumed as the count *unit* so it can
-//! map to USDA portion data (which is keyed by size, e.g. "1 medium carrot = 61 g"):
+//! ```
+//! # fn p(line: &str) -> String {
+//! #     let i = ingredient::from_str(line);
+//! #     let m: Vec<String> = i.effective_measures().iter().map(ToString::to_string).collect();
+//! #     format!("{} | {} | {}", i.display_name(), m.join("; "), i.modifier.unwrap_or_default())
+//! # }
+//! // A size word between an explicit count and the food becomes the count unit,
+//! // because USDA portions are keyed by size ("1 medium carrot = 61 g"). With no
+//! // count, or with another unit in the slot, size stays in the name. Requiring
+//! // a count avoids blocklists for "medium heat" / "large pot"; "baby" is a
+//! // variety, not a size.
+//! assert_eq!(p("2 large eggs"), "eggs | 2 large | ");
+//! assert_eq!(p("medium onion, diced"), "medium onion |  | diced");
+//! assert_eq!(p("2 cups large onion"), "large onion | 2 cups | ");
 //!
-//! ```text
-//! "2 large eggs" → qty=2, unit=large, name="eggs"
-//! "3 medium carrots" → qty=3, unit=medium, name="carrots"
+//! // No unit means `whole` (individual items); "1 whole" consumes the word.
+//! assert_eq!(p("2 eggs"), "eggs | 2 | ");
+//! assert_eq!(p("1 whole chicken"), "chicken | 1 | ");
+//! assert_eq!(p("whole chicken"), "whole chicken |  | ");
+//!
+//! // Preparation words leave the name for the modifier, leading or trailing.
+//! // "fresh" is the implied default of produce, so it is extracted; marked
+//! // forms ("dried", "frozen") are identity and stay.
+//! assert_eq!(p("2 cups flour, sifted"), "flour | 2 cups | sifted");
+//! assert_eq!(p("1 cup chopped onion"), "onion | 1 cup | chopped");
+//! assert_eq!(p("fresh mint"), "mint |  | fresh");
+//!
+//! // A curated produce allowlist reads a trailing count noun as the unit. The
+//! // list is narrow on purpose: it keeps "cinnamon stick" a name.
+//! assert_eq!(p("One 3-ounce celery stalk"), "celery | 1 stalk; 3 oz | ");
+//! assert_eq!(p("1 cinnamon stick"), "cinnamon stick | 1 | ");
+//!
+//! // Unquantified alternatives become alternate items sharing the head noun;
+//! // a quantified alternative stays in the modifier.
+//! assert_eq!(p("1 red or white onion"), "red onion or white onion | 1 | ");
+//!
+//! // Multiple unit formats are separate measures, never converted; a range is
+//! // one measure with an upper bound.
+//! assert_eq!(p("1 cup / 240ml flour"), "flour | 1 cup; 240 ml | ");
+//! assert_eq!(p("2-3 cups flour"), "flour | 2 - 3 cups | ");
+//!
+//! // Parsing never fails: unrecognized input falls back to a name-only result.
+//! assert_eq!(p("mystery ingredient xyz"), "mystery ingredient xyz |  | ");
 //! ```
 //!
-//! Size stays in the *name* only when there is no count to attach it to, or another
-//! unit already occupies the slot:
-//!
-//! ```text
-//! "medium onion, diced" → unit=whole, name="medium onion" (no count)
-//! "2 cups large onion" → qty=2, unit=cup, name="large onion" (cup is the unit)
-//! ```
-//!
-//! **Rationale:**
-//! - USDA FoodData Central portions are keyed by size, so a bare `whole` count is
-//!   not a portion key but the size descriptor is — `{medium:3}` is directly
-//!   mappable, `{whole:3} "medium carrots"` is not.
-//! - The unit-conversion graph already treats arbitrary unit strings as nodes
-//!   ("1 each = 1 large"), so a size unit plugs in with no new machinery.
-//! - "baby" is excluded (it reads as a *variety*: "baby spinach", "baby corn").
-//! - Requiring an explicit count avoids blocklists for "medium heat" / "large pot".
-//! - See `refine::extract_size_unit_from_name`.
-//!
-//! ### The "whole" unit means individual countable items
-//!
-//! When no unit is specified, items default to the "whole" unit meaning individual items:
-//!
-//! ```text
-//! "2 eggs" → qty=2, unit=whole, name="eggs"
-//! "1 whole chicken" → qty=1, unit=whole, name="chicken"
-//! ```
-//!
-//! Note: "1 whole chicken" consumes "whole" as the unit, while "whole chicken" (no number)
-//! keeps "whole" in the name. This is usually fine since "1 whole chicken" and "1 chicken"
-//! mean the same thing.
-//!
-//! ### Preparation words become modifiers, not part of the name
-//!
-//! Words like "chopped", "diced", "minced", "sifted" are extracted into the `modifier` field:
-//!
-//! ```text
-//! "2 cups flour, sifted" → name="flour", modifier="sifted"
-//! "1 cup chopped onion" → name="onion", modifier="chopped"
-//! ```
-//!
-//! This keeps the ingredient name clean for matching/normalization while preserving
-//! preparation instructions.
-//!
-//! `"fresh"` is treated as a preparation/state word and extracted too — it is the
-//! *implied default* of herbs/produce/juice ("fresh cilantro" is just cilantro),
-//! whereas the marked forms (`"dried"`, `"frozen"`) are named explicitly and stay
-//! in the name. The one exception is a genuine contrast (`"fresh or frozen
-//! blueberries"`), where `"fresh"` is kept so the alternative reconstructs.
-//!
-//! ```text
-//! "grated lemon zest" → name="lemon zest", modifier="grated"
-//! "fresh mint" → name="mint", modifier="fresh"
-//! ```
-//!
-//! ### Postfix produce count-units: "1 garlic clove" → {clove:1} garlic
-//!
-//! For a curated set of produce (garlic, celery, corn, lettuce, cabbage), a
-//! trailing count noun is read as the unit and the food becomes the name, so the
-//! name maps to a canonical ingredient:
-//!
-//! ```text
-//! "1 medium or large garlic clove, peeled" → name="garlic", {clove:1}, modifier="medium or large, peeled"
-//! "One 3-ounce celery stalk" → name="celery", {stalk:1, oz:3}
-//! ```
-//!
-//! The food allowlist is deliberately narrow — it is what keeps idioms where the
-//! trailing word is part of the *name* (`"cinnamon stick"`, `"wood ear
-//! mushroom"`, `"short rib"`) from being mis-parsed.
-//!
-//! ### "X or Y" alternatives are split into a primary name + an "or ..." modifier
-//!
-//! A name-internal "or" alternative is peeled off the name and stored in the
-//! `modifier` (matching how a quantity alternative like "or 1 tsp garlic powder"
-//! is already handled):
-//!
-//! ```text
-//! "1 red or white onion" → name="red onion", modifier="or white onion"
-//! "2 cups flour or cornmeal" → name="flour", modifier="or cornmeal"
-//! ```
-//!
-//! When the word before "or" is a lone adjective, the shared head noun is
-//! reconstructed onto the primary ("red" + "white onion" → "red onion"). This is
-//! guarded — a known prep adjective after "or" ("basil or chopped parsley"), a
-//! trailing stopword ("salt or pepper to taste"), or a nested "and"/"or"
-//! coordination falls back to `primary = left` (the alternative is still
-//! captured). Distinguishing a lone-adjective left ("red") from a lone-noun left
-//! ("salt") needs a food ontology, so the rare "salt or chicken broth" →
-//! "salt broth" over-reconstruction is accepted.
-//!
-//! ### Multiple units are preserved as separate amounts
-//!
-//! When a recipe provides multiple unit formats, each becomes a separate entry in `amounts`:
-//!
-//! ```text
-//! "1 cup / 240ml flour" → amounts=[1 cup, 240 ml], name="flour"
-//! "150g | 1 cup sugar" → amounts=[150 g, 1 cup], name="sugar"
-//! ```
-//!
-//! This preserves both metric and imperial measurements for downstream use.
-//!
-//! ### Ranges are a single Measure with upper bound
-//!
-//! Range expressions become one `Measure` with both `value` and `upper_value`:
-//!
-//! ```text
-//! "2-3 cups flour" → amounts=[Measure { value: 2.0, upper_value: Some(3.0), unit: cup }]
-//! "1 to 2 tablespoons" → same structure
-//! ```
-//!
-//! This preserves the range semantics rather than creating two separate amounts.
-//!
-//! ### Parsing never fails - graceful fallback
-//!
-//! If an input can't be parsed as a structured ingredient, the entire input becomes the
-//! ingredient name with empty amounts:
-//!
-//! ```text
-//! "mystery ingredient xyz" → name="mystery ingredient xyz", amounts=[]
-//! ```
-//!
-//! This ensures the parser always returns something useful rather than erroring.
-//!
-//! ### Rich text mode for parsing prose
-//!
-//! Two parsing modes exist:
-//! - **Ingredient list mode** (default): Expects "amount unit ingredient" format
-//! - **Rich text mode**: Parses measurements from recipe prose/instructions
-//!
-//! Rich text mode handles things like step numbers ("1. Bring a pot...") and embedded
-//! measurements ("cook for 30 minutes at 350°F"). See [`rich_text::RichParser`] for details.
+//! Prose and instructions use [`rich_text::RichParser`], which also recognizes
+//! step numbers and embedded measurements ("cook for 30 minutes at 350°F").
 //!
 //! ## Quick Start
 //!
@@ -377,7 +287,7 @@ pub enum ReviewReason {
     /// No recognizer or core parse succeeded; the whole line became the name.
     FellBack,
     /// The line contains a digit that produced no measure — a likely missed
-    /// quantity, and the corpus-harvest signal.
+    /// quantity, and the corpus-harvesting signal.
     UnparsedDigit,
 }
 

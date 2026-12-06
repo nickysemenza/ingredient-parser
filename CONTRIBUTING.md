@@ -114,25 +114,18 @@ There are two kinds of rows:
   fails [`tests/accuracy.rs`](ingredient-parser/tests/accuracy.rs). This is a
   per-row ratchet — no committed row can ever silently regress.
 - **Known gaps** (`"xfail": "reason"`): the label is the *desired* parse the
-  parser does not yet produce. A mismatch is reported but tolerated. When the
-  parser improves enough that an `xfail` row passes, the test prints a
-  `PROMOTE` hint so you can remove the `xfail` marker.
+  parser does not yet produce. A mismatch is reported but tolerated. An `xfail`
+  row that passes fails the test (`PROMOTE`): remove the marker, or pin the
+  field that is actually wrong.
 
 ### Adding cases
 
-1. Append real ingredient lines to the corpus.
-2. Run `cargo nextest run -p ingredient accuracy_corpus --no-capture`.
-3. If a new line parses correctly, leave it as a committed row.
-4. If it doesn't (and the *right* answer needs parser work), mark it `xfail`
-   with a short reason. Get exact field values from the CLI:
-   ```bash
-   cargo run -p food-cli --quiet -- ingredient parse "your line here"
-   ```
-5. For fractional amounts, prefer the exact fraction-string form —
-   `"value": "2/3"`, `"1/3"`, or a mixed number `"1 1/2"`. A plain JSON number
-   also works (recovered exactly via `approximate_float`, so `0.6666666666666666`
-   is still `⅔`); use it for terminating decimals like `2.5`. Never write a
-   truncated decimal (`0.667`) — it becomes `667/1000` and won't match.
+Append real lines, then run
+`cargo test -p ingredient --test accuracy -- --nocapture`. A row the parser
+already gets right is best generated with
+`cargo run -p food-cli -- ingredient parse "<line>" --emit-corpus-row`; a desired
+parse the parser misses gets `"xfail": "<reason>"`. The loader rejects
+malformed, duplicate, and hand-rounded (`0.667`) rows.
 
 ### Browsing the corpus
 
@@ -146,24 +139,7 @@ It renders `corpus.jsonl` to a temporary HTML page (grouped by section, with
 ranges and `xfail` rows highlighted) and opens it in your default browser. Pass
 `--out file.html` to write it somewhere, or `--out -` to stream HTML to stdout.
 
-## When you change the parser
-
-- Cover new parser behavior before changing the code. Prefer independently
-  labeled corpus rows for `from_str` accuracy. Add an isolated `rstest` case
-  before implementation only for a concrete failure the corpus and public
-  boundaries cannot express; list those failure modes in the task plan or PR.
-- Run `cargo nextest run` and `cargo test -p ingredient --doc`; both must pass.
-- Run `cargo clippy --all-targets` and `cargo fmt` before pushing.
-- If a fix relies on a non-obvious invariant, add a brief code comment.
-
 ## Snapshot tests
 
 If a change intentionally alters a retained `insta` snapshot, review and accept
 it with `cargo insta review`.
-
-## Independent evaluation
-
-Consult [parser semantics](docs/parser-semantics.md) before changing expected outputs.
-The [cookbook sample protocol](ingredient-parser/tests/corpus/cookbooks/README.md)
-separates source selection, blind desired labels, development data, and holdout
-evaluation; parser-generated output is a draft, never an independent label.
