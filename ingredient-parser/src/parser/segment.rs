@@ -360,7 +360,9 @@ impl IngredientParser {
         // Establish branch scope before interpreting any parenthetical amounts.
         let authored = input;
         let alternative = quantified_alternative(input, &self.units);
-        let input = alternative.map_or(input, |start| input[..start].trim_end_matches([',', ' ']));
+        let input = alternative.map_or(input, |(start, _)| {
+            input[..start].trim_end_matches([',', ' '])
+        });
         let mp = MeasurementParser::new(&self.units, MeasurementMode::IngredientList);
         let container_descriptor = container_descriptor(input, &mp);
         // Only ingredient-side dimensions are removed from the grammar view.
@@ -464,14 +466,16 @@ impl IngredientParser {
         } else {
             rest.as_ptr() as usize - syntax.as_ptr() as usize
         };
-        // If the measurement consumed a trailing connector " of" after "batch"/"batches",
-        // exclude the connector from measure_spans so `decompose("1 batch of X")` labels
-        // only "1 batch" as Field::Amount.
+        // If the measurement consumed a trailing connector " of" after a batch
+        // unit ("batch"/"batches"/"quantity"/"quantities"), exclude the connector
+        // from measure_spans so `decompose("1 batch of X")` labels only "1 batch"
+        // as Field::Amount.
         let consumed_trimmed = syntax[measure_start..base].trim_end();
-        if consumed_trimmed.to_ascii_lowercase().ends_with("batch of")
-            || consumed_trimmed
-                .to_ascii_lowercase()
-                .ends_with("batches of")
+        let consumed_lower = consumed_trimmed.to_ascii_lowercase();
+        if consumed_lower.ends_with("batch of")
+            || consumed_lower.ends_with("batches of")
+            || consumed_lower.ends_with("quantity of")
+            || consumed_lower.ends_with("quantities of")
         {
             let of_end = measure_start + consumed_trimmed.len();
             let of_start = of_end - 2;
@@ -507,7 +511,7 @@ impl IngredientParser {
                 .at(vec![range.clone()]),
             );
         }
-        let primary_limit = alternative.unwrap_or(authored.len());
+        let primary_limit = alternative.map_or(authored.len(), |(start, _)| start);
         for (range, kind, inner) in &semantic_parens {
             if parsed.sub_recipe_ref.is_none()
                 && range.start < primary_limit
@@ -516,6 +520,7 @@ impl IngredientParser {
                 parsed.sub_recipe_ref = Some(sub_ref);
             }
             if *kind == ParenKind::Optional
+                && range.start < primary_limit
                 && let Some(note) = paren::optional_note(inner)
                 && !paren::is_cross_reference(note)
                 && !paren::is_note_reference(note)
@@ -655,19 +660,38 @@ impl IngredientParser {
             }
             found_name = true;
         }
-        if let Some(start) = alternative {
-            let mut branch = SourceText::default();
-            let mut cursor = start;
-            for range in ignored.iter().filter(|r| r.start >= start) {
-                if cursor < range.start {
-                    branch.append(&authored[cursor..range.start], cursor);
+        if let Some((start, branch_start)) = alternative {
+            let branch_slice = &authored[branch_start..];
+            let promoted = if !is_indefinite_article_of(branch_slice, &mp)
+                && let Ok((_, mut branch_parsed)) = self.parse_ingredient_segmented(branch_slice)
+                && !branch_parsed.equivalents.is_empty()
+                && !branch_parsed.name.trim().is_empty()
+                && !is_bare_descriptor_name(&self.segmenter(), &branch_parsed.name)
+            {
+                branch_parsed.rebase(authored, branch_start);
+                parsed.optional |= branch_parsed.optional;
+                let mut nested = std::mem::take(&mut branch_parsed.alternatives);
+                parsed.alternatives.push(branch_parsed);
+                parsed.alternatives.append(&mut nested);
+                true
+            } else {
+                false
+            };
+
+            if !promoted {
+                let mut branch = SourceText::default();
+                let mut cursor = start;
+                for range in ignored.iter().filter(|r| r.start >= start) {
+                    if cursor < range.start {
+                        branch.append(&authored[cursor..range.start], cursor);
+                    }
+                    cursor = cursor.max(range.end);
                 }
-                cursor = cursor.max(range.end);
+                branch.append(&authored[cursor..], cursor);
+                branch.trim();
+                let origins = branch.origins(0..branch.text.len());
+                parsed.push_modifier(ModifierPart::alternative(branch.text).at(origins));
             }
-            branch.append(&authored[cursor..], cursor);
-            branch.trim();
-            let origins = branch.origins(0..branch.text.len());
-            parsed.push_modifier(ModifierPart::alternative(branch.text).at(origins));
         }
         Ok(("", parsed))
     }
@@ -805,7 +829,13 @@ fn starts_quantity(text: &str) -> bool {
 }
 
 /// Locate an explicitly quantified alternative outside parenthetical details.
-fn quantified_alternative(input: &str, units: &std::collections::HashSet<String>) -> Option<usize> {
+/// Returns `(connector_start, branch_start)` where `connector_start` points to
+/// `"or"` / `"and/or"` and `branch_start` points to the start of the branch's
+/// own ingredient text.
+fn quantified_alternative(
+    input: &str,
+    units: &std::collections::HashSet<String>,
+) -> Option<(usize, usize)> {
     let parens: Vec<_> = paren::spans(input).map(|p| p.range).collect();
     let parser = MeasurementParser::new(units, MeasurementMode::IngredientList);
     for (start, word) in token::offsets(input) {
@@ -814,7 +844,8 @@ fn quantified_alternative(input: &str, units: &std::collections::HashSet<String>
         }
         // Unquantified coordination cannot form a quantity branch. Check this
         // before scanning parenthetical ranges or parsing the primary prefix.
-        let tail = input[start + word.len()..].trim_start();
+        let after_word = &input[start + word.len()..];
+        let tail = after_word.trim_start();
         if !starts_quantity(tail) || parens.iter().any(|range| range.contains(&start)) {
             continue;
         }
@@ -835,10 +866,74 @@ fn quantified_alternative(input: &str, units: &std::collections::HashSet<String>
             .parse_measurement_list(tail)
             .is_ok_and(|(remaining, amounts)| !amounts.is_empty() && !remaining.trim().is_empty())
         {
-            return Some(start);
+            let branch_start = tail.as_ptr() as usize - input.as_ptr() as usize;
+            return Some((start, branch_start));
         }
     }
     None
+}
+
+/// True when `branch` starts with an indefinite article (`"a "` / `"an "`)
+/// followed by a non-unit `<word> of ...` phrase such as `"a splash of oil"`.
+/// Such phrases fall back to `Unit::Whole` via the article rather than stating
+/// an explicit numeric measurement, so they remain in `modifier` instead of
+/// producing a spurious `1 whole "splash of oil"` item.
+fn is_indefinite_article_of(branch: &str, mp: &MeasurementParser<'_>) -> bool {
+    let lower = branch.to_ascii_lowercase();
+    if !(lower.starts_with("a ") || lower.starts_with("an ")) {
+        return false;
+    }
+    let Ok((remaining, measures)) = mp.parse_measurement_list(branch) else {
+        return false;
+    };
+    if measures.len() != 1 || *measures[0].unit() != crate::unit::Unit::Whole {
+        return false;
+    }
+    let mut words = remaining.split_whitespace();
+    words.next().is_some() && words.next().is_some_and(|w| w.eq_ignore_ascii_case("of"))
+}
+
+/// True when a parsed branch name is only a bare prep/form/size descriptor with
+/// no food noun (e.g. `"ground"` in `"2 tsp coriander seed or ½ tsp ground"` or
+/// `"melted"` in `"1 cup butter or 2 tbsp melted"`). Promoting such elliptical
+/// branches would emit an adjective-only item name, so they remain in `modifier`.
+fn is_bare_descriptor_name(segmenter: &Segmenter<'_>, name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if matches!(
+        segmenter.classify(trimmed),
+        ClauseKind::PrepChain | ClauseKind::KnownPrepPhrase
+    ) {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    super::vocab::SIZE_UNIT_WORDS.contains(&lower.as_str())
+        || matches!(
+            lower.as_str(),
+            "ground"
+                | "dried"
+                | "frozen"
+                | "canned"
+                | "powdered"
+                | "roasted"
+                | "smoked"
+                | "whole"
+                | "salted"
+                | "unsalted"
+                | "raw"
+                | "cooked"
+                | "uncooked"
+                | "peeled"
+                | "unpeeled"
+                | "pitted"
+                | "seeded"
+                | "boneless"
+                | "skinless"
+                | "halved"
+                | "quartered"
+        )
 }
 
 /// Comma coordination is opaque identity unless a conjunct states its own

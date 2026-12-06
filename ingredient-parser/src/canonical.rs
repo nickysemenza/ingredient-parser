@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::quantity::Quantity;
 use crate::unit::singular;
 
 /// Relationship among [`Ingredient::items`](crate::Ingredient::items).
@@ -132,7 +133,7 @@ pub struct SubRecipeHint {
 }
 
 /// One structured food item parsed from an ingredient line.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 pub struct IngredientItem {
@@ -159,6 +160,16 @@ pub struct IngredientItem {
     /// Optional recognized brand name (stripped from `canonical_name` when present).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand: Option<String>,
+    /// Optional per-item quantity override when an alternative branch states
+    /// its own measurement (e.g. `"3 garlic bulbs or 180g fresh root ginger"`
+    /// sets `None` on item 0 so it inherits the line's top-level `quantity`,
+    /// and `Some(180 g)` on item 1).
+    ///
+    /// Invariant: `None` means "inherit `Ingredient.quantity`". Single-item
+    /// lines, compound lines, unquantified alternatives, and primary branches
+    /// leave this `None` so JSON output stays compact and non-redundant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<Quantity>,
 }
 
 impl IngredientItem {
@@ -176,6 +187,20 @@ impl IngredientItem {
             prep,
             edible_state,
             brand,
+            quantity: None,
+        }
+    }
+
+    /// Scale this item's per-item quantity override (if any) by `factor`.
+    pub fn scale(&self, factor: f64) -> Self {
+        Self {
+            name: self.name.clone(),
+            canonical_name: self.canonical_name.clone(),
+            form: self.form.clone(),
+            prep: self.prep.clone(),
+            edible_state: self.edible_state,
+            brand: self.brand.clone(),
+            quantity: self.quantity.as_ref().map(|q| q.scale(factor)),
         }
     }
 }
@@ -1133,6 +1158,11 @@ fn is_shared_head_modifier(lower: &str) -> bool {
             | "kosher"
             | "sea"
             | "table"
+            | "assam"
+            | "loose assam"
+            | "darjeeling"
+            | "ceylon"
+            | "oolong"
     )
 }
 

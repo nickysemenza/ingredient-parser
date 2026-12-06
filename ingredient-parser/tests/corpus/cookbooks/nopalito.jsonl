@@ -13,7 +13,7 @@
 {"id": "nopalito-13", "input": "¾ cup whole milk", "name": "whole milk", "amounts": [{"unit": "cup", "value": "3/4"}]}
 {"id": "nopalito-14", "input": "1½ cups (1 pound) crumbled Chorizo Oaxaqueño or store-bought Mexican chorizo, casings removed", "name": "crumbled Chorizo Oaxaqueño or store-bought Mexican chorizo", "amounts": [{"unit": "cup", "value": "3/2"}, {"unit": "lb", "value": 1}], "modifier": "casings removed"}
 {"id": "nopalito-15", "input": "12 cups (¾ gallon) organic whole milk", "name": "organic whole milk", "amounts": [{"unit": "cup", "value": 12}, {"unit": "gallon", "value": "3/4"}]}
-{"id": "nopalito-16", "input": "2 medium (8-ounce) cones piloncillo or 1 cup brown sugar", "name": "piloncillo", "amounts": [{"unit": "cone", "value": 2}, {"unit": "oz", "value": 8}], "modifier": "medium, or 1 cup brown sugar"}
+{"id":"nopalito-16","input":"2 medium (8-ounce) cones piloncillo or 1 cup brown sugar","name":"piloncillo or brown sugar","amounts":[{"unit":"cone","value":2},{"unit":"oz","value":8}],"modifier":"medium"}
 {"id": "nopalito-17", "input": "1½ teaspoons freshly ground black pepper", "name": "black pepper", "amounts": [{"unit": "tsp", "value": "3/2"}], "modifier": "freshly ground"}
 {"id": "nopalito-18", "input": "¼ teaspoon kosher salt, plus more for seasoning", "name": "kosher salt", "amounts": [{"unit": "tsp", "value": "1/4"}], "modifier": "plus more for seasoning"}
 {"id": "nopalito-19", "input": "¼ cup distilled white vinegar", "name": "distilled white vinegar", "amounts": [{"unit": "cup", "value": "1/4"}]}
@@ -25,7 +25,7 @@
 {"id": "nopalito-25", "input": "16 to 20 warm homemade soft corn tortillas (see this page) or store-bought soft corn tortillas (optional)", "name": "homemade soft corn tortillas or store-bought soft corn tortillas", "amounts": [{"unit": "whole", "value": 16, "upper_value": 20}], "modifier": "warm", "optional": true}
 {"id": "nopalito-26", "input": "2 ounces mezcal, such as Del Maguey Vida brand", "name": "mezcal", "amounts": [{"unit": "oz", "value": 2}], "modifier": "such as Del Maguey Vida brand"}
 {"id": "nopalito-27", "input": "2 teaspoons freshly squeezed lime juice", "name": "lime juice", "amounts": [{"unit": "tsp", "value": 2}], "modifier": "freshly squeezed"}
-{"id": "nopalito-28", "input": "3 Chipotles Adobados or 3 canned chipotle chiles in adobo", "name": "Chipotles Adobados", "amounts": [{"unit": "whole", "value": 3}], "modifier": "or 3 canned chipotle chiles in adobo"}
+{"id":"nopalito-28","input":"3 Chipotles Adobados or 3 canned chipotle chiles in adobo","name":"Chipotles Adobados or canned chipotle chiles in adobo","amounts":[{"unit":"whole","value":3}]}
 {"id": "nopalito-29", "input": "1½ cups (12 ounces) shredded Oaxacan cheese or Jack cheese", "name": "Oaxacan cheese or Jack cheese", "amounts": [{"unit": "cup", "value": "3/2"}, {"unit": "oz", "value": 12}], "modifier": "shredded"}
 {"id": "nopalito-30", "input": "3 cups (6 sticks) unsalted butter, softened", "name": "unsalted butter", "amounts": [{"unit": "cup", "value": 3}, {"unit": "stick", "value": 6}], "modifier": "softened"}
 {"id": "nopalito-31", "input": "½ cup Campari", "name": "Campari", "amounts": [{"unit": "cup", "value": "1/2"}]}

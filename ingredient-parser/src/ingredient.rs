@@ -25,7 +25,8 @@ fn default_parser_version() -> String {
 /// * `raw` - Preserved raw source line
 /// * `items` - One or more parsed food items (`items.len() >= 1`), each with
 ///   surface `name`, normalized `canonical_name`, nutrition-bearing `form`,
-///   prep-only `prep`, `edible_state`, and optional `brand`
+///   prep-only `prep`, `edible_state`, optional `brand`, and optional per-item
+///   `quantity` override (`None` inherits the line's top-level `quantity`)
 /// * `items_relation` - Whether `items` is a single food, alternatives (`or`),
 ///   or a compound (`and`)
 /// * `quantity` - Structured [`Quantity`] (`None` or `Measured` with equivalents,
@@ -286,6 +287,14 @@ impl Ingredient {
         self.quantity.canonical_weight()
     }
 
+    /// Effective quantity for `self.items[index]`, falling back to the line's
+    /// top-level [`Self::quantity`] when the item has no per-item override.
+    pub fn item_quantity(&self, index: usize) -> Option<&Quantity> {
+        self.items
+            .get(index)
+            .map(|item| item.quantity.as_ref().unwrap_or(&self.quantity))
+    }
+
     /// Scale every scalable measure in [`Self::quantity`] by `factor`.
     ///
     /// Non-scalable measures (length, temperature, time) and per-unit container
@@ -307,7 +316,7 @@ impl Ingredient {
         Ingredient {
             parser_version: self.parser_version.clone(),
             raw: self.raw.clone(),
-            items: self.items.clone(),
+            items: self.items.iter().map(|i| i.scale(factor)).collect(),
             items_relation: self.items_relation,
             quantity: self.quantity.scale(factor),
             modifier: self.modifier.clone(),
@@ -363,6 +372,33 @@ impl fmt::Display for Ingredient {
         };
 
         let optional_marker = if self.optional { " (optional)" } else { "" };
+
+        if self.items_relation == ItemsRelation::Alternate
+            && self.items.iter().any(|item| item.quantity.is_some())
+        {
+            let parts: Vec<String> = self
+                .items
+                .iter()
+                .enumerate()
+                .map(|(idx, item)| match &item.quantity {
+                    Some(q) => {
+                        let q_str: Vec<String> = q
+                            .effective_measures()
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect();
+                        if q_str.is_empty() {
+                            item.name.clone()
+                        } else {
+                            format!("{} {}", q_str.join(" / "), item.name)
+                        }
+                    }
+                    None if idx == 0 => format!("{amount_list}{}", item.name),
+                    None => item.name.clone(),
+                })
+                .collect();
+            return write!(f, "{}{}{}", parts.join(" or "), modifier, optional_marker);
+        }
 
         write!(
             f,

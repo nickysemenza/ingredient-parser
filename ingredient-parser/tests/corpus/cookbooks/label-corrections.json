@@ -1464,6 +1464,289 @@
         ],
         "modifier": "CHOPPED, FRESH"
       }
+    },
+    {
+      "id": "bakers-companion-06",
+      "input": "¼ cup (46g) potato flour or ½ cup (46g) dried potato flakes",
+      "source": {
+        "href": "OEBPS/Chapter-5_split_015.xhtml",
+        "element_index": 19,
+        "element_id": null
+      },
+      "reason": "Quantified or-alternatives now parse into structured alternate IngredientItems with per-item quantity overrides instead of remaining in modifier.",
+      "contract": "docs/parser-semantics.md",
+      "before": {
+        "name": "potato flour",
+        "amounts": [
+          {
+            "unit": "cup",
+            "value": "1/4"
+          },
+          {
+            "unit": "g",
+            "value": 46
+          }
+        ],
+        "modifier": "or ½ cup (46g) dried potato flakes"
+      },
+      "after": {
+        "name": "potato flour or dried potato flakes",
+        "amounts": [
+          {
+            "unit": "cup",
+            "value": "1/4"
+          },
+          {
+            "unit": "g",
+            "value": 46
+          }
+        ]
+      }
+    },
+    {
+      "id": "bakers-companion-31",
+      "input": "4 tablespoons (½ stick, 57g) butter or ¼ cup vegetable oil (50g)",
+      "source": {
+        "href": "OEBPS/Chapter-5_split_030.xhtml",
+        "element_index": 23,
+        "element_id": null
+      },
+      "reason": "Quantified or-alternatives now parse into structured alternate IngredientItems with per-item quantity overrides instead of remaining in modifier.",
+      "contract": "docs/parser-semantics.md",
+      "before": {
+        "name": "butter",
+        "amounts": [
+          {
+            "unit": "tbsp",
+            "value": 4
+          },
+          {
+            "unit": "stick",
+            "value": "1/2"
+          },
+          {
+            "unit": "g",
+            "value": 57
+          }
+        ],
+        "modifier": "or ¼ cup vegetable oil (50g)"
+      },
+      "after": {
+        "name": "butter or vegetable oil",
+        "amounts": [
+          {
+            "unit": "tbsp",
+            "value": 4
+          },
+          {
+            "unit": "stick",
+            "value": "1/2"
+          },
+          {
+            "unit": "g",
+            "value": 57
+          }
+        ]
+      }
+    },
+    {
+      "id": "nopalito-16",
+      "input": "2 medium (8-ounce) cones piloncillo or 1 cup brown sugar",
+      "source": {
+        "href": "OEBPS/c04.xhtml",
+        "element_index": 294,
+        "element_id": null
+      },
+      "reason": "Quantified or-alternatives now parse into structured alternate IngredientItems with per-item quantity overrides instead of remaining in modifier.",
+      "contract": "docs/parser-semantics.md",
+      "before": {
+        "name": "piloncillo",
+        "amounts": [
+          {
+            "unit": "cone",
+            "value": 2
+          },
+          {
+            "unit": "oz",
+            "value": 8
+          }
+        ],
+        "modifier": "medium, or 1 cup brown sugar"
+      },
+      "after": {
+        "name": "piloncillo or brown sugar",
+        "amounts": [
+          {
+            "unit": "cone",
+            "value": 2
+          },
+          {
+            "unit": "oz",
+            "value": 8
+          }
+        ],
+        "modifier": "medium"
+      }
+    },
+    {
+      "id": "nopalito-28",
+      "input": "3 Chipotles Adobados or 3 canned chipotle chiles in adobo",
+      "source": {
+        "href": "OEBPS/c03.xhtml",
+        "element_index": 190,
+        "element_id": null
+      },
+      "reason": "Quantified or-alternatives now parse into structured alternate IngredientItems with per-item quantity overrides instead of remaining in modifier.",
+      "contract": "docs/parser-semantics.md",
+      "before": {
+        "name": "Chipotles Adobados",
+        "amounts": [
+          {
+            "unit": "whole",
+            "value": 3
+          }
+        ],
+        "modifier": "or 3 canned chipotle chiles in adobo"
+      },
+      "after": {
+        "name": "Chipotles Adobados or canned chipotle chiles in adobo",
+        "amounts": [
+          {
+            "unit": "whole",
+            "value": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "dining-in-30",
+      "input": "1 medium yellow onion or 3 leeks, white and light green parts, thinly sliced",
+      "source": {
+        "href": "OEBPS/c05.xhtml",
+        "element_index": 457,
+        "element_id": null
+      },
+      "reason": "Quantified or-alternatives now parse into structured alternate IngredientItems with per-item quantity overrides instead of remaining in modifier.",
+      "contract": "docs/parser-semantics.md",
+      "before": {
+        "name": "yellow onion",
+        "amounts": [
+          {
+            "unit": "medium",
+            "value": 1
+          }
+        ],
+        "modifier": "or 3 leeks, white and light green parts, thinly sliced"
+      },
+      "after": {
+        "name": "yellow onion or leeks",
+        "amounts": [
+          {
+            "unit": "medium",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "dining-in-43",
+      "input": "2 whole star anise or 3 whole cloves",
+      "source": {
+        "href": "OEBPS/c07.xhtml",
+        "element_index": 169,
+        "element_id": null
+      },
+      "reason": "Quantified or-alternatives now parse into structured alternate IngredientItems with per-item quantity overrides instead of remaining in modifier.",
+      "contract": "docs/parser-semantics.md",
+      "before": {
+        "name": "star anise",
+        "amounts": [
+          {
+            "unit": "whole",
+            "value": 2
+          }
+        ],
+        "modifier": "or 3 whole cloves"
+      },
+      "after": {
+        "name": "star anise or cloves",
+        "amounts": [
+          {
+            "unit": "whole",
+            "value": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "bangkok-08",
+      "input": "10 salted Chinese olives, pitted or 1 (12-ounce) jar pitted Kalamata olives in brine, drained, rinsed, and well drained",
+      "source": {
+        "href": "OEBPS/c04_split_036.xhtml",
+        "element_index": 20,
+        "element_id": null
+      },
+      "reason": "Quantified or-alternatives now parse into structured alternate IngredientItems with per-item quantity overrides instead of remaining in modifier.",
+      "contract": "docs/parser-semantics.md",
+      "before": {
+        "name": "salted Chinese olives",
+        "amounts": [
+          {
+            "unit": "olive",
+            "value": "10"
+          }
+        ],
+        "modifier": "pitted, or 1 (12-ounce) jar pitted Kalamata olives in brine, drained, rinsed, and well drained",
+        "optional": false,
+        "usage": "normal"
+      },
+      "after": {
+        "name": "salted Chinese olives or pitted Kalamata olives in brine",
+        "amounts": [
+          {
+            "unit": "olive",
+            "value": "10"
+          }
+        ],
+        "modifier": "pitted",
+        "optional": false,
+        "usage": "normal"
+      }
+    },
+    {
+      "id": "burma-superstar-35",
+      "input": "½ Thai chile, thinly sliced crosswise, or 1 tablespoon minced jalapeño",
+      "source": {
+        "href": "OEBPS/c02.xhtml",
+        "element_index": 173,
+        "element_id": null
+      },
+      "reason": "Quantified or-alternatives now parse into structured alternate IngredientItems with per-item quantity overrides instead of remaining in modifier.",
+      "contract": "docs/parser-semantics.md",
+      "before": {
+        "name": "Thai chile",
+        "amounts": [
+          {
+            "unit": "chile",
+            "value": "1/2"
+          }
+        ],
+        "modifier": "thinly sliced crosswise, or 1 tablespoon minced jalapeño",
+        "optional": false,
+        "usage": "normal"
+      },
+      "after": {
+        "name": "Thai chile or jalapeño",
+        "amounts": [
+          {
+            "unit": "chile",
+            "value": "1/2"
+          }
+        ],
+        "modifier": "thinly sliced crosswise",
+        "optional": false,
+        "usage": "normal"
+      }
     }
   ]
 }

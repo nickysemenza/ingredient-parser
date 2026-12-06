@@ -224,7 +224,8 @@ pub(crate) fn text_number(input: &str) -> Res<&str, f64> {
                 .chars()
                 .next()
                 .is_none_or(char::is_whitespace)
-    }) {
+    }) || is_indefinite_a_quantity(input)
+    {
         return Err(nom::Err::Error(VerboseError::from_error_kind(
             input,
             nom::error::ErrorKind::Verify,
@@ -241,6 +242,29 @@ pub(crate) fn text_number(input: &str) -> Res<&str, f64> {
         )),
     )
     .parse(input)
+}
+
+/// Reject indefinite `"a quantity ..."` / `"a <adj> quantity ..."` phrases such
+/// as `"a small quantity of salt"` so the article `"a"` does not invent a
+/// numeric `1 batch` measurement. Explicit numbers (`"1 quantity"`, `"½ quantity"`,
+/// `"one quantity"`, `"half a quantity"`) still parse as [`Unit::Batch`].
+fn is_indefinite_a_quantity(input: &str) -> bool {
+    let Some(rest) = input
+        .get(..2)
+        .filter(|s| s.eq_ignore_ascii_case("a "))
+        .map(|_| input[2..].trim_start())
+    else {
+        return false;
+    };
+    let mut words = rest.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let is_quantity_word = |w: &str| {
+        let trimmed = w.trim_end_matches(|c: char| !c.is_alphabetic());
+        trimmed.eq_ignore_ascii_case("quantity") || trimmed.eq_ignore_ascii_case("quantities")
+    };
+    is_quantity_word(first) || words.next().is_some_and(is_quantity_word)
 }
 
 #[cfg(test)]
@@ -297,6 +321,8 @@ mod tests {
     #[case::embedded_ten("tenderloin")]
     #[case::embedded_one("oner")]
     #[case::hyphenated("five-spice")]
+    #[case::indefinite_small_quantity("a small quantity of salt")]
+    #[case::indefinite_quantity("a quantity of salt")]
     fn test_text_number_fail(#[case] input: &str) {
         assert!(text_number(input).is_err());
     }

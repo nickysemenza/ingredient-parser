@@ -3,7 +3,8 @@
 use std::ops::Range;
 
 use crate::canonical::{
-    SubRecipeHint, SubRecipeRefMethod, build_items_and_relation, infer_density_qualifier,
+    ItemsRelation, SubRecipeHint, SubRecipeRefMethod, build_items_and_relation,
+    infer_density_qualifier,
 };
 use crate::parser::{MeasurementMode, MeasurementParser};
 use crate::quantity::{AmountExpr, PlusExtra, Quantity};
@@ -115,6 +116,8 @@ pub(crate) struct ParsedIngredient {
     pub source: String,
     pub name_map: Vec<Option<usize>>,
     pub measure_spans: Vec<Range<usize>>,
+    /// Separately quantified `"or"` alternative branches (flat, in source order).
+    pub alternatives: Vec<ParsedIngredient>,
 }
 
 impl ParsedIngredient {
@@ -167,6 +170,9 @@ impl ParsedIngredient {
             range.start += offset;
             range.end += offset;
         }
+        for alt in &mut self.alternatives {
+            alt.rebase(source, offset);
+        }
         self.source = source.to_string();
     }
     pub(crate) fn ownership(&self) -> Vec<(Range<usize>, Field)> {
@@ -182,11 +188,17 @@ impl ParsedIngredient {
                 .iter()
                 .flat_map(|p| p.origins.iter().cloned().map(|r| (r, Field::Modifier))),
         );
+        for alt in &self.alternatives {
+            spans.extend(alt.ownership());
+        }
         spans
     }
     pub(crate) fn order_modifiers(&mut self) {
         self.modifier
             .sort_by_key(|p| p.origins.first().map(|r| r.start).unwrap_or(usize::MAX));
+        for alt in &mut self.alternatives {
+            alt.order_modifiers();
+        }
     }
     pub(crate) fn modifier_string(&self) -> Option<String> {
         let mut out = String::new();
@@ -228,8 +240,36 @@ impl ParsedIngredient {
             .filter(|t| !t.is_empty() && !is_non_prep_modifier(t))
             .collect();
 
-        let (items, items_relation) =
+        let (mut items, mut items_relation) =
             build_items_and_relation(&self.name, &prep_tokens, modifier.as_deref());
+
+        if !self.alternatives.is_empty() {
+            for alt in self.alternatives {
+                let alt_modifier = super::refine::strip_wrapping_parens(alt.modifier_string());
+                let alt_divided = detect_divided(&alt.modifier, alt_modifier.as_deref());
+                let alt_plus_extra =
+                    extract_plus_extra(&alt.modifier, alt_modifier.as_deref(), units);
+                let alt_prep_tokens: Vec<String> = alt
+                    .modifier
+                    .iter()
+                    .filter(|p| p.kind == ModifierKind::Prep)
+                    .map(|p| p.value.trim().to_string())
+                    .filter(|t| !t.is_empty() && !is_non_prep_modifier(t))
+                    .collect();
+                let alt_qty =
+                    Quantity::from_equivalents(alt.equivalents, alt_divided, alt_plus_extra);
+                let alt_qty_opt = alt_qty.is_measured().then_some(alt_qty);
+                let (alt_items, _) =
+                    build_items_and_relation(&alt.name, &alt_prep_tokens, alt_modifier.as_deref());
+                for mut item in alt_items {
+                    item.quantity = alt_qty_opt.clone();
+                    items.push(item);
+                }
+            }
+            if items.len() > 1 {
+                items_relation = ItemsRelation::Alternate;
+            }
+        }
 
         let has_batch_unit = self.equivalents.iter().any(|e| {
             e.terms

@@ -7,10 +7,20 @@ not infer a food ontology or expose its private structural representation.
 - Unquantified food alternatives become `alternate` items. A lone qualifier
   before `or` borrows the following head noun: `red or white onion` is
   `red onion` / `white onion`, and `canola, vegetable, or melted coconut oil`
-  is three oils. An explicit quantity alternative such as `garlic or 1 teaspoon
-  garlic powder` retains the alternative in the modifier. Supported preparation
-  alternatives, such as `grated or finely chopped lemon zest`, still separate
-  preparation from the food.
+  is three oils.
+- Explicitly quantified food alternatives such as `4 cloves garlic or 1
+  teaspoon garlic powder`, `3 garlic bulbs or 180g fresh root ginger`, and
+  `2 tbsp loose Assam or Darjeeling tea, or 3 English breakfast teabags` also
+  become `alternate` items: primary-branch items leave `IngredientItem.quantity`
+  as `None` (inheriting the line's top-level `quantity`), while each separately
+  quantified alternative branch attaches its own `Some(Quantity)` to its
+  item(s). Scaling an `Ingredient` scales both top-level `quantity` and every
+  per-item `quantity`. Elliptical branches with no food noun (such as `2
+  teaspoons coriander seed or ½ teaspoon ground`) and indefinite article
+  phrases (`1 cup butter or a splash of oil`) stay in `modifier`.
+- Supported preparation and provenance alternatives, such as `grated or finely
+  chopped lemon zest` and `store-bought or homemade garam masala`, still
+  separate preparation/provenance from the single food item.
   Mixed size/count alternatives such as `1 small or ½ medium bottle gourd`
   retain the complete opaque food phrase after the leading count; a size word
   alone is not a food branch.
@@ -54,9 +64,13 @@ not infer a food ontology or expose its private structural representation.
 - `such as` examples and `preferably` descriptions belong in Modifier. Food
   choices whose preparation cannot be attached to one branch in the public
   representation remain opaque, including their internal punctuation and prep.
-- Indefinite quantities such as `a little` do not imply a count of one. A
-  parenthetical containing only a recognized unit, with no quantity, remains
-  descriptive text; the parser does not supply the missing number.
+- Indefinite quantities such as `a little` or `a small quantity` do not imply a
+  count of one. With an explicit numeric quantity (`1 quantity makhani sauce`,
+  `½ quantity onion-tomato masala`, `MAKES 1 QUANTITY`, `Makes 2 quantities`),
+  British `quantity` / `quantities` map to `Unit::Batch` (`batch`) and produce a
+  `BatchUnit` sub-recipe hint just like `batch` and `recipe`. A parenthetical
+  containing only a recognized unit, with no quantity, remains descriptive
+  text; the parser does not supply the missing number.
 - A package count owns its container in both `2 (200g) blocks` and
   `2 × 200g blocks`. The latter does not introduce a second implicit count;
   ASCII `x` retains its existing arithmetic-multiplier meaning.

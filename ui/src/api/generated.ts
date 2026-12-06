@@ -156,7 +156,18 @@ edible_state?: EdibleState | null,
 /**
  * Optional recognized brand name (stripped from `canonical_name` when present).
  */
-brand?: string | null, };
+brand?: string | null,
+/**
+ * Optional per-item quantity override when an alternative branch states
+ * its own measurement (e.g. `"3 garlic bulbs or 180g fresh root ginger"`
+ * sets `None` on item 0 so it inherits the line's top-level `quantity`,
+ * and `Some(180 g)` on item 1).
+ *
+ * Invariant: `None` means "inherit `Ingredient.quantity`". Single-item
+ * lines, compound lines, unquantified alternatives, and primary branches
+ * leave this `None` so JSON output stays compact and non-redundant.
+ */
+quantity?: Quantity | null, };
 export type ItemsRelation = "single" | "alternate" | "compound";
 export type EdibleState = "as_purchased" | "edible_portion" | "drained" | "cooked";
 export type DensityQualifier = "chopped" | "diced" | "sliced" | "grated" | "shredded" | "melted" | "sifted" | "packed" | "whole" | "halved" | "crushed" | "minced";
