@@ -636,3 +636,160 @@ async fn filter_chapter_images_cancel_stops_pending_work_and_keeps_unclassified_
         "expected unclassified photos preserved, got {total_photos}"
     );
 }
+
+struct AlwaysEssayDecision;
+
+impl DecisionTransport for AlwaysEssayDecision {
+    async fn classify_section(
+        &self,
+        _summary: &SectionSummary,
+        _cancel: &CancelToken,
+    ) -> Result<SectionClass, TransportError> {
+        Ok(SectionClass::EssayOrTechnique)
+    }
+
+    async fn classify_image(
+        &self,
+        _summary: &ImageSummary,
+        _cancel: &CancelToken,
+    ) -> Result<ImageClass, TransportError> {
+        Ok(ImageClass::FinishedDish)
+    }
+
+    async fn qa_chunk(
+        &self,
+        _summary: &ChunkQaSummary,
+        _cancel: &CancelToken,
+    ) -> Result<QaVerdict, TransportError> {
+        Ok(QaVerdict::Pass)
+    }
+}
+
+struct CompactStepStructured;
+
+impl StructuredModelTransport for CompactStepStructured {
+    async fn call_structured(
+        &self,
+        model: &Model,
+        request: &ChunkRequest,
+        _max_tokens: u32,
+        _reasoning: Reasoning,
+        _cancel: &CancelToken,
+    ) -> Result<(CallResult, Option<String>), TransportError> {
+        let lines: Vec<&str> = request.user.lines().collect();
+        let find = |needle: &str| lines.iter().position(|l| l.contains(needle));
+        let payload = if let (Some(title), Some(ry), Some(i0), Some(i1), Some(s0), Some(s1)) = (
+            find("SPICED LENTILS"),
+            find("SERVES 4"),
+            find("2 cups red lentils"),
+            find("1 tsp turmeric"),
+            find("1.Heat the skillet"),
+            find("1.5 tbsp oil should shimmer"),
+        ) {
+            json!({
+                "items": [{
+                    "kind": "recipe",
+                    "title": [[title, title]],
+                    "recipe_yield": [[ry, ry]],
+                    "sections": [{
+                        "ingredients": [[i0, i1]],
+                        "steps": [[s0, s1]]
+                    }]
+                }]
+            })
+        } else {
+            json!({ "items": [] })
+        };
+        Ok((
+            CallResult {
+                input: Some(payload),
+                usage: Usage::default(),
+                truncated: false,
+                request_id: Some("compact-step-test".into()),
+            },
+            Some(model.id.to_string()),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn narrative_recipe_chapter_survives_hostile_triage_and_normalizes_compact_steps() {
+    let intro = "Long narrative essay opening a chapter about neighborhood kitchens, spice merchants, and evening gatherings before the recipes begin. ".repeat(8);
+    let chapter_text = format!(
+        "EVENING CHAPTER\n{intro}\nSPICED LENTILS\nSERVES 4\n2 cups red lentils\n3 tbsp ghee\n2 cloves garlic\n1 tsp turmeric\n1.Heat the skillet over medium heat.\n1.5 tbsp oil should shimmer before adding onions."
+    );
+    let pages = vec![
+        PageInput {
+            page_number: 1,
+            text: "Dedication\nFor all home cooks.".into(),
+            headings: vec!["Dedication".into()],
+            images: vec![],
+        },
+        PageInput {
+            page_number: 2,
+            text: chapter_text,
+            headings: vec![],
+            images: vec![],
+        },
+    ];
+    let book = Book::open_pages(
+        &pages,
+        BookMetadataInput {
+            label: "narrative.pdf".into(),
+            title: "Narrative Cookbook".into(),
+            ..BookMetadataInput::default()
+        },
+    )
+    .unwrap();
+
+    let summaries = book.section_summaries();
+    assert_eq!(summaries.len(), 2);
+    assert!(summaries[1].preview.contains("EVENING CHAPTER"));
+    assert!(summaries[1].preview.contains("SPICED LENTILS"));
+    assert!(summaries[1].preview.contains("SERVES 4"));
+    assert!(summaries[1].preview.chars().count() <= 1_200);
+
+    let classes = book
+        .triage_sections(&AlwaysEssayDecision, &CancelToken::new())
+        .await;
+    assert_eq!(classes[0], (0, SectionClass::EssayOrTechnique));
+    assert!(
+        classes[1].1.has_recipes(),
+        "chapter with strong recipe signals must be promoted, got {:?}",
+        classes[1].1
+    );
+
+    let options = ExtractOptions {
+        label: "narrative.pdf".into(),
+        concurrency: 2,
+        second_opinion: false,
+        whole_book_escalation: false,
+        ..ExtractOptions::default()
+    };
+    let extraction = book
+        .extract_structured(
+            &options,
+            CompactStepStructured,
+            Some(&AlwaysEssayDecision),
+            &NoCache,
+            &CancelToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+    let recipes: Vec<_> = extraction.cookbook.recipes().collect();
+    assert_eq!(recipes.len(), 1);
+    let steps: Vec<&str> = recipes[0].sections[0]
+        .steps
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "Heat the skillet over medium heat.",
+            "1.5 tbsp oil should shimmer before adding onions."
+        ]
+    );
+}

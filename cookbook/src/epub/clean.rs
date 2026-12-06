@@ -1680,6 +1680,18 @@ mod tests {
         "<p class=\"sub-head-fp\">P<small>OLENTA</small> <i>with</i> F<small>RESH</small> C<small>ORN</small></p>",
         "POLENTA with FRESH CORN"
     )]
+    #[case::dropcap_span_in_strong(
+        "<p class=\"title\"><strong><span id=\"page_42\">R</span>OASTED CHICKEN</strong></p>",
+        "ROASTED CHICKEN"
+    )]
+    #[case::dropcap_multi_letter_span(
+        "<p class=\"title\"><span id=\"page_43\">PA</span>NCAKES</p>",
+        "PANCAKES"
+    )]
+    #[case::inline_step_number_period_span(
+        "<p class=\"step\">1<span class=\"dot\">.</span>Heat the grill to high.</p>",
+        "1.Heat the grill to high."
+    )]
     #[case::nbsp("<p>1\u{a0}cup\n\n  flour</p>", "1 cup flour")]
     #[case::nested("<table><tr><td><p>200 g flour</p></td></tr></table>", "200 g flour")]
     #[case::bakers_table_row(
