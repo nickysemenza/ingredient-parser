@@ -265,21 +265,23 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
     }
 
     // Short documents fit verbatim inside the preview budget.
+    let doc_lines = &book.lines[start..end];
     let mut total_chars = 0usize;
     let mut fits_whole = true;
-    for idx in start..end {
-        if idx > start {
+    for (offset, line) in doc_lines.iter().enumerate() {
+        if offset > 0 {
             total_chars += 1;
         }
-        total_chars += book.lines[idx].text().chars().count();
+        total_chars += line.text().chars().count();
         if total_chars > PREVIEW_MAX_CHARS {
             fits_whole = false;
             break;
         }
     }
     if fits_whole {
-        return (start..end)
-            .map(|idx| book.lines[idx].text())
+        return doc_lines
+            .iter()
+            .map(|line| line.text())
             .collect::<Vec<_>>()
             .join("\n");
     }
@@ -314,10 +316,10 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
     // recipe signals or headings to include.
     let mut probe_chars = 0usize;
     let mut opening_end = start;
-    for idx in start..end {
-        let sep = usize::from(idx > start);
-        let len = book.lines[idx].text().chars().count();
-        opening_end = idx + 1;
+    for (offset, line) in doc_lines.iter().enumerate() {
+        let sep = usize::from(offset > 0);
+        let len = line.text().chars().count();
+        opening_end = start + offset + 1;
         probe_chars += sep + len;
         if probe_chars >= PREVIEW_OPENING_CHARS {
             break;
@@ -337,19 +339,14 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
     if signal_idx.is_none() && rep_titles.is_empty() {
         let mut preview = String::new();
         let mut used = 0usize;
-        for idx in start..end {
+        for line in doc_lines {
             if used >= PREVIEW_MAX_CHARS {
                 break;
             }
             if !preview.is_empty() {
                 push_capped(&mut preview, &mut used, "\n", PREVIEW_MAX_CHARS);
             }
-            push_capped(
-                &mut preview,
-                &mut used,
-                book.lines[idx].text(),
-                PREVIEW_MAX_CHARS,
-            );
+            push_capped(&mut preview, &mut used, line.text(), PREVIEW_MAX_CHARS);
         }
         return preview;
     }
@@ -364,20 +361,15 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
         PREVIEW_MAX_CHARS.saturating_sub(350)
     };
     let mut actual_opening_end = start;
-    for idx in start..end {
+    for (offset, line) in doc_lines.iter().enumerate() {
         if used >= opening_limit {
             break;
         }
         if !preview.is_empty() {
             push_capped(&mut preview, &mut used, "\n", opening_limit);
         }
-        push_capped(
-            &mut preview,
-            &mut used,
-            book.lines[idx].text(),
-            opening_limit,
-        );
-        actual_opening_end = idx + 1;
+        push_capped(&mut preview, &mut used, line.text(), opening_limit);
+        actual_opening_end = start + offset + 1;
     }
 
     // 2. First yield/ingredient window past the opening text, prefixed by its
@@ -401,11 +393,11 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
             emitted_any = true;
         }
         let mut lines_taken = 0usize;
-        for idx in sig..end {
+        for line in &book.lines[sig..end] {
             if used >= window_limit || lines_taken >= 12 {
                 break;
             }
-            let text = book.lines[idx].text();
+            let text = line.text();
             if !has_alnum_word(text) {
                 continue;
             }

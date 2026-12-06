@@ -329,7 +329,8 @@ layout: BookLayout, };
 export type SectionClass = "single_recipe" | "multi_recipe" | "essay_or_technique" | "toc_or_index" | "front_or_back_matter";
 export type SectionSummary = { doc_index: number, doc_path: string, first_line: number, line_count: number, char_count: number, quantity_lines: number, has_yield: boolean, headings: Array<string>,
 /**
- * Leading preview text (capped around 400 characters) for classification.
+ * Representative preview text (capped at 1,200 characters) combining opening
+ * text, recipe signals (yield/ingredients), and headings for classification.
  */
 preview: string, };
 export type ImageClass = "finished_dish" | "process_step" | "decorative_or_logo";
