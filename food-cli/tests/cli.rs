@@ -479,3 +479,31 @@ fn cookbook_estimate_is_offline_and_bounded() {
     assert_eq!(bad.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("no-such-model"));
 }
+
+/// Every row `--emit-corpus-row` produces must score exact against the parser
+/// that produced it, or the documented authoring path writes failing rows
+/// (it once emitted only the first alternate's name).
+#[test]
+fn emitted_corpus_rows_score_exact() {
+    let mut emitted = 0;
+    for input in ingredient_corpus::parse(ingredient_corpus::embedded()).inputs() {
+        let out = food_cli()
+            .args(["ingredient", "parse", &input, "--emit-corpus-row"])
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            continue;
+        }
+        let row = String::from_utf8(out.stdout).unwrap();
+        let corpus = ingredient_corpus::parse(&row);
+        let parsed = corpus.rows().next().expect("emitted row loads");
+        let scored = ingredient_corpus::score(parsed);
+        let diffs: Vec<String> = scored
+            .mismatches()
+            .map(|d| format!("{}: got {}, want {}", d.field.as_str(), d.got, d.want))
+            .collect();
+        assert!(diffs.is_empty(), "{input:?} emitted {row}: {diffs:?}");
+        emitted += 1;
+    }
+    assert!(emitted > 400, "only {emitted} rows emitted");
+}
