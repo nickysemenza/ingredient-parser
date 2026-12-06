@@ -302,7 +302,7 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
         let is_rep = line.clean.heading.is_some()
             || (book.title_like(idx)
                 && book
-                    .next_ingredient_run(idx + 1, 12usize.min(end.saturating_sub(idx + 1)))
+                    .next_ingredient_run(idx + 1, 25usize.min(end.saturating_sub(idx + 1)))
                     .is_some());
         if is_rep {
             let key = text.to_lowercase();
@@ -318,6 +318,9 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
     let mut opening_end = start;
     for (offset, line) in doc_lines.iter().enumerate() {
         let sep = usize::from(offset > 0);
+        if probe_chars + sep >= PREVIEW_OPENING_CHARS {
+            break;
+        }
         let len = line.text().chars().count();
         opening_end = start + offset + 1;
         probe_chars += sep + len;
@@ -340,10 +343,11 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
         let mut preview = String::new();
         let mut used = 0usize;
         for line in doc_lines {
-            if used >= PREVIEW_MAX_CHARS {
+            let sep = usize::from(!preview.is_empty());
+            if used + sep >= PREVIEW_MAX_CHARS {
                 break;
             }
-            if !preview.is_empty() {
+            if sep > 0 {
                 push_capped(&mut preview, &mut used, "\n", PREVIEW_MAX_CHARS);
             }
             push_capped(&mut preview, &mut used, line.text(), PREVIEW_MAX_CHARS);
@@ -362,10 +366,11 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
     };
     let mut actual_opening_end = start;
     for (offset, line) in doc_lines.iter().enumerate() {
-        if used >= opening_limit {
+        let sep = usize::from(!preview.is_empty());
+        if used + sep >= opening_limit {
             break;
         }
-        if !preview.is_empty() {
+        if sep > 0 {
             push_capped(&mut preview, &mut used, "\n", opening_limit);
         }
         push_capped(&mut preview, &mut used, line.text(), opening_limit);
@@ -377,7 +382,7 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
     if let Some(sig) = signal_idx.filter(|&sig| sig >= actual_opening_end) {
         let window_limit = (used + 5 + PREVIEW_SIGNAL_WINDOW_CHARS).min(PREVIEW_MAX_CHARS);
         push_capped(&mut preview, &mut used, "\n...\n", window_limit);
-        let search_back = sig.saturating_sub(10).max(actual_opening_end);
+        let search_back = sig.saturating_sub(25).max(actual_opening_end);
         let title_idx = (search_back..sig).rev().find(|&i| {
             let line = &book.lines[i];
             has_alnum_word(line.text()) && (line.clean.heading.is_some() || book.title_like(i))
@@ -410,12 +415,15 @@ fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> Strin
         }
     }
 
-    // 3. Representative headings / recipe titles not already visible in preview.
-    let preview_lower = preview.to_lowercase();
+    // 3. Representative headings / recipe titles not already shown as a line in preview.
+    let preview_lines: HashSet<String> = preview
+        .lines()
+        .map(|line| line.trim().to_lowercase())
+        .collect();
     let remaining_titles: Vec<&str> = rep_titles
         .iter()
         .map(String::as_str)
-        .filter(|t| !preview_lower.contains(&t.to_lowercase()))
+        .filter(|t| !preview_lines.contains(&t.to_lowercase()))
         .collect();
     if !remaining_titles.is_empty() && used + 24 < PREVIEW_MAX_CHARS {
         push_capped(
