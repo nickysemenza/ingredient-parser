@@ -163,6 +163,43 @@ function Hero() {
                       </dd>
                     </div>
                   </dl>
+                  {row.ingredient.items.length > 1 && (
+                    <div
+                      data-testid="hero-items"
+                      className="flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-3 text-[12.5px]"
+                    >
+                      <span className="mr-1 text-[11px] font-medium tracking-wide text-muted uppercase">
+                        {row.ingredient.items_relation === "alternate"
+                          ? "Alternates"
+                          : row.ingredient.items_relation === "compound"
+                            ? "Compound"
+                            : "Items"}
+                      </span>
+                      {row.ingredient.items.map((item, i) => {
+                        const hasPerItemQty = row.itemAmounts.some((a) => a !== null);
+                        const amounts = row.itemAmounts[i] ?? (i === 0 && hasPerItemQty ? row.amounts : null);
+                        const sep =
+                          row.ingredient.items_relation === "alternate"
+                            ? "or"
+                            : row.ingredient.items_relation === "compound"
+                              ? "and"
+                              : ",";
+                        return (
+                          <span key={i} className="inline-flex items-center gap-1.5">
+                            {i > 0 && (
+                              <Badge tone="neutral" className="h-4 px-1.5 text-[10px]">
+                                {sep}
+                              </Badge>
+                            )}
+                            <span className="inline-flex items-center gap-1.5 rounded-control border border-line bg-evidence px-2 py-0.5">
+                              {amounts && amounts.length > 0 && <Amounts amounts={amounts} className="text-[11.5px]" />}
+                              <span className="font-medium text-name">{item.name}</span>
+                            </span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
                   <FieldLegend segments={row.segments} />
                 </div>
               ) : (
@@ -234,7 +271,7 @@ function Prose() {
 
 const FEATURES: { icon: ReactNode; title: string; body: string }[] = [
   { icon: <Ruler />, title: "Units that convert", body: "Volume, weight, temperature, time and counts, with fractions, unicode vulgar fractions and metric pairs like “1 cup / 120 g”." },
-  { icon: <SplitIcon />, title: "Ranges and alternatives", body: "“2-3 cloves”, “1 to 2 tbsp”, “1 (14-ounce) can”: ranges, nested sizes and multiple amounts stay distinct." },
+  { icon: <SplitIcon />, title: "Ranges and alternatives", body: "“2-3 cloves”, “1 (14-ounce) can”, “2 tbsp butter or 3 tbsp olive oil”: ranges, nested sizes and quantified alternatives stay structured." },
   { icon: <Sparkles />, title: "Names, not noise", body: "Size words, preparation and usage (“for frying”, “to taste”) are kept apart from the ingredient's name." },
   { icon: <Scale />, title: "Scale whole recipes", body: "Load a recipe from the web, double it, and every amount and every measure in the method moves together." },
   { icon: <Layers />, title: "A regression ratchet", body: "Hundreds of labeled lines score every change. The corpus runs here too, against this exact build." },

@@ -84,12 +84,19 @@ export function Amounts({ amounts, className }: { amounts: string[]; className?:
 
 const humanize = (value: string) => value.replaceAll("_", " ");
 
+function relationLabel(relation: IngredientRow["ingredient"]["items_relation"]): string {
+  if (relation === "alternate") return "Alternates";
+  if (relation === "compound") return "Compound";
+  return "Items";
+}
+
 /** The structured result of one line. */
 export function ResultSummary({ row }: { row: IngredientRow }) {
   const { ingredient } = row;
   const name = ingredientDisplayName(ingredient);
   const canonical = ingredientCanonicalName(ingredient);
   const primary = ingredient.items[0];
+  const multi = ingredient.items.length > 1;
   const prep = ingredient.items.flatMap((item) => item.prep ?? []);
   const measured = ingredient.quantity.kind === "measured" ? ingredient.quantity.value : null;
   return (
@@ -106,6 +113,51 @@ export function ResultSummary({ row }: { row: IngredientRow }) {
         </div>
         <ConfidenceBadge row={row} />
       </div>
+      {multi && (
+        <div className="space-y-1.5" aria-label={relationLabel(ingredient.items_relation)}>
+          <div className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted uppercase">
+            <span>{relationLabel(ingredient.items_relation)}</span>
+            <Badge tone="neutral" className="h-4 px-1.5 text-[10px] normal-case">
+              {ingredient.items.length}
+            </Badge>
+          </div>
+          <ul className="space-y-1.5">
+            {ingredient.items.map((item, i) => {
+              const ownAmounts = row.itemAmounts[i] ?? null;
+              const shownAmounts = ownAmounts ?? (i === 0 ? row.amounts : null);
+              const inherited = ownAmounts === null && i > 0 && row.amounts.length > 0;
+              return (
+                <li key={i} className="rounded-control border border-line bg-mantle/60 px-2.5 py-2 text-[12.5px]">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-name">{item.name}</span>
+                      {item.canonical_name && item.canonical_name !== item.name && (
+                        <span className="ml-1.5 font-mono text-[11px] text-muted">{item.canonical_name}</span>
+                      )}
+                    </div>
+                    {shownAmounts && shownAmounts.length > 0 ? (
+                      <Amounts amounts={shownAmounts} className="text-[11.5px]" />
+                    ) : inherited ? (
+                      <span className="text-[11px] text-faint">inherits amount</span>
+                    ) : null}
+                  </div>
+                  {(item.form || item.brand || (item.prep && item.prep.length > 0)) && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {item.form && <Badge tone="neutral">{item.form}</Badge>}
+                      {item.brand && <Badge tone="accent">{item.brand}</Badge>}
+                      {item.prep?.map((p, pi) => (
+                        <Badge key={pi} tone="violet">
+                          {p}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-2 text-[12.5px]">
         <dt className="text-muted">Amounts</dt>
         <dd className="space-y-1">
@@ -115,19 +167,19 @@ export function ResultSummary({ row }: { row: IngredientRow }) {
         </dd>
         <dt className="text-muted">Modifier</dt>
         <dd className={ingredient.modifier ? "text-violet" : "text-faint"}>{ingredient.modifier ?? "—"}</dd>
-        {primary?.form && (
+        {!multi && primary?.form && (
           <>
             <dt className="text-muted">Form</dt>
             <dd>{primary.form}</dd>
           </>
         )}
-        {prep.length > 0 && (
+        {!multi && prep.length > 0 && (
           <>
             <dt className="text-muted">Prep</dt>
             <dd className="text-violet">{prep.join(", ")}</dd>
           </>
         )}
-        {primary?.brand && (
+        {!multi && primary?.brand && (
           <>
             <dt className="text-muted">Brand</dt>
             <dd>{primary.brand}</dd>

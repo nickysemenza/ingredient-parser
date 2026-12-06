@@ -12,6 +12,8 @@ export const EXAMPLE_LINES = [
   "Kosher salt and freshly ground pepper, to taste",
   "1 (14-ounce) can coconut milk",
   "oil, for frying",
+  "1 quantity makhani sauce",
+  "3 garlic bulbs or 180g fresh root ginger",
 ];
 
 export const HERO_EXAMPLES = [
@@ -19,6 +21,7 @@ export const HERO_EXAMPLES = [
   "2-3 cloves garlic, minced",
   "1 (14-ounce) can coconut milk",
   "1½ cups (355 ml) warm water",
+  "3 garlic bulbs or 180g fresh root ginger",
   "Kosher salt, to taste",
 ];
 

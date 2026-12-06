@@ -27,7 +27,7 @@
 {"id": "dining-in-27", "input": "1 preserved lemon, homemade (this page) or store-bought, finely chopped", "name": "preserved lemon, homemade or store-bought", "amounts": [{"unit": "whole", "value": 1}], "modifier": "finely chopped"}
 {"id": "dining-in-28", "input": "1 red Fresno chile or jalapeño pepper, thinly sliced into rings, seeds removed, if you like", "name": "red Fresno chile or jalapeño pepper", "amounts": [{"unit": "whole", "value": 1}], "modifier": "thinly sliced into rings, seeds removed, if you like"}
 {"id": "dining-in-29", "input": "2 pints sorbet or sherbet", "name": "sorbet or sherbet", "amounts": [{"unit": "pint", "value": 2}]}
-{"id":"dining-in-30","input":"1 medium yellow onion or 3 leeks, white and light green parts, thinly sliced","name":"yellow onion or leeks","amounts":[{"unit":"medium","value":1}]}
+{"id":"dining-in-30","input":"1 medium yellow onion or 3 leeks, white and light green parts, thinly sliced","name":"yellow onion or leeks","items":["yellow onion","leeks"],"items_relation":"alternate","amounts":[{"unit":"medium","value":1}]}
 {"id": "dining-in-31", "input": "3 tablespoons tahini", "name": "tahini", "amounts": [{"unit": "tbsp", "value": 3}]}
 {"id": "dining-in-32", "input": "1 teaspoon light brown sugar", "name": "light brown sugar", "amounts": [{"unit": "tsp", "value": 1}]}
 {"id": "dining-in-33", "input": "¼ cup chopped fresh flat-leaf parsley", "name": "flat-leaf parsley", "amounts": [{"unit": "cup", "value": "1/4"}], "modifier": "chopped, fresh"}
@@ -40,7 +40,7 @@
 {"id": "dining-in-40", "input": "¼ teaspoon kosher salt", "name": "kosher salt", "amounts": [{"unit": "tsp", "value": "1/4"}]}
 {"id": "dining-in-41", "input": "½ cup fresh parsley, coarsely chopped", "name": "parsley", "amounts": [{"unit": "cup", "value": "1/2"}], "modifier": "fresh, coarsely chopped"}
 {"id": "dining-in-42", "input": "1 pound green beans or Romano beans, ends trimmed if you like", "name": "green beans or Romano beans", "amounts": [{"unit": "lb", "value": 1}], "modifier": "ends trimmed if you like"}
-{"id":"dining-in-43","input":"2 whole star anise or 3 whole cloves","name":"star anise or cloves","amounts":[{"unit":"whole","value":2}]}
+{"id":"dining-in-43","input":"2 whole star anise or 3 whole cloves","name":"star anise or cloves","items":["star anise","cloves"],"items_relation":"alternate","amounts":[{"unit":"whole","value":2}]}
 {"id": "dining-in-44", "input": "1 tablespoon yuzu kosho (optional)", "name": "yuzu kosho", "amounts": [{"unit": "tbsp", "value": 1}], "optional": true}
 {"id": "dining-in-45", "input": "½ cup millet, quinoa, or white sesame seeds", "name": "millet, quinoa, or white sesame seeds", "amounts": [{"unit": "cup", "value": "1/2"}]}
 {"id": "dining-in-46", "input": "1 lemon or lime, halved", "name": "lemon or lime", "amounts": [{"unit": "whole", "value": 1}], "modifier": "halved"}

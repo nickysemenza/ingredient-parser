@@ -1491,6 +1491,11 @@
       },
       "after": {
         "name": "potato flour or dried potato flakes",
+        "items": [
+          "potato flour",
+          "dried potato flakes"
+        ],
+        "items_relation": "alternate",
         "amounts": [
           {
             "unit": "cup",
@@ -1533,6 +1538,11 @@
       },
       "after": {
         "name": "butter or vegetable oil",
+        "items": [
+          "butter",
+          "vegetable oil"
+        ],
+        "items_relation": "alternate",
         "amounts": [
           {
             "unit": "tbsp",
@@ -1575,6 +1585,11 @@
       },
       "after": {
         "name": "piloncillo or brown sugar",
+        "items": [
+          "piloncillo",
+          "brown sugar"
+        ],
+        "items_relation": "alternate",
         "amounts": [
           {
             "unit": "cone",
@@ -1610,6 +1625,11 @@
       },
       "after": {
         "name": "Chipotles Adobados or canned chipotle chiles in adobo",
+        "items": [
+          "Chipotles Adobados",
+          "canned chipotle chiles in adobo"
+        ],
+        "items_relation": "alternate",
         "amounts": [
           {
             "unit": "whole",
@@ -1640,6 +1660,11 @@
       },
       "after": {
         "name": "yellow onion or leeks",
+        "items": [
+          "yellow onion",
+          "leeks"
+        ],
+        "items_relation": "alternate",
         "amounts": [
           {
             "unit": "medium",
@@ -1670,6 +1695,11 @@
       },
       "after": {
         "name": "star anise or cloves",
+        "items": [
+          "star anise",
+          "cloves"
+        ],
+        "items_relation": "alternate",
         "amounts": [
           {
             "unit": "whole",
@@ -1702,6 +1732,11 @@
       },
       "after": {
         "name": "salted Chinese olives or pitted Kalamata olives in brine",
+        "items": [
+          "salted Chinese olives",
+          "pitted Kalamata olives in brine"
+        ],
+        "items_relation": "alternate",
         "amounts": [
           {
             "unit": "olive",
@@ -1737,6 +1772,11 @@
       },
       "after": {
         "name": "Thai chile or jalapeño",
+        "items": [
+          "Thai chile",
+          "jalapeño"
+        ],
+        "items_relation": "alternate",
         "amounts": [
           {
             "unit": "chile",

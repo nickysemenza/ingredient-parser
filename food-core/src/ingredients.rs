@@ -16,6 +16,10 @@ pub struct IngredientRow {
     pub ingredient: Ingredient,
     /// `ingredient.effective_measures()`, formatted by the parser.
     pub amounts: Vec<String>,
+    /// Per-item formatted measures parallel to `ingredient.items`: `Some(vec)`
+    /// when `item.quantity` overrides the line's top-level `quantity`, and
+    /// `None` when the item inherits `amounts`.
+    pub item_amounts: Vec<Option<Vec<String>>>,
     pub confidence: Confidence,
     pub review_reasons: Vec<ReviewReason>,
     /// The authored line cut into the regions that became each field;
@@ -149,6 +153,18 @@ pub(crate) fn row(
             field: None,
         }],
     };
+    let item_amounts = ingredient
+        .items
+        .iter()
+        .map(|item| {
+            item.quantity.as_ref().map(|q| {
+                q.effective_measures()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect()
+            })
+        })
+        .collect();
     IngredientRow {
         line_number,
         input: input.to_owned(),
@@ -157,6 +173,7 @@ pub(crate) fn row(
             .iter()
             .map(ToString::to_string)
             .collect(),
+        item_amounts,
         confidence: ingredient.parse_notes.confidence,
         review_reasons,
         segments,
@@ -311,6 +328,16 @@ mod tests {
             assert!(inspection.stages.is_some());
             assert!(serde_json::from_str::<serde_json::Value>(&inspection.jaeger_json).is_ok());
         }
+    }
+
+    #[test]
+    fn item_amounts_parallel_items_with_per_item_overrides() {
+        let rows =
+            parse_lines("3 garlic bulbs or 180g fresh root ginger\n2 tbsp olive oil or butter");
+        assert_eq!(rows[0].amounts, vec!["3"]);
+        assert_eq!(rows[0].item_amounts, vec![None, Some(vec!["180 g".into()])]);
+        assert_eq!(rows[1].amounts, vec!["2 tbsp"]);
+        assert_eq!(rows[1].item_amounts, vec![None, None]);
     }
 
     impl IngredientRow {
