@@ -60,14 +60,18 @@ pub use decision::{
     HeuristicDecisionTransport, ImageClass, ImageSummary, QaVerdict, SectionClass, SectionSummary,
 };
 pub use error::{Error, Result};
-pub use executor::{StructuredExecutor, StructuredModelTransport};
+pub use executor::{
+    StructuredCallRequest, StructuredCallResponse, StructuredExecutor, StructuredModelTransport,
+};
 pub use model::*;
 pub use pages::{BookMetadataInput, PageImageRef, PageInput};
 pub use report::*;
 pub use transport::{CancelToken, HttpRequest, HttpResponse, Transport, TransportError};
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use futures::{FutureExt, StreamExt, stream};
 use jiff::Timestamp;
 
 use crate::cache::ChunkCache;
@@ -274,25 +278,111 @@ impl Book {
         decision::section_summaries(&self.lines)
     }
 
-    /// Classify every spine document / page section using `decision`.
+    /// Classify every spine document / page section using `decision` with
+    /// bounded concurrency, preserving original `doc_index` order.
     pub async fn triage_sections<D: DecisionTransport>(
         &self,
         decision: &D,
         cancel: &CancelToken,
     ) -> Vec<(usize, SectionClass)> {
+        self.triage_sections_with_progress(
+            decision,
+            decision::DEFAULT_TRIAGE_CONCURRENCY,
+            Timestamp::now(),
+            cancel,
+            &mut |_| {},
+        )
+        .await
+    }
+
+    /// Classify every spine document / page section using `decision` with
+    /// bounded concurrency and live [`Progress`] updates (`Phase::Triage`),
+    /// preserving original `doc_index` order.
+    pub async fn triage_sections_with_progress<D: DecisionTransport>(
+        &self,
+        decision: &D,
+        concurrency: usize,
+        started: Timestamp,
+        cancel: &CancelToken,
+        progress: ProgressSink<'_>,
+    ) -> Vec<(usize, SectionClass)> {
         let summaries = self.section_summaries();
-        let mut out = Vec::with_capacity(summaries.len());
-        for summary in summaries {
-            if cancel.is_cancelled() {
-                break;
-            }
-            let class = match decision.classify_section(&summary, cancel).await {
-                Ok(c) => c,
-                Err(_) => decision::heuristic_classify_section(&summary),
-            };
-            out.push((summary.doc_index, class));
+        let total = summaries.len();
+        if total == 0 || cancel.is_cancelled() {
+            return Vec::new();
         }
-        out
+
+        let emit = |progress: ProgressSink<'_>, done: usize, in_flight: usize, failed: usize| {
+            progress(Progress {
+                phase: Phase::Triage,
+                done,
+                total,
+                in_flight,
+                failed,
+                cached: 0,
+                recipes_so_far: 0,
+                cost_so_far_usd: 0.0,
+                elapsed_ms: elapsed_ms(started, Timestamp::now()),
+                eta: Eta {
+                    remaining_low_ms: 0,
+                    remaining_high_ms: 0,
+                    projected_cost_usd: 0.0,
+                },
+                active_models: Vec::new(),
+            });
+        };
+
+        let mut results: Vec<Option<(usize, SectionClass)>> = vec![None; total];
+        let in_flight_counter = AtomicUsize::new(0);
+        let in_flight_ref = &in_flight_counter;
+        let mut done = 0usize;
+        let mut failed = 0usize;
+
+        emit(progress, 0, 0, 0);
+
+        {
+            let mut stream = stream::iter(summaries.into_iter().enumerate())
+                .map(move |(pos, summary)| async move {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    let _guard = decision::InFlightGuard::enter(in_flight_ref);
+                    let (class, is_failed) = match decision.classify_section(&summary, cancel).await
+                    {
+                        Ok(c) => (c, false),
+                        Err(TransportError::Cancelled) => return None,
+                        Err(_) => (decision::heuristic_classify_section(&summary), true),
+                    };
+                    Some((pos, summary.doc_index, class, is_failed))
+                })
+                .buffer_unordered(concurrency.max(1));
+
+            loop {
+                let next = futures::select_biased! {
+                    _ = cancel.cancelled().fuse() => None,
+                    item = stream.next().fuse() => item,
+                };
+                let Some(item) = next else {
+                    break;
+                };
+                let Some((pos, doc_index, class, is_failed)) = item else {
+                    break;
+                };
+                results[pos] = Some((doc_index, class));
+                done += 1;
+                if is_failed {
+                    failed += 1;
+                }
+                emit(
+                    progress,
+                    done,
+                    in_flight_counter.load(Ordering::Relaxed),
+                    failed,
+                );
+            }
+        }
+
+        results.into_iter().flatten().collect()
     }
 
     pub fn package(&self) -> &Package {
@@ -488,9 +578,18 @@ impl Book {
         let mut stages = self.open_stages.clone();
 
         // Optional spine/section triage before chunk extraction.
+        let triage_concurrency = decision::triage_concurrency(options.concurrency);
         let active_chunks: Vec<Chunk> = if let Some(dec) = decision {
             let triage_start = Timestamp::now();
-            let classes = self.triage_sections(dec, cancel).await;
+            let classes = self
+                .triage_sections_with_progress(
+                    dec,
+                    triage_concurrency,
+                    started,
+                    cancel,
+                    &mut progress,
+                )
+                .await;
             stages.push(StageTiming {
                 stage: Phase::Triage,
                 ms: elapsed_ms(triage_start, Timestamp::now()),
@@ -499,7 +598,13 @@ impl Book {
         } else if options.triage_sections {
             let triage_start = Timestamp::now();
             let classes = self
-                .triage_sections(&HeuristicDecisionTransport, cancel)
+                .triage_sections_with_progress(
+                    &HeuristicDecisionTransport,
+                    triage_concurrency,
+                    started,
+                    cancel,
+                    &mut progress,
+                )
                 .await;
             stages.push(StageTiming {
                 stage: Phase::Triage,
@@ -516,17 +621,34 @@ impl Book {
             &ladder,
             options,
         );
-        let input = RunInput {
-            book: &self.lines,
-            nav: &self.nav,
-            chunks: &active_chunks,
-            ladder: ladder.clone(),
-            options,
-            started,
-            catalog_hints: self.catalog_hints(),
+        let output = if cancel.is_cancelled() {
+            run::RunOutput {
+                chunks: Vec::new(),
+                calls: Vec::new(),
+                crosscheck: CrossCheck {
+                    nav_titles: 0,
+                    matched: 0,
+                    missing: vec![],
+                    phantom: vec![],
+                    recall: None,
+                },
+                escalation: None,
+                eta_trace: Vec::new(),
+                incomplete: true,
+                cancelled: true,
+            }
+        } else {
+            let input = RunInput {
+                book: &self.lines,
+                nav: &self.nav,
+                chunks: &active_chunks,
+                ladder: ladder.clone(),
+                options,
+                started,
+                catalog_hints: self.catalog_hints(),
+            };
+            run_with_decision(&input, transport, decision, cache, cancel, &mut progress).await
         };
-        let output =
-            run_with_decision(&input, transport, decision, cache, cancel, &mut progress).await;
         let mut mark = Timestamp::now();
         stages.push(StageTiming {
             stage: Phase::Extract,
@@ -551,11 +673,39 @@ impl Book {
         });
         mark = now;
         let (edges, unresolved_refs) = refs::resolve(&mut chapters, &self.lines, orphan_photos);
-        if let Some(dec) = decision {
-            decision::filter_chapter_images(&mut chapters, dec, cancel).await;
-        } else if options.triage_images {
-            decision::filter_chapter_images(&mut chapters, &HeuristicDecisionTransport, cancel)
+        let mut image_triage_cancelled = false;
+        if !output.cancelled && !cancel.is_cancelled() {
+            let recipes_so_far = chapters
+                .iter()
+                .flat_map(|c| &c.items)
+                .filter(|item| matches!(item, Item::Recipe(_)))
+                .count();
+            let cost_so_far_usd: f64 = output.calls.iter().filter_map(|c| c.cost_usd).sum();
+            if let Some(dec) = decision {
+                image_triage_cancelled = decision::filter_chapter_images_with_progress(
+                    &mut chapters,
+                    dec,
+                    triage_concurrency,
+                    started,
+                    recipes_so_far,
+                    cost_so_far_usd,
+                    cancel,
+                    &mut progress,
+                )
                 .await;
+            } else if options.triage_images {
+                image_triage_cancelled = decision::filter_chapter_images_with_progress(
+                    &mut chapters,
+                    &HeuristicDecisionTransport,
+                    triage_concurrency,
+                    started,
+                    recipes_so_far,
+                    cost_so_far_usd,
+                    cancel,
+                    &mut progress,
+                )
+                .await;
+            }
         }
         let now = Timestamp::now();
         stages.push(StageTiming {
@@ -619,6 +769,8 @@ impl Book {
             }
         }
         let total_cost_usd = by_model.values().filter_map(|m| m.cost_usd).sum();
+        let cancelled = output.cancelled || image_triage_cancelled;
+        let incomplete = output.incomplete || image_triage_cancelled;
         let finished = Timestamp::now();
         let report = RunReport {
             run_id: format!(
@@ -644,13 +796,13 @@ impl Book {
             cost_complete,
             eta_trace: output.eta_trace,
             wall_ms: elapsed_ms(started, finished),
-            incomplete: output.incomplete,
-            cancelled: output.cancelled,
+            incomplete,
+            cancelled,
         };
         if let Some(message) = cancel.failure() {
             return Err(Error::Config(message));
         }
-        if output.cancelled {
+        if cancelled {
             return Err(Error::Cancelled(Box::new(report)));
         }
         Ok(Extraction { cookbook, report })
@@ -671,7 +823,7 @@ pub fn usage_from_response(model: &str, body: &str) -> Option<Usage> {
     gateway::usage_from_response(m.route, body)
 }
 
-fn elapsed_ms(from: Timestamp, to: Timestamp) -> u64 {
+pub(crate) fn elapsed_ms(from: Timestamp, to: Timestamp) -> u64 {
     (to.as_millisecond() - from.as_millisecond()).max(0) as u64
 }
 

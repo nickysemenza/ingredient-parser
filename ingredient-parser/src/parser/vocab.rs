@@ -313,6 +313,68 @@ pub(crate) const SIZE_UNIT_WORDS: &[&str] = &[
     "jumbo",
 ];
 
+/// Size adjectives that can qualify an explicit count/piece/container unit
+/// between a number and the unit (e.g. `"4 medium cloves garlic"`, `"3 fat
+/// cloves garlic"`, `"2 large stalks celery"`). Ordered longest-first so
+/// multi-word entries match before single-word prefixes.
+pub(crate) const COUNT_UNIT_SIZE_ADJECTIVES: &[&str] = &[
+    "extra large",
+    "extra-large",
+    "small",
+    "medium",
+    "large",
+    "jumbo",
+    "big",
+    "fat",
+    "plump",
+    "thick",
+    "thin",
+    "hefty",
+];
+
+/// Known count/piece/container units that may be preceded by a size adjective
+/// from [`COUNT_UNIT_SIZE_ADJECTIVES`] when followed by a food name
+/// (e.g. `"4 medium cloves garlic"` -> `{clove:4} garlic`, modifier `"medium"`).
+/// Every entry is a recognized built-in or addon unit.
+pub(crate) const SIZE_QUALIFIED_COUNT_UNITS: &[&str] = &[
+    "clove", "cloves", "stalk", "stalks", "rib", "ribs", "sprig", "sprigs", "slice", "slices",
+    "piece", "pieces", "head", "heads", "bunch", "bunches", "can", "cans", "ear", "ears", "leaf",
+    "leaves", "pod", "pods", "stick", "sticks", "loaf", "loaves", "block", "blocks", "cone",
+    "cones", "jar", "jars", "bottle", "bottles", "package", "packages", "packet", "packets", "box",
+    "boxes", "bag", "bags", "tin", "tins",
+];
+
+/// Source/provenance adjectives that describe where an ingredient was obtained
+/// rather than distinguishing two separate foods (e.g. `"store-bought or
+/// homemade garam masala"` -> name `"garam masala"`, modifier `"store-bought or
+/// homemade"`). Ordered longest-first.
+pub(crate) const PROVENANCE_ADJECTIVES: &[&str] = &[
+    "store-bought",
+    "store bought",
+    "storebought",
+    "ready-made",
+    "ready made",
+    "home-made",
+    "home made",
+    "homemade",
+    "packaged",
+    "purchased",
+    "prepared",
+    "commercial",
+    "bottled",
+    "jarred",
+    "boxed",
+    "bought",
+];
+
+/// Derived component nouns whose `"<amount> <component> from/of <N> <source>"`
+/// form names the derived ingredient rather than the whole source item
+/// (e.g. `"2 tablespoons (30ml) juice from 1 lemon"` -> `{tbsp:2, ml:30}`
+/// `"lemon juice"`, modifier `"from 1 lemon"`).
+pub(crate) const DERIVED_COMPONENT_NOUNS: &[&str] = &[
+    "juice", "zest", "peel", "rind", "extract", "broth", "stock", "liquid", "pulp", "nectar",
+];
+
 /// Intensifier adverbs that precede a preparation phrase ("very thinly sliced").
 /// They carry no ingredient meaning on their own, so when one is stranded
 /// immediately before an extracted prep adjective it is folded into the modifier
@@ -533,6 +595,10 @@ mod tests {
             ("VAGUE_UNITS", VAGUE_UNITS),
             ("SIZE_QUALIFIABLE_UNITS", SIZE_QUALIFIABLE_UNITS),
             ("SIZE_WORDS", SIZE_WORDS),
+            ("COUNT_UNIT_SIZE_ADJECTIVES", COUNT_UNIT_SIZE_ADJECTIVES),
+            ("SIZE_QUALIFIED_COUNT_UNITS", SIZE_QUALIFIED_COUNT_UNITS),
+            ("PROVENANCE_ADJECTIVES", PROVENANCE_ADJECTIVES),
+            ("DERIVED_COMPONENT_NOUNS", DERIVED_COMPONENT_NOUNS),
             ("INTENSIFIER_ADVERBS", INTENSIFIER_ADVERBS),
             ("MANNER_ADVERBS", MANNER_ADVERBS),
             ("CONTAINER_NOUNS", CONTAINER_NOUNS),

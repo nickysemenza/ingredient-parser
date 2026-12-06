@@ -121,11 +121,21 @@ fn test_extract_adjectives_from_name(
     assert_eq!(i.modifier_string().as_deref(), want_modifier);
 }
 
-/// A leading "<participle> or <adjective> <noun>" prep alternative moves to
-/// the modifier; a genuine two-ingredient alternative is left alone.
+/// A leading "<participle> or <adjective> <noun>" prep alternative or
+/// "<provenance> or <provenance> <noun>" source alternative moves to the
+/// modifier; a genuine two-ingredient alternative is left alone.
 #[rstest]
 #[case::prep_alt("grated or finely chopped lemon zest", "lemon zest", true)]
+#[case::provenance_alt("store-bought or homemade garam masala", "garam masala", true)]
+#[case::provenance_space_alt("store bought or homemade garam masala", "garam masala", true)]
+#[case::provenance_reversed("homemade or store-bought chicken stock", "chicken stock", true)]
+#[case::provenance_packaged("packaged or homemade phyllo dough", "phyllo dough", true)]
+#[case::provenance_canned_homemade("canned or homemade chicken broth", "chicken broth", true)]
 #[case::genuine_alt("basil or chopped parsley", "basil or chopped parsley", false)]
+#[case::genuine_oil_alt("vegetable oil or ghee", "vegetable oil or ghee", false)]
+#[case::contrastive_form("fresh or frozen blueberries", "fresh or frozen blueberries", false)]
+#[case::canned_or_fresh("canned or fresh tomatoes", "tomatoes", true)]
+#[case::dried_or_fresh("dried or fresh basil", "basil", true)]
 fn test_extract_leading_prep_alternative(
     #[case] name: &str,
     #[case] want_name: &str,
@@ -136,6 +146,87 @@ fn test_extract_leading_prep_alternative(
     parser.extract_leading_prep_alternative(&mut i);
     assert_eq!(i.name, want_name);
     assert_eq!(i.modifier_string().is_some(), moved, "name: {name}");
+}
+
+/// Size adjective before a known count/piece unit: `"4 medium cloves garlic"`
+/// -> `{clove:4}` `"garlic"`, modifier `"medium"`. Requires a following food
+/// name so `"4 medium cloves"` (the spice) is untouched.
+#[test]
+fn test_extract_size_qualified_unit() {
+    let parser = IngredientParser::new();
+
+    let mut i = ing_with_amounts(
+        "medium cloves garlic",
+        vec![Measure::new("whole", 4.0)],
+        None,
+    );
+    parser.extract_size_qualified_unit(&mut i);
+    assert_eq!(i.name, "garlic");
+    assert_eq!(flat_measures(&i), vec![Measure::new("clove", 4.0)]);
+    assert_eq!(i.modifier_string().as_deref(), Some("medium"));
+
+    let mut i = ing_with_amounts(
+        "fat cloves of garlic",
+        vec![Measure::new("whole", 3.0)],
+        None,
+    );
+    parser.extract_size_qualified_unit(&mut i);
+    assert_eq!(i.name, "garlic");
+    assert_eq!(flat_measures(&i), vec![Measure::new("clove", 3.0)]);
+    assert_eq!(i.modifier_string().as_deref(), Some("fat"));
+
+    // Guard: no food after count unit -> leave untouched.
+    let mut i = ing_with_amounts("medium cloves", vec![Measure::new("whole", 4.0)], None);
+    parser.extract_size_qualified_unit(&mut i);
+    assert_eq!(i.name, "medium cloves");
+    assert_eq!(flat_measures(&i), vec![Measure::new("whole", 4.0)]);
+
+    // Guard: regular produce ("medium carrots") is not a count unit -> leave for extract_size_unit_from_name.
+    let mut i = ing_with_amounts("medium carrots", vec![Measure::new("whole", 3.0)], None);
+    parser.extract_size_qualified_unit(&mut i);
+    assert_eq!(i.name, "medium carrots");
+    assert_eq!(flat_measures(&i), vec![Measure::new("whole", 3.0)]);
+}
+
+/// Measured derived component ("2 tbsp juice from 1 lemon") keeps the volume
+/// measure, qualifies the bare component name ("lemon juice"), and moves
+/// "from 1 lemon" to the modifier.
+#[test]
+fn test_extract_derived_source_from_name() {
+    let parser = IngredientParser::new();
+
+    let mut i = ing_with_amounts(
+        "juice from 1 lemon",
+        vec![Measure::new("tbsp", 2.0), Measure::new("ml", 30.0)],
+        None,
+    );
+    parser.extract_derived_source_from_name(&mut i);
+    assert_eq!(i.name, "lemon juice");
+    assert_eq!(
+        flat_measures(&i),
+        vec![Measure::new("tbsp", 2.0), Measure::new("ml", 30.0)]
+    );
+    assert_eq!(i.modifier_string().as_deref(), Some("from 1 lemon"));
+
+    let mut i = ing_with_amounts("juice from 2 limes", vec![Measure::new("cup", 0.25)], None);
+    parser.extract_derived_source_from_name(&mut i);
+    assert_eq!(i.name, "lime juice");
+    assert_eq!(i.modifier_string().as_deref(), Some("from 2 limes"));
+
+    // Already qualified ("lemon juice from 1 lemon") must not double to "lemon lemon juice".
+    let mut i = ing_with_amounts(
+        "lemon juice from 1 lemon",
+        vec![Measure::new("tbsp", 2.0)],
+        None,
+    );
+    parser.extract_derived_source_from_name(&mut i);
+    assert_eq!(i.name, "lemon juice");
+    assert_eq!(i.modifier_string().as_deref(), Some("from 1 lemon"));
+
+    // Guard: no leading amount -> do not fire.
+    let mut i = ing("juice from 1 lemon", None);
+    parser.extract_derived_source_from_name(&mut i);
+    assert_eq!(i.name, "juice from 1 lemon");
 }
 
 /// Postfix produce units: the trailing count noun becomes the unit and the
@@ -284,6 +375,11 @@ fn test_extract_purpose_gerund(
 #[case::witness_adj_before_alt("chopped red or white onion")]
 #[case::witness_trailing_prep("2 cups spinach chopped into ribbons")]
 #[case::witness_shared_head("canola, vegetable, or coconut oil")]
+#[case::witness_provenance_alt(
+    "1 1/2 teaspoons (6g) store-bought or homemade garam masala, divided"
+)]
+#[case::witness_derived_source("2 tablespoons (30ml) juice from 1 lemon, divided")]
+#[case::witness_size_qualified_unit("4 medium cloves garlic, roughly chopped")]
 fn refine_pipeline_is_idempotent(#[case] line: &str) {
     let parser = IngredientParser::new();
     let (_, parsed) = parser.parse_ingredient_segmented(line).unwrap();

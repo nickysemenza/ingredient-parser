@@ -22,6 +22,7 @@ use crate::decision::{
     QaVerdict, SectionClass, SectionSummary,
 };
 use crate::executor::StructuredModelTransport;
+pub use crate::executor::{StructuredCallRequest, StructuredCallResponse};
 use crate::gateway::CallResult;
 use crate::model::{BookLayout, ImageRef};
 use crate::models::{Model, Reasoning};
@@ -169,37 +170,6 @@ impl DecisionTransport for JsDecisionTransport {
             ))),
         }
     }
-}
-
-/// Request passed to a JavaScript structured model callback.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Tsify)]
-#[tsify(into_wasm_abi, from_wasm_abi)]
-pub struct StructuredCallRequest {
-    pub model: String,
-    pub system: String,
-    pub user: String,
-    pub tool_name: String,
-    #[tsify(type = "unknown")]
-    pub tool_schema: serde_json::Value,
-    pub max_tokens: u32,
-    pub reasoning: Reasoning,
-}
-
-/// Response returned by a JavaScript structured model callback.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Tsify)]
-#[tsify(into_wasm_abi, from_wasm_abi)]
-pub struct StructuredCallResponse {
-    #[serde(default)]
-    #[tsify(type = "unknown | null")]
-    pub input: Option<serde_json::Value>,
-    #[serde(default)]
-    pub usage: Usage,
-    #[serde(default)]
-    pub truncated: bool,
-    #[serde(default)]
-    pub request_id: Option<String>,
-    #[serde(default)]
-    pub actual_model: Option<String>,
 }
 
 /// Carries direct structured tool calls through a JavaScript

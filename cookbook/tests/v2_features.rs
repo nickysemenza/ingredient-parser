@@ -7,15 +7,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use cookbook::cache::NoCache;
 use cookbook::contract::ChunkRequest;
 use cookbook::gateway::CallResult;
 use cookbook::models::{Model, Reasoning};
 use cookbook::{
-    Book, BookLayout, BookMetadataInput, CancelToken, ChunkQaSummary, DecisionTransport,
-    ExtractOptions, ImageClass, ImageSummary, PageImageRef, PageInput, QaVerdict, RefKind,
-    RefMethod, SectionClass, SectionSummary, StructuredModelTransport, TransportError, Usage,
+    Book, BookLayout, BookMetadataInput, CancelToken, Chapter, ChunkQaSummary, DecisionTransport,
+    Error, ExtractOptions, ImageClass, ImageRef, ImageSummary, Item, PageImageRef, PageInput,
+    Phase, Progress, QaVerdict, Recipe, RefKind, RefMethod, SectionClass, SectionSummary,
+    StructuredModelTransport, TransportError, Usage,
 };
 use serde_json::json;
 
@@ -226,6 +229,7 @@ async fn open_pages_runs_full_triage_structured_extraction_and_refs_pipeline() {
         ..ExtractOptions::default()
     };
 
+    let mut progress_events: Vec<Progress> = Vec::new();
     let extraction = book
         .extract_structured(
             &options,
@@ -233,10 +237,26 @@ async fn open_pages_runs_full_triage_structured_extraction_and_refs_pipeline() {
             Some(&decision),
             &NoCache,
             &CancelToken::new(),
-            |_| {},
+            |p| progress_events.push(p),
         )
         .await
         .unwrap();
+
+    // Section triage emitted live Progress events (0/3 .. 3/3) before extraction.
+    let triage_progress: Vec<(usize, usize)> = progress_events
+        .iter()
+        .filter(|p| p.phase == Phase::Triage)
+        .map(|p| (p.done, p.total))
+        .collect();
+    assert_eq!(triage_progress, [(0, 3), (1, 3), (2, 3), (3, 3)]);
+
+    // Image triage emitted live Progress events (0/3 .. 3/3) during assembly.
+    let image_progress: Vec<(usize, usize)> = progress_events
+        .iter()
+        .filter(|p| p.phase == Phase::Assemble)
+        .map(|p| (p.done, p.total))
+        .collect();
+    assert_eq!(image_progress, [(0, 3), (1, 3), (2, 3), (3, 3)]);
 
     // Spine triage inspected all 3 pages and excluded page 1 (lines 0..3) before chunking.
     assert_eq!(decision.seen_sections.lock().unwrap().len(), 3);
@@ -285,5 +305,334 @@ async fn open_pages_runs_full_triage_structured_extraction_and_refs_pipeline() {
     assert_eq!(
         extraction.cookbook.dependency_order(),
         [herb_oil.id.clone(), squash.id.clone()]
+    );
+}
+
+struct DelayedDecision {
+    current_in_flight: AtomicUsize,
+    max_in_flight: AtomicUsize,
+    started_count: AtomicUsize,
+    cancel_after: Option<(usize, CancelToken)>,
+}
+
+impl DelayedDecision {
+    fn new(cancel_after: Option<(usize, CancelToken)>) -> Self {
+        Self {
+            current_in_flight: AtomicUsize::new(0),
+            max_in_flight: AtomicUsize::new(0),
+            started_count: AtomicUsize::new(0),
+            cancel_after,
+        }
+    }
+
+    fn record_enter(&self) {
+        self.started_count.fetch_add(1, Ordering::SeqCst);
+        let active = self.current_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(active, Ordering::SeqCst);
+    }
+
+    fn record_exit(&self) {
+        self.current_in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl DecisionTransport for DelayedDecision {
+    async fn classify_section(
+        &self,
+        summary: &SectionSummary,
+        _cancel: &CancelToken,
+    ) -> Result<SectionClass, TransportError> {
+        self.record_enter();
+        // Reverse-ordered delays force out-of-order completions.
+        let delay_ms = (12usize.saturating_sub(summary.doc_index) as u64) * 8 + 10;
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        self.record_exit();
+        if let Some((limit, ref token)) = self.cancel_after
+            && self.started_count.load(Ordering::SeqCst) >= limit
+        {
+            token.cancel();
+        }
+        Ok(cookbook::decision::heuristic_classify_section(summary))
+    }
+
+    async fn classify_image(
+        &self,
+        summary: &ImageSummary,
+        _cancel: &CancelToken,
+    ) -> Result<ImageClass, TransportError> {
+        self.record_enter();
+        // Staggered delays so later images finish before earlier ones.
+        let idx = summary
+            .path
+            .rsplit_once('-')
+            .and_then(|(_, rest)| rest.split('.').next())
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0);
+        let delay_ms = (8usize.saturating_sub(idx) as u64) * 8 + 10;
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        self.record_exit();
+        if let Some((limit, ref token)) = self.cancel_after
+            && self.started_count.load(Ordering::SeqCst) >= limit
+        {
+            token.cancel();
+        }
+        Ok(cookbook::decision::heuristic_classify_image(summary))
+    }
+
+    async fn qa_chunk(
+        &self,
+        _summary: &ChunkQaSummary,
+        _cancel: &CancelToken,
+    ) -> Result<QaVerdict, TransportError> {
+        Ok(QaVerdict::Pass)
+    }
+}
+
+fn synthetic_pages(count: usize) -> Vec<PageInput> {
+    (0..count)
+        .map(|i| PageInput {
+            page_number: (i + 1) as u32,
+            text: format!("Recipe {i}\nServes 4\n1 cup flour\n2 tbsp butter\nBake until golden."),
+            headings: vec![format!("Recipe {i}")],
+            images: vec![],
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn triage_sections_runs_concurrently_preserves_order_and_emits_progress() {
+    let book = Book::open_pages(
+        &synthetic_pages(12),
+        BookMetadataInput {
+            label: "concurrent.pdf".into(),
+            title: "Concurrent Triage".into(),
+            ..BookMetadataInput::default()
+        },
+    )
+    .unwrap();
+
+    let decision = DelayedDecision::new(None);
+    let cancel = CancelToken::new();
+    let mut events: Vec<Progress> = Vec::new();
+    let classes = book
+        .triage_sections_with_progress(&decision, 4, jiff::Timestamp::now(), &cancel, &mut |p| {
+            events.push(p)
+        })
+        .await;
+
+    let max_in_flight = decision.max_in_flight.load(Ordering::SeqCst);
+    assert!(
+        (2..=4).contains(&max_in_flight),
+        "expected bounded concurrency in 2..=4, got {max_in_flight}"
+    );
+    // Original doc_index order preserved despite reverse-delayed completions.
+    let doc_indices: Vec<usize> = classes.iter().map(|(idx, _)| *idx).collect();
+    assert_eq!(doc_indices, (0..12).collect::<Vec<_>>());
+    assert!(
+        classes
+            .iter()
+            .all(|(_, c)| *c == SectionClass::SingleRecipe)
+    );
+
+    // Initial 0/12 followed by 1/12 .. 12/12, ending with 0 in flight.
+    assert_eq!(events.len(), 13);
+    assert!(events.iter().all(|p| p.phase == Phase::Triage));
+    let done_seq: Vec<(usize, usize)> = events.iter().map(|p| (p.done, p.total)).collect();
+    let expected: Vec<(usize, usize)> = (0..=12).map(|d| (d, 12)).collect();
+    assert_eq!(done_seq, expected);
+    assert_eq!(events.last().unwrap().in_flight, 0);
+}
+
+#[tokio::test]
+async fn triage_sections_cancel_stops_pending_work_and_cancels_extraction() {
+    let book = Book::open_pages(
+        &synthetic_pages(12),
+        BookMetadataInput {
+            label: "cancel-triage.pdf".into(),
+            title: "Cancel During Triage".into(),
+            ..BookMetadataInput::default()
+        },
+    )
+    .unwrap();
+
+    let cancel = CancelToken::new();
+    let decision = DelayedDecision::new(Some((4, cancel.clone())));
+    let transport = ScriptedStructured {
+        calls: Mutex::new(Vec::new()),
+    };
+    let options = ExtractOptions {
+        label: "cancel-triage.pdf".into(),
+        concurrency: 4,
+        ..ExtractOptions::default()
+    };
+
+    let err = book
+        .extract_structured(
+            &options,
+            transport,
+            Some(&decision),
+            &NoCache,
+            &cancel,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(err, Error::Cancelled(_)),
+        "expected Error::Cancelled, got {err:?}"
+    );
+    if let Error::Cancelled(report) = err {
+        assert!(report.cancelled);
+        assert!(report.incomplete);
+        assert!(
+            report.calls.is_empty(),
+            "extraction must not start after triage cancel"
+        );
+    }
+    let started = decision.started_count.load(Ordering::SeqCst);
+    assert!(
+        started < 12,
+        "expected cancellation to stop pending triage sections, started {started}/12"
+    );
+}
+
+fn synthetic_chapters_with_photos() -> Vec<Chapter> {
+    let photo = |path: &str| ImageRef {
+        path: path.into(),
+        mime: "image/jpeg".into(),
+        alt: None,
+        caption: None,
+        line: None,
+    };
+    let span = || cookbook::Span {
+        start: 0,
+        end: 1,
+        doc_path: "doc".into(),
+        page: None,
+    };
+    let recipe = |id: &str, title: &str, photos: Vec<ImageRef>| {
+        Item::Recipe(Box::new(Recipe {
+            id: id.into(),
+            title: title.into(),
+            name: title.into(),
+            meta: cookbook::RecipeMeta::default(),
+            sections: vec![],
+            notes: vec![],
+            photos,
+            variant_of: None,
+            span: span(),
+        }))
+    };
+    vec![Chapter {
+        id: "ch00".into(),
+        title: Some("Mains".into()),
+        span: span(),
+        intro: vec![],
+        items: vec![
+            recipe(
+                "r1",
+                "Dish One",
+                vec![
+                    photo("img/dish-0.jpg"),
+                    photo("img/logo-1.png"),
+                    photo("img/dish-2.jpg"),
+                    photo("img/icon-3.png"),
+                ],
+            ),
+            recipe(
+                "r2",
+                "Dish Two",
+                vec![
+                    photo("img/dish-4.jpg"),
+                    photo("img/ornament-5.png"),
+                    photo("img/dish-6.jpg"),
+                    photo("img/dish-7.jpg"),
+                ],
+            ),
+        ],
+    }]
+}
+
+#[tokio::test]
+async fn filter_chapter_images_runs_concurrently_preserves_order_and_emits_progress() {
+    let mut chapters = synthetic_chapters_with_photos();
+    let decision = DelayedDecision::new(None);
+    let cancel = CancelToken::new();
+    let mut events: Vec<Progress> = Vec::new();
+
+    let cancelled = cookbook::decision::filter_chapter_images_with_progress(
+        &mut chapters,
+        &decision,
+        3,
+        jiff::Timestamp::now(),
+        2,
+        0.15,
+        &cancel,
+        &mut |p| events.push(p),
+    )
+    .await;
+
+    assert!(!cancelled);
+    let max_in_flight = decision.max_in_flight.load(Ordering::SeqCst);
+    assert!(
+        (2..=3).contains(&max_in_flight),
+        "expected bounded image concurrency in 2..=3, got {max_in_flight}"
+    );
+
+    let r1_paths: Vec<&str> = chapters[0].items[0]
+        .photos()
+        .iter()
+        .map(|p| p.path.as_str())
+        .collect();
+    let r2_paths: Vec<&str> = chapters[0].items[1]
+        .photos()
+        .iter()
+        .map(|p| p.path.as_str())
+        .collect();
+    assert_eq!(r1_paths, ["img/dish-0.jpg", "img/dish-2.jpg"]);
+    assert_eq!(
+        r2_paths,
+        ["img/dish-4.jpg", "img/dish-6.jpg", "img/dish-7.jpg"]
+    );
+
+    assert_eq!(events.len(), 9);
+    assert!(events.iter().all(|p| p.phase == Phase::Assemble));
+    assert!(events.iter().all(|p| p.recipes_so_far == 2));
+    let done_seq: Vec<(usize, usize)> = events.iter().map(|p| (p.done, p.total)).collect();
+    let expected: Vec<(usize, usize)> = (0..=8).map(|d| (d, 8)).collect();
+    assert_eq!(done_seq, expected);
+    assert_eq!(events.last().unwrap().in_flight, 0);
+}
+
+#[tokio::test]
+async fn filter_chapter_images_cancel_stops_pending_work_and_keeps_unclassified_photos() {
+    let mut chapters = synthetic_chapters_with_photos();
+    let cancel = CancelToken::new();
+    let decision = DelayedDecision::new(Some((3, cancel.clone())));
+
+    let cancelled = cookbook::decision::filter_chapter_images_with_progress(
+        &mut chapters,
+        &decision,
+        3,
+        jiff::Timestamp::now(),
+        2,
+        0.15,
+        &cancel,
+        &mut |_| {},
+    )
+    .await;
+
+    assert!(cancelled);
+    let started = decision.started_count.load(Ordering::SeqCst);
+    assert!(
+        started < 8,
+        "expected cancellation to stop pending image triage, started {started}/8"
+    );
+    // Unclassified photos must not be dropped on cancel.
+    let total_photos: usize = chapters[0].items.iter().map(|i| i.photos().len()).sum();
+    assert!(
+        total_photos >= 5,
+        "expected unclassified photos preserved, got {total_photos}"
     );
 }
