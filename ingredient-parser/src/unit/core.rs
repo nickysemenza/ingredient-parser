@@ -70,7 +70,8 @@ pub enum Unit {
     /// An explicit `"each"` / `"ea"` count unit (e.g. retail/package unit),
     /// kept distinct from [`Unit::Whole`].
     Each,
-    /// A recipe batch or sub-recipe count (`"batch"`, `"batches"`, `"recipe"`, `"recipes"`).
+    /// A recipe batch or sub-recipe count (`"batch"`, `"batches"`, `"recipe"`,
+    /// `"recipes"`, `"quantity"`, `"quantities"`).
     Batch,
     // https://stackoverflow.com/a/77723851
     #[serde(untagged)]
@@ -281,6 +282,7 @@ static UNIT_MAPPINGS: &[(&str, Unit)] = &[
     ("ea", Unit::Each),
     ("batch", Unit::Batch),
     ("recipe", Unit::Batch),
+    ("quantity", Unit::Batch),
 ];
 
 /// O(1) lookup from string to Unit
@@ -365,6 +367,7 @@ fn strip_plural(s: &str) -> Cow<'_, str> {
         "chilies" => Some("chili"),
         "chillies" => Some("chilli"),
         "bellies" => Some("belly"),
+        "quantities" => Some("quantity"),
         _ => None,
     };
     if let Some(fixed) = irregular {
@@ -459,6 +462,8 @@ mod tests {
         assert_eq!(singular("boxes"), "box");
         assert_eq!(singular("glasses"), "glass");
         assert_eq!(singular("batches"), "batch");
+        assert_eq!(singular("quantities"), "quantity");
+        assert_eq!(singular("Quantities"), "quantity");
         assert_eq!(singular("dishes"), "dish");
         // Irregulars
         assert_eq!(singular("leaves"), "leaf");
@@ -500,6 +505,8 @@ mod tests {
             "cup",
             "cups",
             "tablespoon",
+            "quantity",
+            "quantities",
             "°",
             "",
             "flour",

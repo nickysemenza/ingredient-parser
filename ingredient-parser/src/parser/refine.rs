@@ -24,6 +24,15 @@ impl IngredientParser {
         for pass in REFINE_PIPELINE {
             self.run_refine_pass(pass, parsed);
         }
+        for alt in &mut parsed.alternatives {
+            let mut candidate = alt.clone();
+            for pass in REFINE_PIPELINE {
+                self.run_refine_pass(pass, &mut candidate);
+            }
+            if !candidate.name.trim().is_empty() {
+                *alt = candidate;
+            }
+        }
     }
 
     fn run_refine_pass(&self, pass: &RefinePass, parsed: &mut ParsedIngredient) {

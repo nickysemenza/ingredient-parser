@@ -3,7 +3,7 @@
 {"id": "bakers-companion-03", "input": "3 large (½ cup, 113g) egg whites, at room temperature", "name": "egg whites", "amounts": [{"unit": "large", "value": 3}, {"unit": "cup", "value": "1/2"}, {"unit": "g", "value": 113}], "modifier": "at room temperature"}
 {"id": "bakers-companion-04", "input": "2½ cups (300g) unbleached all-purpose flour or unbleached pastry flour", "name": "unbleached all-purpose flour or unbleached pastry flour", "amounts": [{"unit": "cup", "value": "5/2"}, {"unit": "g", "value": 300}]}
 {"id": "bakers-companion-05", "input": "6 tablespoons (84g) sour cream or yogurt", "name": "sour cream or yogurt", "amounts": [{"unit": "tbsp", "value": 6}, {"unit": "g", "value": 84}]}
-{"id": "bakers-companion-06", "input": "¼ cup (46g) potato flour or ½ cup (46g) dried potato flakes", "name": "potato flour", "amounts": [{"unit": "cup", "value": "1/4"}, {"unit": "g", "value": 46}], "modifier": "or ½ cup (46g) dried potato flakes"}
+{"id":"bakers-companion-06","input":"¼ cup (46g) potato flour or ½ cup (46g) dried potato flakes","name":"potato flour or dried potato flakes","items":["potato flour","dried potato flakes"],"items_relation":"alternate","amounts":[{"unit":"cup","value":"1/4"},{"unit":"g","value":46}]}
 {"id": "bakers-companion-07", "input": "1 teaspoon paprika", "name": "paprika", "amounts": [{"unit": "tsp", "value": 1}]}
 {"id": "bakers-companion-08", "input": "2/3 cup (131g) granulated sugar", "name": "granulated sugar", "amounts": [{"unit": "cup", "value": "2/3"}, {"unit": "g", "value": 131}]}
 {"id": "bakers-companion-09", "input": "1 tablespoon (12g) granulated sugar", "name": "granulated sugar", "amounts": [{"unit": "tbsp", "value": 1}, {"unit": "g", "value": 12}]}
@@ -28,7 +28,7 @@
 {"id": "bakers-companion-28", "input": "½ cup (56g) rye flour", "name": "rye flour", "amounts": [{"unit": "cup", "value": "1/2"}, {"unit": "g", "value": 56}]}
 {"id": "bakers-companion-29", "input": "1 tablespoon (14g) butter", "name": "butter", "amounts": [{"unit": "tbsp", "value": 1}, {"unit": "g", "value": 14}]}
 {"id": "bakers-companion-30", "input": "½ cup (112g) sour cream", "name": "sour cream", "amounts": [{"unit": "cup", "value": "1/2"}, {"unit": "g", "value": 112}]}
-{"id": "bakers-companion-31", "input": "4 tablespoons (½ stick, 57g) butter or ¼ cup vegetable oil (50g)", "name": "butter", "amounts": [{"unit": "tbsp", "value": 4}, {"unit": "stick", "value": "1/2"}, {"unit": "g", "value": 57}], "modifier": "or ¼ cup vegetable oil (50g)"}
+{"id":"bakers-companion-31","input":"4 tablespoons (½ stick, 57g) butter or ¼ cup vegetable oil (50g)","name":"butter or vegetable oil","items":["butter","vegetable oil"],"items_relation":"alternate","amounts":[{"unit":"tbsp","value":4},{"unit":"stick","value":"1/2"},{"unit":"g","value":57}]}
 {"id": "bakers-companion-32", "input": "¾ cup (71g) almond flour", "name": "almond flour", "amounts": [{"unit": "cup", "value": "3/4"}, {"unit": "g", "value": 71}]}
 {"id": "bakers-companion-33", "input": "½ recipe Classic Puff Pastry (page 422)", "name": "Classic Puff Pastry", "amounts": [{"unit": "recipe", "value": "1/2"}]}
 {"id": "bakers-companion-34", "input": "5 cups (12 to 13 peaches, 4 to 4½ pounds, 1.81 to 2.04kg) peeled, sliced peaches", "name": "peaches", "amounts": [{"unit": "cup", "value": 5}, {"unit": "whole", "value": 12, "upper_value": 13}, {"unit": "lb", "value": 4, "upper_value": "9/2"}, {"unit": "kg", "value": "181/100", "upper_value": "51/25"}], "modifier": "peeled, sliced"}

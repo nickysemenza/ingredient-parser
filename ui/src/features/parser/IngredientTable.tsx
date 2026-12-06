@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import type { IngredientRow } from "../../api";
 import { Amounts, ConfidenceBadge, SourceText } from "../../components/ingredient";
 import { VirtualList } from "../../components/layout";
+import { Badge } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { ingredientDisplayName } from "../../lib/ingredient";
 
@@ -77,8 +78,23 @@ export function IngredientTable({
             <span className="truncate text-[12.5px]" title={row.input}>
               <SourceText segments={row.segments} wrap={false} />
             </span>
-            <span className="truncate font-medium text-name" title={ingredientDisplayName(row.ingredient)}>
-              {ingredientDisplayName(row.ingredient) || <span className="text-faint">—</span>}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate font-medium text-name" title={ingredientDisplayName(row.ingredient)}>
+                {ingredientDisplayName(row.ingredient) || <span className="text-faint">—</span>}
+              </span>
+              {row.ingredient.items.length > 1 && (
+                <Badge
+                  tone="neutral"
+                  className="h-4 px-1.5 text-[10px]"
+                  title={`${row.ingredient.items.length} ${row.ingredient.items_relation === "alternate" ? "alternates" : row.ingredient.items_relation === "compound" ? "compound items" : "items"}`}
+                >
+                  {row.ingredient.items_relation === "alternate"
+                    ? "or"
+                    : row.ingredient.items_relation === "compound"
+                      ? "and"
+                      : `${row.ingredient.items.length}`}
+                </Badge>
+              )}
             </span>
             <Amounts amounts={row.amounts} className="flex-nowrap overflow-hidden text-[12px]" />
             <span className={cn("truncate", row.ingredient.modifier ? "text-violet" : "text-faint")} title={row.ingredient.modifier ?? ""}>

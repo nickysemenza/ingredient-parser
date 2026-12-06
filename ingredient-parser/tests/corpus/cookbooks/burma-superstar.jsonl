@@ -32,7 +32,7 @@
 {"id":"burma-superstar-32","input":"1 tablespoon salt","name":"salt","amounts":[{"unit":"tablespoon","value":"1"}],"modifier":null,"optional":false,"usage":"normal"}
 {"id":"burma-superstar-33","input":"Handful of Fried Garlic Chips (optional)","name":"Fried Garlic Chips","amounts":[{"unit":"handful","value":"1"}],"modifier":null,"optional":true,"usage":"normal"}
 {"id":"burma-superstar-34","input":"1 tablespoon Madras curry powder","name":"Madras curry powder","amounts":[{"unit":"tablespoon","value":"1"}],"modifier":null,"optional":false,"usage":"normal"}
-{"id":"burma-superstar-35","input":"½ Thai chile, thinly sliced crosswise, or 1 tablespoon minced jalapeño","name":"Thai chile","amounts":[{"unit":"chile","value":"1/2"}],"modifier":"thinly sliced crosswise, or 1 tablespoon minced jalapeño","optional":false,"usage":"normal"}
+{"id":"burma-superstar-35","input":"½ Thai chile, thinly sliced crosswise, or 1 tablespoon minced jalapeño","name":"Thai chile or jalapeño","items":["Thai chile","jalapeño"],"items_relation":"alternate","amounts":[{"unit":"chile","value":"1/2"}],"modifier":"thinly sliced crosswise","optional":false,"usage":"normal"}
 {"id":"burma-superstar-36","input":"1 teaspoon paprika","name":"paprika","amounts":[{"unit":"teaspoon","value":"1"}],"modifier":null,"optional":false,"usage":"normal"}
 {"id":"burma-superstar-37","input":"4 ounces snow peas, trimmed and halved on a diagonal (about 1 heaping cup)","name":"snow peas","amounts":[{"unit":"ounce","value":"4"}],"modifier":"trimmed and halved on a diagonal, about 1 cup","optional":false,"usage":"normal"}
 {"id":"burma-superstar-38","input":"1 tablespoon minced mint","name":"minced mint","amounts":[{"unit":"tablespoon","value":"1"}],"modifier":null,"optional":false,"usage":"normal"}

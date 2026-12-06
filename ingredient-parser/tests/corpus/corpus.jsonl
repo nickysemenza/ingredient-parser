@@ -94,7 +94,7 @@
 //
 //
 // --- ported from parsing.rs (test_ingredient_parsing, optional, secondary, alternative) ---
-{"input": "4 cloves garlic or 1 teaspoon garlic powder", "name": "garlic", "amounts": [{"unit": "clove", "value": 4.0}], "modifier": "or 1 teaspoon garlic powder"}
+{"input": "4 cloves garlic or 1 teaspoon garlic powder", "name": "garlic or garlic powder", "items": ["garlic", "garlic powder"], "items_relation": "alternate", "amounts": [{"unit": "clove", "value": 4.0}]}
 {"input": "1 cup butter or a splash of oil", "name": "butter", "amounts": [{"unit": "cup", "value": 1.0}], "modifier": "or a splash of oil"}
 {"input": "egg", "name": "egg"}
 {"input": "(½ cup chopped walnuts)", "name": "walnuts", "amounts": [{"unit": "cup", "value": 0.5}], "modifier": "chopped", "optional": true}
@@ -303,12 +303,10 @@
 {"input": "1¼ cups grated Monterey Jack (or other mild melting cheese)", "name": "Monterey Jack", "amounts": [{"unit": "cup", "value": 1.25}], "modifier": "grated, or other mild melting cheese"}
 {"input": "10 ounces (283g) fresh cranberries (about 2½ cups), plus 20 or so for garnish ①", "name": "cranberries", "amounts": [{"unit": "oz", "value": 10.0}, {"unit": "g", "value": 283.0}, {"unit": "cup", "value": 2.5}], "modifier": "fresh, plus 20 or so for garnish"}
 {"input": "1 tablespoon plus 1 cup neutral oil, such as vegetable or grapeseed (8.4 oz / 238g) ①", "name": "neutral oil", "amounts": [{"unit": "tsp", "value": 51.0}, {"unit": "oz", "value": 8.4}, {"unit": "g", "value": 238.0}], "modifier": "such as vegetable or grapeseed"}
-{"input": "1 recipe Flaky All-Butter Pie Dough (this page) or ½ recipe Rough Puff Pastry (this page)", "name": "Flaky All-Butter Pie Dough", "amounts": [{"unit": "recipe", "value": 1.0}], "modifier": "or ½ recipe Rough Puff Pastry"}
+{"input": "1 recipe Flaky All-Butter Pie Dough (this page) or ½ recipe Rough Puff Pastry (this page)", "name": "Flaky All-Butter Pie Dough or Rough Puff Pastry", "items": ["Flaky All-Butter Pie Dough", "Rough Puff Pastry"], "items_relation": "alternate", "amounts": [{"unit": "recipe", "value": 1.0}]}
 {"input": "3 or 4 dried Thai chiles, broken in half", "name": "dried Thai chiles", "amounts": [{"unit": "whole", "value": 3.0, "upper_value": 4.0}], "modifier": "broken in half"}
 {"input": "1 (14-gram) piece peeled ginger, thinly sliced against the grain", "name": "peeled ginger", "amounts": [{"unit": "piece", "value": 1.0}, {"unit": "g", "value": 14.0}], "modifier": "thinly sliced against the grain"}
 {"input": "Pinch of cayenne pepper, or more to taste", "name": "cayenne pepper", "amounts": [{"unit": "pinch", "value": 1.0}], "modifier": "or more to taste", "usage": "seasoning"}
-// TODO(parse_multi): really two ingredients — "pitted sweet cherries" (fresh implied)
-// + "frozen pitted sweet cherries". Kept as one (fresh-or contrast guard) until parse_multi.
 {"input": "12 ounces (340g) fresh or frozen pitted sweet cherries (about 2½ cups)", "name": "fresh pitted sweet cherries or frozen pitted sweet cherries", "items": ["fresh pitted sweet cherries", "frozen pitted sweet cherries"], "items_relation": "alternate", "amounts": [{"unit": "oz", "value": 12.0}, {"unit": "g", "value": 340.0}, {"unit": "cup", "value": 2.5}]}
 {"input": "5 to 10 dried Thai chiles, fried", "name": "dried Thai chiles", "amounts": [{"unit": "whole", "value": 5.0, "upper_value": 10.0}], "modifier": "fried"}
 {"input": "¼ teaspoon plus ⅛ teaspoon ground turmeric", "name": "ground turmeric", "amounts": [{"unit": "tsp", "value": 0.375}]}
@@ -324,13 +322,13 @@
 {"input": "1 tablespoon melted butter", "name": "butter", "amounts": [{"unit": "tbsp", "upper_value": null, "value": 1.0}], "modifier": "melted"}
 {"input": "2 teaspoons softened butter", "name": "butter", "amounts": [{"unit": "tsp", "value": 2.0}], "modifier": "softened"}
 // Mixed size/count alternatives retain the opaque food phrase rather than inventing a shared noun.
-{"input": "1 cinnamon stick or ¼ teaspoon ground cinnamon", "name": "cinnamon stick", "amounts": [{"unit": "whole", "value": 1.0}], "modifier": "or ¼ teaspoon ground cinnamon"}
+{"input": "1 cinnamon stick or ¼ teaspoon ground cinnamon", "name": "cinnamon stick or ground cinnamon", "items": ["cinnamon stick", "ground cinnamon"], "items_relation": "alternate", "amounts": [{"unit": "whole", "value": 1.0}]}
 {"input": "2 teaspoons coriander seed or ½ teaspoon ground", "name": "coriander seed", "amounts": [{"unit": "tsp", "value": 2.0}], "modifier": "or ½ teaspoon ground"}
 {"input": "Two 18-ounce arctic char fillets, skin on", "name": "arctic char fillets", "amounts": [{"unit": "whole", "value": 2.0}, {"unit": "oz", "value": 36.0}], "modifier": "skin on"}
 {"input": "One 3-ounce celery stalk, coarsely chopped", "name": "celery", "amounts": [{"unit": "stalk", "value": 1.0}, {"unit": "oz", "value": 3.0}], "modifier": "coarsely chopped"}
 {"input": "One 10-ounce yellow onion, halved and thickly sliced", "name": "yellow onion", "amounts": [{"unit": "whole", "value": 1.0}, {"unit": "oz", "value": 10.0}], "modifier": "halved and thickly sliced"}
 {"input": "1 (3½- to 4-pound) chicken", "name": "chicken", "amounts": [{"unit": "whole", "value": 1}, {"unit": "lb", "value": 3.5, "upper_value": 4}]}
-{"input": "1 whole 3-pound fish, or two 1½-pound fishes", "name": "fish", "amounts": [{"unit": "whole", "value": 1.0}, {"unit": "lb", "value": 3.0}], "modifier": "or two 1½-pound fishes"}
+{"input": "1 whole 3-pound fish, or two 1½-pound fishes", "name": "fish or fishes", "items": ["fish", "fishes"], "items_relation": "alternate", "amounts": [{"unit": "whole", "value": 1.0}, {"unit": "lb", "value": 3.0}]}
 {"input": "2 (8-ounce) swordfish steaks, preferably center cut", "name": "swordfish steaks", "amounts": [{"unit": "whole", "value": 2}, {"unit": "oz", "value": 16}], "modifier": "preferably center cut"}
 {"input": "3½- to 4-pound chicken", "name": "chicken", "amounts": [{"unit": "lb", "value": 3.5, "upper_value": 4.0}]}
 {"input": "4½- to 5½-pound bone-in leg of lamb", "name": "bone-in leg of lamb", "amounts": [{"unit": "lb", "value": 4.5, "upper_value": 5.5}]}
@@ -352,7 +350,7 @@
 {"input": "15 tablespoons (2 sticks minus 1 tablespoon) unsalted butter", "name": "unsalted butter", "amounts": [{"unit": "tbsp", "value": 15}]}
 {"input": "2 teaspoons to 2 tablespoons Toasted-chile powder", "name": "Toasted-chile powder", "amounts": [{"unit": "tsp", "value": 2.0}, {"unit": "tbsp", "value": 2.0}]}
 {"input": "1½ teaspoons to 1½ tablespoons packed light or dark brown sugar", "name": "light brown sugar or dark brown sugar", "items": ["light brown sugar", "dark brown sugar"], "items_relation": "alternate", "amounts": [{"unit": "tsp", "value": 1.5, "upper_value": null}, {"unit": "tbsp", "value": 1.5, "upper_value": null}], "modifier": "packed"}
-{"input": "Grated zest of 1 lemon or ½ orange (optional)", "name": "lemon", "amounts": [{"unit": "whole", "value": 1.0}], "modifier": "Grated zest of, or ½ orange", "optional": true}
+{"input": "Grated zest of 1 lemon or ½ orange (optional)", "name": "lemon or orange", "items": ["lemon", "orange"], "items_relation": "alternate", "amounts": [{"unit": "whole", "value": 1.0}], "modifier": "Grated zest of", "optional": true}
 //
 // --- harvested (parsed-review pass 2, 2026-06-02): re-parse of prior extraction + Nomad ---
 // committed: gaps the improved parser now handles correctly (regression guards)
@@ -412,8 +410,6 @@
 // trailing noun ("amaretto or dark rum" must be "amaretto", not "amaretto rum").
 {"input": "2 tablespoons amaretto or dark rum", "name": "amaretto or dark rum", "amounts": [{"unit": "tbsp", "value": 2}]}
 {"input": "1 cup walnuts or macadamia nuts", "name": "walnuts or macadamia nuts", "amounts": [{"unit": "cup", "value": 1}]}
-// TODO(parse_multi): really two ingredients — "blueberries" (fresh implied) +
-// "frozen blueberries". Kept as one (fresh-or contrast guard) until parse_multi.
 {"input": "1 cup fresh or frozen blueberries", "name": "fresh blueberries or frozen blueberries", "items": ["fresh blueberries", "frozen blueberries"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 1}]}
 {"input": "2 tsp to 3 teaspoons sugar", "name": "sugar", "amounts": [{"unit": "tsp", "value": 2, "upper_value": 3}]}
 {"input": "1g-2G salt", "name": "salt", "amounts": [{"unit": "g", "value": 1, "upper_value": 2}]}
@@ -576,7 +572,7 @@
 {"input":"1 cup nuts, roasted till golden (see method here)","name":"nuts","amounts":[{"unit":"cup","value":1}],"modifier":"roasted till golden"}
 {"input":"1 cup nuts (see below for storage)","name":"nuts","amounts":[{"unit":"cup","value":1}],"modifier":"see below for storage"}
 {"input":"2 × 200g (7oz) blocks of tempeh, each cut into 9 equal pieces","name":"tempeh","amounts":[{"unit":"block","value":2},{"unit":"g","value":400},{"unit":"oz","value":14}],"modifier":"each cut into 9 equal pieces"}
-{"input":"2 medium (8-ounce) cones piloncillo or 1 cup brown sugar","name":"piloncillo","amounts":[{"unit":"cone","value":2},{"unit":"oz","value":16}],"modifier":"medium, or 1 cup brown sugar"}
+{"input":"2 medium (8-ounce) cones piloncillo or 1 cup brown sugar","name":"piloncillo or brown sugar","items":["piloncillo","brown sugar"],"items_relation":"alternate","amounts":[{"unit":"cone","value":2},{"unit":"oz","value":16}],"modifier":"medium"}
 {"input":"a couple of handfuls of soft leaves, such as lamb’s lettuce or round lettuce","name":"soft leaves","amounts":[{"unit":"handful","value":2}],"modifier":"such as lamb’s lettuce or round lettuce"}
 {"input":"a drizzle of olive oil","name":"olive oil","amounts":[{"unit":"drizzle","value":1}]}
 {"input":"a loose handful of mint leaves, chopped","name":"mint leaves","amounts":[{"unit":"handful","value":1}],"modifier":"chopped"}
@@ -655,3 +651,12 @@
 {"input": "3 fat cloves garlic, smashed", "name": "garlic", "items": ["garlic"], "items_relation": "single", "amounts": [{"unit": "clove", "value": 3}], "modifier": "fat, smashed"}
 {"input": "2 large stalks celery, chopped", "name": "celery", "items": ["celery"], "items_relation": "single", "amounts": [{"unit": "stalk", "value": 2}], "modifier": "large, chopped", "density_qualifier": "chopped"}
 {"input": "2 (14.5 oz) cans crushed tomatoes, drained", "name": "tomatoes", "items": ["tomatoes"], "items_relation": "single", "amounts": [{"unit": "can", "value": 2}, {"unit": "oz", "value": 29}], "modifier": "crushed, drained", "density_qualifier": "crushed"}
+// --- British batch "quantity" unit & quantified "or" alternatives ---
+{"input": "1 quantity makhani sauce", "name": "makhani sauce", "items": ["makhani sauce"], "items_relation": "single", "amounts": [{"unit": "batch", "value": 1}], "sub_recipe_hint": {"referenced_title": "makhani sauce", "method": "batch_unit"}}
+{"input": "½ quantity onion-tomato masala", "name": "onion-tomato masala", "items": ["onion-tomato masala"], "items_relation": "single", "amounts": [{"unit": "batch", "value": 0.5}], "sub_recipe_hint": {"referenced_title": "onion-tomato masala", "method": "batch_unit"}}
+{"input": "2 quantities garam masala", "name": "garam masala", "items": ["garam masala"], "items_relation": "single", "amounts": [{"unit": "batch", "value": 2}], "sub_recipe_hint": {"referenced_title": "garam masala", "method": "batch_unit"}}
+{"input": "a small quantity of salt", "name": "a small quantity of salt", "items": ["a small quantity of salt"], "items_relation": "single"}
+{"input": "3 garlic bulbs or 180g fresh root ginger", "name": "garlic bulbs or root ginger", "items": ["garlic bulbs", "root ginger"], "items_relation": "alternate", "amounts": [{"unit": "whole", "value": 3}]}
+{"input": "2 tbsp butter or 3 tbsp olive oil", "name": "butter or olive oil", "items": ["butter", "olive oil"], "items_relation": "alternate", "amounts": [{"unit": "tbsp", "value": 2}]}
+{"input": "2 tbsp loose Assam or Darjeeling tea, or 3 English breakfast teabags", "name": "loose Assam tea or Darjeeling tea or English breakfast teabags", "items": ["loose Assam tea", "Darjeeling tea", "English breakfast teabags"], "items_relation": "alternate", "amounts": [{"unit": "tbsp", "value": 2}]}
+{"input": "1/2 cup walnuts, pecans, or almonds", "name": "walnuts or pecans or almonds", "items": ["walnuts", "pecans", "almonds"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 0.5}]}

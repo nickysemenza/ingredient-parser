@@ -13,7 +13,13 @@ input: string, ingredient: Ingredient,
 /**
  * `ingredient.effective_measures()`, formatted by the parser.
  */
-amounts: Array<string>, confidence: Confidence, reviewReasons: Array<ReviewReason>,
+amounts: Array<string>,
+/**
+ * Per-item formatted measures parallel to `ingredient.items`: `Some(vec)`
+ * when `item.quantity` overrides the line's top-level `quantity`, and
+ * `None` when the item inherits `amounts`.
+ */
+itemAmounts: Array<Array<string> | null>, confidence: Confidence, reviewReasons: Array<ReviewReason>,
 /**
  * The authored line cut into the regions that became each field;
  * concatenated, the texts reproduce `input`.
@@ -156,7 +162,30 @@ edible_state?: EdibleState | null,
 /**
  * Optional recognized brand name (stripped from `canonical_name` when present).
  */
-brand?: string | null, };
+brand?: string | null,
+/**
+ * Optional per-item quantity override when an alternative branch states
+ * its own measurement (e.g. `"3 garlic bulbs or 180g fresh root ginger"`
+ * sets `None` on item 0 so it inherits the line's top-level `quantity`,
+ * and `Some(180 g)` on item 1).
+ *
+ * Invariant: `None` means "inherit `Ingredient.quantity`". Single-item
+ * lines, compound lines, unquantified alternatives, and primary branches
+ * leave this `None` so JSON output stays compact and non-redundant.
+ */
+quantity?: Quantity | null,
+/**
+ * Optional per-item modifier override when an alternative branch states
+ * its own preparation/notes (e.g. `"1 medium yellow onion or 3 leeks,
+ * white and light green parts, thinly sliced"` sets `None` on item 0 so
+ * it inherits the line's top-level `modifier`, and
+ * `Some("white and light green parts, thinly sliced")` on item 1).
+ *
+ * Invariant: `None` means "inherit `Ingredient.modifier`". Single-item
+ * lines, compound lines, unquantified alternatives, and primary branches
+ * leave this `None` so JSON output stays compact and non-redundant.
+ */
+modifier?: string | null, };
 export type ItemsRelation = "single" | "alternate" | "compound";
 export type EdibleState = "as_purchased" | "edible_portion" | "drained" | "cooked";
 export type DensityQualifier = "chopped" | "diced" | "sliced" | "grated" | "shredded" | "melted" | "sifted" | "packed" | "whole" | "halved" | "crushed" | "minced";

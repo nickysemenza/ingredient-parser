@@ -352,7 +352,7 @@ fn classify_yield_unit(
             let norm = singular(custom).into_owned();
             if is_serving_noun(&norm) {
                 ("serving".to_string(), YieldUnitKind::Serving)
-            } else if norm == "batch" || norm == "recipe" {
+            } else if norm == "batch" || norm == "recipe" || norm == "quantity" {
                 ("batch".to_string(), YieldUnitKind::Batch)
             } else {
                 (norm, YieldUnitKind::Count)
@@ -567,5 +567,39 @@ mod tests {
     fn invalid_yield_returns_none() {
         assert_eq!(parse_yield(""), None);
         assert_eq!(parse_yield("a lot"), None);
+        assert_eq!(parse_yield("Makes a small quantity"), None);
+    }
+
+    #[test]
+    fn british_quantity_yield_maps_to_batch() {
+        let single = parse_yield("MAKES 1 QUANTITY").unwrap();
+        assert_eq!(single.servings, None);
+        assert_eq!(
+            single.equivalents,
+            vec![YieldAmount {
+                value: 1.0,
+                upper_value: None,
+                unit: "batch".to_string(),
+                unit_kind: YieldUnitKind::Batch,
+            }]
+        );
+
+        let plural = parse_yield("Makes 2 quantities").unwrap();
+        assert_eq!(
+            plural.equivalents,
+            vec![YieldAmount {
+                value: 2.0,
+                upper_value: None,
+                unit: "batch".to_string(),
+                unit_kind: YieldUnitKind::Batch,
+            }]
+        );
+
+        let with_vol = parse_yield("MAKES 1 QUANTITY (ABOUT 500ML)").unwrap();
+        assert_eq!(with_vol.equivalents.len(), 2);
+        assert_eq!(with_vol.equivalents[0].unit, "batch");
+        assert_eq!(with_vol.equivalents[0].unit_kind, YieldUnitKind::Batch);
+        assert_eq!(with_vol.equivalents[1].unit, "ml");
+        assert_eq!(with_vol.equivalents[1].unit_kind, YieldUnitKind::Volume);
     }
 }

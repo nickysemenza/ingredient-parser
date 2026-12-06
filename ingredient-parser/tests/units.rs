@@ -77,6 +77,8 @@ use rstest::rstest;
 #[case::stick("stick", Unit::Stick)]
 #[case::batch("batch", Unit::Batch)]
 #[case::recipe("recipe", Unit::Batch)]
+#[case::quantity("quantity", Unit::Batch)]
+#[case::quantities("quantities", Unit::Batch)]
 #[case::tbs("tbs", Unit::Tablespoon)]
 #[case::tbl("tbl", Unit::Tablespoon)]
 #[case::dsp("dsp", Unit::Dessertspoon)]

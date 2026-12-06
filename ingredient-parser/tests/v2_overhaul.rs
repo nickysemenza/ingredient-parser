@@ -496,3 +496,253 @@ fn real_world_provenance_measured_juice_and_size_qualified_units() {
     assert_eq!(garlic.modifier.as_deref(), Some("medium, roughly chopped"));
     assert_eq!(garlic.density_qualifier, Some(DensityQualifier::Chopped));
 }
+
+#[test]
+fn british_quantity_batch_unit_and_non_unit_guard() {
+    let makhani = from_str("1 quantity makhani sauce");
+    assert_eq!(makhani.primary_name(), "makhani sauce");
+    assert_eq!(
+        makhani.effective_measures(),
+        vec![Measure::new("batch", 1.0)]
+    );
+    assert_eq!(
+        makhani.sub_recipe_hint,
+        Some(SubRecipeHint {
+            referenced_title: "makhani sauce".to_string(),
+            page: None,
+            method: SubRecipeRefMethod::BatchUnit,
+        })
+    );
+
+    let masala = from_str("½ quantity onion-tomato masala");
+    assert_eq!(masala.primary_name(), "onion-tomato masala");
+    assert_eq!(
+        masala.effective_measures(),
+        vec![Measure::new("batch", 0.5)]
+    );
+    assert_eq!(
+        masala.sub_recipe_hint,
+        Some(SubRecipeHint {
+            referenced_title: "onion-tomato masala".to_string(),
+            page: None,
+            method: SubRecipeRefMethod::BatchUnit,
+        })
+    );
+
+    let plural = from_str("2 quantities makhani sauce");
+    assert_eq!(
+        plural.effective_measures(),
+        vec![Measure::new("batch", 2.0)]
+    );
+
+    // Guard: non-unit indefinite prose must NOT invent a numeric batch.
+    let salt = from_str("a small quantity of salt");
+    assert_eq!(salt.quantity, Quantity::None);
+    assert!(salt.effective_measures().is_empty());
+    assert_eq!(salt.sub_recipe_hint, None);
+
+    // Yield parsing for British "QUANTITY" / "quantities".
+    let y1 = parse_yield("MAKES 1 QUANTITY").unwrap();
+    assert_eq!(
+        y1.equivalents,
+        vec![YieldAmount {
+            value: 1.0,
+            upper_value: None,
+            unit: "batch".to_string(),
+            unit_kind: YieldUnitKind::Batch,
+        }]
+    );
+    let y2 = parse_yield("Makes 2 quantities").unwrap();
+    assert_eq!(y2.equivalents[0].value, 2.0);
+    assert_eq!(y2.equivalents[0].unit, "batch");
+    assert_eq!(y2.equivalents[0].unit_kind, YieldUnitKind::Batch);
+}
+
+#[test]
+fn quantified_or_alternatives_populate_per_item_quantity_and_scale() {
+    // 1. Different units & item-local prep on second branch.
+    let garlic_ginger = from_str("3 garlic bulbs or 180g fresh root ginger");
+    assert_eq!(garlic_ginger.items_relation, ItemsRelation::Alternate);
+    assert_eq!(garlic_ginger.items.len(), 2);
+    assert_eq!(garlic_ginger.items[0].name, "garlic bulbs");
+    assert_eq!(garlic_ginger.items[0].quantity, None);
+    assert_eq!(
+        garlic_ginger.item_quantity(0).unwrap().effective_measures(),
+        vec![Measure::new("whole", 3.0)]
+    );
+    assert_eq!(garlic_ginger.items[1].name, "root ginger");
+    assert_eq!(garlic_ginger.items[1].form.as_deref(), Some("fresh"));
+    assert_eq!(garlic_ginger.items[1].prep, vec!["fresh"]);
+    assert_eq!(
+        garlic_ginger.items[1]
+            .quantity
+            .as_ref()
+            .unwrap()
+            .effective_measures(),
+        vec![Measure::new("g", 180.0)]
+    );
+    assert_eq!(garlic_ginger.modifier, None);
+    assert!(garlic_ginger.parse_notes.alternate_items);
+
+    // 2. Simple two-branch quantified alternative + scaling both branches.
+    let fat = from_str("2 tbsp butter or 3 tbsp olive oil");
+    assert_eq!(fat.items_relation, ItemsRelation::Alternate);
+    assert_eq!(fat.items.len(), 2);
+    assert_eq!(fat.items[0].name, "butter");
+    assert_eq!(fat.items[0].quantity, None);
+    assert_eq!(fat.items[1].name, "olive oil");
+    assert_eq!(
+        fat.items[1].quantity.as_ref().unwrap().effective_measures(),
+        vec![Measure::new("tbsp", 3.0)]
+    );
+    assert_eq!(fat.modifier, None);
+    assert_eq!(fat.to_string(), "2 tbsp butter or 3 tbsp olive oil");
+
+    let doubled = fat.scale(2.0);
+    assert_eq!(
+        doubled.effective_measures(),
+        vec![Measure::new("tbsp", 4.0)]
+    );
+    assert_eq!(doubled.items[0].quantity, None);
+    assert_eq!(
+        doubled.items[1]
+            .quantity
+            .as_ref()
+            .unwrap()
+            .effective_measures(),
+        vec![Measure::new("tbsp", 6.0)]
+    );
+
+    // 3. Mixed unquantified primary alternatives + quantified trailing branch.
+    let tea = from_str("2 tbsp loose Assam or Darjeeling tea, or 3 English breakfast teabags");
+    assert_eq!(tea.items_relation, ItemsRelation::Alternate);
+    assert_eq!(tea.items.len(), 3);
+    assert_eq!(tea.items[0].name, "loose Assam tea");
+    assert_eq!(tea.items[0].quantity, None);
+    assert_eq!(tea.items[1].name, "Darjeeling tea");
+    assert_eq!(tea.items[1].quantity, None);
+    assert_eq!(tea.items[2].name, "English breakfast teabags");
+    assert_eq!(
+        tea.items[2].quantity.as_ref().unwrap().effective_measures(),
+        vec![Measure::new("whole", 3.0)]
+    );
+    assert_eq!(tea.modifier, None);
+
+    // 4. Clove vs powder.
+    let garlic = from_str("1 clove garlic or 1 teaspoon garlic powder");
+    assert_eq!(garlic.items_relation, ItemsRelation::Alternate);
+    assert_eq!(garlic.items.len(), 2);
+    assert_eq!(garlic.items[0].name, "garlic");
+    assert_eq!(garlic.items[0].quantity, None);
+    assert_eq!(
+        garlic.effective_measures(),
+        vec![Measure::new("clove", 1.0)]
+    );
+    assert_eq!(garlic.items[1].name, "garlic powder");
+    assert_eq!(
+        garlic.items[1]
+            .quantity
+            .as_ref()
+            .unwrap()
+            .effective_measures(),
+        vec![Measure::new("tsp", 1.0)]
+    );
+    assert_eq!(garlic.modifier, None);
+
+    // 5. Compact serde: unquantified items omit `quantity`, quantified items include it.
+    let nuts = from_str("1/2 cup walnuts, pecans, or almonds");
+    assert_eq!(nuts.items_relation, ItemsRelation::Alternate);
+    assert_eq!(nuts.items.len(), 3);
+    assert!(nuts.items.iter().all(|i| i.quantity.is_none()));
+    let nuts_json = serde_json::to_value(&nuts).unwrap();
+    for item in nuts_json["items"].as_array().unwrap() {
+        assert!(item.get("quantity").is_none());
+    }
+    let fat_json = serde_json::to_value(&fat).unwrap();
+    assert!(fat_json["items"][0].get("quantity").is_none());
+    assert!(fat_json["items"][1].get("quantity").is_some());
+    let roundtrip: ingredient::Ingredient = serde_json::from_value(fat_json).unwrap();
+    assert_eq!(roundtrip, fat);
+}
+
+#[test]
+fn quantified_or_alternatives_preserve_per_branch_modifiers() {
+    let leeks =
+        from_str("1 medium yellow onion or 3 leeks, white and light green parts, thinly sliced");
+    assert_eq!(leeks.items_relation, ItemsRelation::Alternate);
+    assert_eq!(leeks.items.len(), 2);
+    assert_eq!(leeks.items[0].name, "yellow onion");
+    assert_eq!(leeks.items[0].modifier, None);
+    assert_eq!(leeks.items[1].name, "leeks");
+    assert_eq!(
+        leeks.items[1].modifier.as_deref(),
+        Some("white and light green parts, thinly sliced")
+    );
+    assert_eq!(
+        leeks.items[1]
+            .quantity
+            .as_ref()
+            .unwrap()
+            .effective_measures(),
+        vec![Measure::new("whole", 3.0)]
+    );
+
+    let olives = from_str(
+        "10 salted Chinese olives, pitted or 1 (12-ounce) jar pitted Kalamata olives in brine, drained, rinsed, and well drained",
+    );
+    assert_eq!(olives.items_relation, ItemsRelation::Alternate);
+    assert_eq!(olives.items.len(), 2);
+    assert_eq!(olives.modifier.as_deref(), Some("pitted"));
+    assert_eq!(olives.items[0].name, "salted Chinese olives");
+    assert_eq!(olives.items[0].modifier, None);
+    assert_eq!(olives.items[1].name, "pitted Kalamata olives in brine");
+    assert_eq!(
+        olives.items[1].modifier.as_deref(),
+        Some("drained, rinsed, and well drained")
+    );
+
+    // Compact serde: item without branch modifier omits `modifier`, item with override includes it.
+    let json = serde_json::to_value(&leeks).unwrap();
+    assert!(json["items"][0].get("modifier").is_none());
+    assert_eq!(
+        json["items"][1]["modifier"],
+        serde_json::json!("white and light green parts, thinly sliced")
+    );
+    let roundtrip: ingredient::Ingredient = serde_json::from_value(json).unwrap();
+    assert_eq!(roundtrip, leeks);
+}
+
+#[test]
+fn compound_branches_in_quantified_alternatives_are_not_flattened() {
+    // Compound primary branch + quantified alternative.
+    let primary_compound = from_str("1 tsp salt and pepper or 2 tsp seasoning blend");
+    assert_eq!(primary_compound.items_relation, ItemsRelation::Alternate);
+    assert_eq!(primary_compound.items.len(), 2);
+    assert_eq!(primary_compound.items[0].name, "salt and pepper");
+    assert_eq!(primary_compound.items[0].quantity, None);
+    assert_eq!(primary_compound.items[1].name, "seasoning blend");
+    assert_eq!(
+        primary_compound.items[1]
+            .quantity
+            .as_ref()
+            .unwrap()
+            .effective_measures(),
+        vec![Measure::new("tsp", 2.0)]
+    );
+
+    // Primary item + compound quantified alternative branch.
+    let alt_compound = from_str("2 tbsp butter or 1 tbsp oil and butter");
+    assert_eq!(alt_compound.items_relation, ItemsRelation::Alternate);
+    assert_eq!(alt_compound.items.len(), 2);
+    assert_eq!(alt_compound.items[0].name, "butter");
+    assert_eq!(alt_compound.items[0].quantity, None);
+    assert_eq!(alt_compound.items[1].name, "oil and butter");
+    assert_eq!(
+        alt_compound.items[1]
+            .quantity
+            .as_ref()
+            .unwrap()
+            .effective_measures(),
+        vec![Measure::new("tbsp", 1.0)]
+    );
+}
