@@ -333,9 +333,44 @@ fn note_from(t: &Text) -> Note {
 
 fn step_from(t: Text) -> Step {
     Step {
-        text: t.text,
+        text: strip_step_number(&t.text),
         line: t.line,
         refs: Vec::new(),
+    }
+}
+
+/// Strip a leading step number (`1. `, `1.Heat`, `2) `, `12)Stir`) when
+/// followed by prose (a letter, or opening quote/parenthesis + letter), so
+/// rendered `<ol>` lists do not double-number steps (`1. 1.Heat`).
+///
+/// Decimal measurements (`1.5 tbsp oil`, `2.5 hours`, `3.25 cm`) are left
+/// intact because the period is followed by a digit rather than prose.
+pub fn strip_step_number(text: &str) -> String {
+    let trimmed = text.trim_start();
+    let digits_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_len == 0 || digits_len > 3 {
+        return text.to_string();
+    }
+    let after_digits = &trimmed[digits_len..];
+    let Some(after_delim) = after_digits
+        .strip_prefix('.')
+        .or_else(|| after_digits.strip_prefix(')'))
+    else {
+        return text.to_string();
+    };
+    let rest = after_delim.trim_start();
+    let mut chars = rest.chars();
+    let starts_prose = match chars.next() {
+        Some(c) if c.is_alphabetic() => true,
+        Some('"' | '\'' | '“' | '‘' | '(' | '[' | '«' | '„') => chars
+            .find(|c| !matches!(c, '"' | '\'' | '“' | '‘' | '(' | '[' | '«' | '„'))
+            .is_some_and(char::is_alphabetic),
+        _ => false,
+    };
+    if starts_prose {
+        rest.to_string()
+    } else {
+        text.to_string()
     }
 }
 
@@ -820,5 +855,34 @@ mod tests {
         let (l, t) = split_note_label(text);
         assert_eq!(l.as_deref(), label);
         assert_eq!(t, rest);
+    }
+
+    #[rstest]
+    #[case("1.Heat the grill to high.", "Heat the grill to high.")]
+    #[case("1. Heat the grill to high.", "Heat the grill to high.")]
+    #[case("12. Simmer for 20 minutes.", "Simmer for 20 minutes.")]
+    #[case("  3) Whisk until frothy.", "Whisk until frothy.")]
+    #[case("2)Stir continuously.", "Stir continuously.")]
+    #[case(
+        "1.(Optional) Toast the spices first.",
+        "(Optional) Toast the spices first."
+    )]
+    #[case("1. \"Low and slow\" is the key.", "\"Low and slow\" is the key.")]
+    #[case("1.“Wake” the spices gently.", "“Wake” the spices gently.")]
+    #[case("1. Épluchez les pommes.", "Épluchez les pommes.")]
+    #[case(
+        "1.5 tbsp oil should be heated first.",
+        "1.5 tbsp oil should be heated first."
+    )]
+    #[case("2.5 hours later, remove the lid.", "2.5 hours later, remove the lid.")]
+    #[case("3.25 cm thick slices work best.", "3.25 cm thick slices work best.")]
+    #[case(
+        "1984. The bakery opened its doors.",
+        "1984. The bakery opened its doors."
+    )]
+    #[case("1.", "1.")]
+    #[case("Heat the grill to high.", "Heat the grill to high.")]
+    fn step_numbers_strip_without_corrupting_decimals(#[case] input: &str, #[case] expected: &str) {
+        assert_eq!(strip_step_number(input), expected);
     }
 }

@@ -15,7 +15,7 @@
 //! When no external transport is provided, deterministic heuristics
 //! ([`HeuristicDecisionTransport`]) are available for offline and test runs.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::{FutureExt, StreamExt, stream};
@@ -89,7 +89,8 @@ pub struct SectionSummary {
     pub quantity_lines: usize,
     pub has_yield: bool,
     pub headings: Vec<String>,
-    /// Leading preview text (capped around 400 characters) for classification.
+    /// Representative preview text (capped at 1,200 characters) combining opening
+    /// text, recipe signals (yield/ingredients), and headings for classification.
     pub preview: String,
 }
 
@@ -233,6 +234,221 @@ impl DecisionTransport for HeuristicDecisionTransport {
     }
 }
 
+/// Maximum character length for [`SectionSummary::preview`].
+const PREVIEW_MAX_CHARS: usize = 1_200;
+/// Opening text budget when a longer section also carries later recipe signals
+/// or headings to surface in [`SectionSummary::preview`].
+const PREVIEW_OPENING_CHARS: usize = 450;
+/// Budget for the first yield/ingredient window surfaced past the opening text.
+const PREVIEW_SIGNAL_WINDOW_CHARS: usize = 450;
+
+fn push_capped(out: &mut String, used_chars: &mut usize, text: &str, limit: usize) {
+    let remaining = limit.saturating_sub(*used_chars);
+    if remaining == 0 {
+        return;
+    }
+    for ch in text.chars().take(remaining) {
+        out.push(ch);
+        *used_chars += 1;
+    }
+}
+
+fn has_alnum_word(text: &str) -> bool {
+    text.chars().filter(|c| c.is_alphanumeric()).count() >= 2
+}
+
+fn build_section_preview(book: &BookLines, doc: &crate::lines::DocSpan) -> String {
+    let start = doc.first_line;
+    let end = (doc.first_line + doc.len).min(book.lines.len());
+    if start >= end {
+        return String::new();
+    }
+
+    // Short documents fit verbatim inside the preview budget.
+    let mut total_chars = 0usize;
+    let mut fits_whole = true;
+    for idx in start..end {
+        if idx > start {
+            total_chars += 1;
+        }
+        total_chars += book.lines[idx].text().chars().count();
+        if total_chars > PREVIEW_MAX_CHARS {
+            fits_whole = false;
+            break;
+        }
+    }
+    if fits_whole {
+        return (start..end)
+            .map(|idx| book.lines[idx].text())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+
+    // Collect representative headings and recipe-title candidates across the doc
+    // (explicit headings plus title-like lines that introduce an ingredient run).
+    let mut rep_titles: Vec<String> = Vec::new();
+    let mut seen_titles: HashSet<String> = HashSet::new();
+    for idx in start..end {
+        if rep_titles.len() >= 12 {
+            break;
+        }
+        let line = &book.lines[idx];
+        let text = line.text().trim();
+        if !has_alnum_word(text) {
+            continue;
+        }
+        let is_rep = line.clean.heading.is_some()
+            || (book.title_like(idx)
+                && book
+                    .next_ingredient_run(idx + 1, 12usize.min(end.saturating_sub(idx + 1)))
+                    .is_some());
+        if is_rep {
+            let key = text.to_lowercase();
+            if seen_titles.insert(key) {
+                rep_titles.push(text.to_string());
+            }
+        }
+    }
+
+    // First, compute where the opening budget would end if we also have later
+    // recipe signals or headings to include.
+    let mut probe_chars = 0usize;
+    let mut opening_end = start;
+    for idx in start..end {
+        let sep = usize::from(idx > start);
+        let len = book.lines[idx].text().chars().count();
+        opening_end = idx + 1;
+        probe_chars += sep + len;
+        if probe_chars >= PREVIEW_OPENING_CHARS {
+            break;
+        }
+    }
+
+    // Find the first recipe-signal anchor after the opening text, preferring an
+    // explicit yield line (which reliably lands inside a recipe rather than a
+    // numbered photo-caption list), then an ingredient run, then any quantity line.
+    let signal_idx = (opening_end..end)
+        .find(|&idx| looks_like_yield(book.lines[idx].text()))
+        .or_else(|| (opening_end..end).find(|&idx| book.ingredient_run_start(idx)))
+        .or_else(|| (opening_end..end).find(|&idx| book.quantity_like(idx)));
+
+    // If neither a later recipe-signal window nor representative headings exist,
+    // use the full preview budget for the opening text.
+    if signal_idx.is_none() && rep_titles.is_empty() {
+        let mut preview = String::new();
+        let mut used = 0usize;
+        for idx in start..end {
+            if used >= PREVIEW_MAX_CHARS {
+                break;
+            }
+            if !preview.is_empty() {
+                push_capped(&mut preview, &mut used, "\n", PREVIEW_MAX_CHARS);
+            }
+            push_capped(
+                &mut preview,
+                &mut used,
+                book.lines[idx].text(),
+                PREVIEW_MAX_CHARS,
+            );
+        }
+        return preview;
+    }
+
+    let mut preview = String::new();
+    let mut used = 0usize;
+
+    // 1. Opening text (up to PREVIEW_OPENING_CHARS, or larger if no signal window).
+    let opening_limit = if signal_idx.is_some() {
+        PREVIEW_OPENING_CHARS
+    } else {
+        PREVIEW_MAX_CHARS.saturating_sub(350)
+    };
+    let mut actual_opening_end = start;
+    for idx in start..end {
+        if used >= opening_limit {
+            break;
+        }
+        if !preview.is_empty() {
+            push_capped(&mut preview, &mut used, "\n", opening_limit);
+        }
+        push_capped(
+            &mut preview,
+            &mut used,
+            book.lines[idx].text(),
+            opening_limit,
+        );
+        actual_opening_end = idx + 1;
+    }
+
+    // 2. First yield/ingredient window past the opening text, prefixed by its
+    // nearest preceding heading or recipe title when present.
+    if let Some(sig) = signal_idx.filter(|&sig| sig >= actual_opening_end) {
+        let window_limit = (used + 5 + PREVIEW_SIGNAL_WINDOW_CHARS).min(PREVIEW_MAX_CHARS);
+        push_capped(&mut preview, &mut used, "\n...\n", window_limit);
+        let search_back = sig.saturating_sub(10).max(actual_opening_end);
+        let title_idx = (search_back..sig).rev().find(|&i| {
+            let line = &book.lines[i];
+            has_alnum_word(line.text()) && (line.clean.heading.is_some() || book.title_like(i))
+        });
+        let mut emitted_any = false;
+        if let Some(t_idx) = title_idx {
+            push_capped(
+                &mut preview,
+                &mut used,
+                book.lines[t_idx].text(),
+                window_limit,
+            );
+            emitted_any = true;
+        }
+        let mut lines_taken = 0usize;
+        for idx in sig..end {
+            if used >= window_limit || lines_taken >= 12 {
+                break;
+            }
+            let text = book.lines[idx].text();
+            if !has_alnum_word(text) {
+                continue;
+            }
+            if emitted_any {
+                push_capped(&mut preview, &mut used, "\n", window_limit);
+            }
+            push_capped(&mut preview, &mut used, text, window_limit);
+            emitted_any = true;
+            lines_taken += 1;
+        }
+    }
+
+    // 3. Representative headings / recipe titles not already visible in preview.
+    let preview_lower = preview.to_lowercase();
+    let remaining_titles: Vec<&str> = rep_titles
+        .iter()
+        .map(String::as_str)
+        .filter(|t| !preview_lower.contains(&t.to_lowercase()))
+        .collect();
+    if !remaining_titles.is_empty() && used + 24 < PREVIEW_MAX_CHARS {
+        push_capped(
+            &mut preview,
+            &mut used,
+            "\n...\nHeadings: ",
+            PREVIEW_MAX_CHARS,
+        );
+        for (i, title) in remaining_titles.iter().enumerate() {
+            if used >= PREVIEW_MAX_CHARS {
+                break;
+            }
+            if i > 0 {
+                if used + 2 >= PREVIEW_MAX_CHARS {
+                    break;
+                }
+                push_capped(&mut preview, &mut used, "; ", PREVIEW_MAX_CHARS);
+            }
+            push_capped(&mut preview, &mut used, title, PREVIEW_MAX_CHARS);
+        }
+    }
+
+    preview
+}
+
 /// Build one [`SectionSummary`] per spine document in `book`.
 pub fn section_summaries(book: &BookLines) -> Vec<SectionSummary> {
     book.docs
@@ -243,7 +459,6 @@ pub fn section_summaries(book: &BookLines) -> Vec<SectionSummary> {
             let mut quantity_lines = 0usize;
             let mut has_yield = false;
             let mut headings = Vec::new();
-            let mut preview = String::new();
             for idx in doc.first_line..end {
                 let line = &book.lines[idx];
                 let text = line.text();
@@ -257,16 +472,8 @@ pub fn section_summaries(book: &BookLines) -> Vec<SectionSummary> {
                 if line.clean.heading.is_some() && headings.len() < 8 {
                     headings.push(text.to_string());
                 }
-                if preview.len() < 400 {
-                    if !preview.is_empty() {
-                        preview.push('\n');
-                    }
-                    let remaining = 400usize.saturating_sub(preview.len());
-                    for ch in text.chars().take(remaining) {
-                        preview.push(ch);
-                    }
-                }
             }
+            let preview = build_section_preview(book, doc);
             SectionSummary {
                 doc_index: doc.index,
                 doc_path: doc.path.clone(),
@@ -280,6 +487,51 @@ pub fn section_summaries(book: &BookLines) -> Vec<SectionSummary> {
             }
         })
         .collect()
+}
+
+/// Returns `true` when `summary` carries strong deterministic signals of
+/// extractable recipes (at least 4 quantity lines, or a yield statement paired
+/// with at least 2 quantity lines).
+pub const fn has_strong_recipe_signals(summary: &SectionSummary) -> bool {
+    summary.quantity_lines >= 4 || (summary.has_yield && summary.quantity_lines >= 2)
+}
+
+/// Deterministic recipe-signal guard applied after triage classification.
+///
+/// Any spine document with strong recipe signals MUST NOT be dropped as
+/// `EssayOrTechnique`, `TocOrIndex`, or `FrontOrBackMatter`: promote it to
+/// [`SectionClass::MultiRecipe`] or [`SectionClass::SingleRecipe`] so full
+/// recipe chapters opening with narrative essays are never discarded.
+pub const fn guard_section_class(summary: &SectionSummary, class: SectionClass) -> SectionClass {
+    if class.has_recipes() || !has_strong_recipe_signals(summary) {
+        return class;
+    }
+    if summary.quantity_lines >= 12
+        || summary.headings.len() >= 3
+        || summary.char_count >= crate::chunk::CHUNK_BUDGET
+    {
+        SectionClass::MultiRecipe
+    } else {
+        SectionClass::SingleRecipe
+    }
+}
+
+fn doc_has_strong_recipe_signals(book: &BookLines, doc: &crate::lines::DocSpan) -> bool {
+    let end = (doc.first_line + doc.len).min(book.lines.len());
+    let mut quantity_lines = 0usize;
+    let mut has_yield = false;
+    for idx in doc.first_line..end {
+        if book.quantity_like(idx) {
+            quantity_lines += 1;
+        }
+        if looks_like_yield(book.lines[idx].text()) {
+            has_yield = true;
+        }
+        if quantity_lines >= 4 || (has_yield && quantity_lines >= 2) {
+            return true;
+        }
+    }
+    false
 }
 
 fn normalize_words(text: &str) -> String {
@@ -628,9 +880,16 @@ pub fn chunk_triaged_sections(
     classifications: &[(usize, SectionClass)],
     opts: &crate::chunk::ChunkOptions,
 ) -> Vec<Chunk> {
+    let doc_by_index: HashMap<usize, &crate::lines::DocSpan> =
+        book.docs.iter().map(|d| (d.index, d)).collect();
     let kept_docs: HashSet<usize> = classifications
         .iter()
-        .filter(|(_, class)| class.has_recipes())
+        .filter(|(doc, class)| {
+            class.has_recipes()
+                || doc_by_index
+                    .get(doc)
+                    .is_some_and(|span| doc_has_strong_recipe_signals(book, span))
+        })
         .map(|(doc, _)| *doc)
         .collect();
 
@@ -671,9 +930,16 @@ pub fn filter_chunks_by_triage(
     book: &BookLines,
     classifications: &[(usize, SectionClass)],
 ) -> Vec<Chunk> {
+    let doc_by_index: HashMap<usize, &crate::lines::DocSpan> =
+        book.docs.iter().map(|d| (d.index, d)).collect();
     let kept_docs: HashSet<usize> = classifications
         .iter()
-        .filter(|(_, class)| class.has_recipes())
+        .filter(|(doc, class)| {
+            class.has_recipes()
+                || doc_by_index
+                    .get(doc)
+                    .is_some_and(|span| doc_has_strong_recipe_signals(book, span))
+        })
         .map(|(doc, _)| *doc)
         .collect();
     chunks
@@ -1069,6 +1335,184 @@ mod tests {
                 None,
             )),
             ImageClass::ProcessStep
+        );
+    }
+
+    #[test]
+    fn section_preview_surfaces_recipe_window_and_headings_past_long_intro_essay() {
+        let intro_para = "A long narrative travelogue paragraph describing markets, streets, cafés, and morning rituals across the city before any recipe appears. ".repeat(6);
+        let xhtml = format!(
+            "<html><body>\
+             <p class=\"chapter\">MORNING CHAPTER</p>\
+             <p>{intro_para}</p>\
+             <p>1 First historical street photograph</p>\
+             <p>2 Second market stall photograph</p>\
+             <p class=\"title\">SPICED SCRAMBLED EGGS</p>\
+             <p>A comforting breakfast dish enjoyed with warm toasted bread.</p>\
+             <p>SERVES 4</p>\
+             <p>6 large eggs</p>\
+             <p>2 tbsp butter</p>\
+             <p>1 tsp ground cumin</p>\
+             <p>1.Heat the butter in a pan.</p>\
+             <p class=\"title\">CARDAMOM PORRIDGE</p>\
+             <p>SERVES 2</p>\
+             <p>1 cup rolled oats</p>\
+             <p>2 cups whole milk</p>\
+             <p>1/2 tsp crushed cardamom</p>\
+             <p>1.Simmer gently until creamy.</p>\
+             </body></html>"
+        );
+        let doc = crate::epub::open::SpineDoc {
+            index: 0,
+            path: "OEBPS/xhtml/05_breakfast.xhtml".into(),
+            xhtml,
+        };
+        let book = BookLines::build(&[doc], &crate::epub::nav::Nav::default());
+        let summaries = section_summaries(&book);
+        assert_eq!(summaries.len(), 1);
+        let summary = &summaries[0];
+
+        assert!(summary.has_yield);
+        assert!(summary.quantity_lines >= 6);
+        assert!(
+            summary.preview.chars().count() <= PREVIEW_MAX_CHARS,
+            "preview exceeded max chars: {}",
+            summary.preview.chars().count()
+        );
+        // Opening narrative text is present.
+        assert!(summary.preview.contains("MORNING CHAPTER"));
+        // Explicit yield window wins over earlier numbered photo captions.
+        assert!(
+            summary.preview.contains("SPICED SCRAMBLED EGGS"),
+            "preview should include first recipe title: {}",
+            summary.preview
+        );
+        assert!(
+            summary.preview.contains("SERVES 4"),
+            "preview should include yield line: {}",
+            summary.preview
+        );
+        assert!(
+            summary.preview.contains("6 large eggs"),
+            "preview should include ingredient lines: {}",
+            summary.preview
+        );
+        assert!(
+            summary.preview.contains("CARDAMOM PORRIDGE"),
+            "preview should list later recipe titles: {}",
+            summary.preview
+        );
+    }
+
+    #[test]
+    fn guard_section_class_promotes_strong_recipe_signals_and_keeps_real_non_recipes() {
+        let chapter_summary = SectionSummary {
+            doc_index: 1,
+            doc_path: "OEBPS/xhtml/10_dinner.xhtml".into(),
+            first_line: 0,
+            line_count: 120,
+            char_count: 20_000,
+            quantity_lines: 30,
+            has_yield: true,
+            headings: vec![],
+            preview: "Opening essay...".into(),
+        };
+        for dropped in [
+            SectionClass::EssayOrTechnique,
+            SectionClass::FrontOrBackMatter,
+            SectionClass::TocOrIndex,
+        ] {
+            assert_eq!(
+                guard_section_class(&chapter_summary, dropped),
+                SectionClass::MultiRecipe
+            );
+        }
+
+        let single_recipe = SectionSummary {
+            doc_index: 2,
+            doc_path: "OEBPS/xhtml/11_sauce.xhtml".into(),
+            first_line: 120,
+            line_count: 15,
+            char_count: 800,
+            quantity_lines: 2,
+            has_yield: true,
+            headings: vec!["Quick Sauce".into()],
+            preview: "Quick Sauce\nMakes 1 cup\n1 cup tomatoes\n1 tbsp olive oil".into(),
+        };
+        assert_eq!(
+            guard_section_class(&single_recipe, SectionClass::EssayOrTechnique),
+            SectionClass::SingleRecipe
+        );
+
+        let pure_essay = SectionSummary {
+            doc_index: 3,
+            doc_path: "OEBPS/xhtml/02_intro.xhtml".into(),
+            first_line: 135,
+            line_count: 20,
+            char_count: 3_000,
+            quantity_lines: 1,
+            has_yield: false,
+            headings: vec!["Introduction".into()],
+            preview: "Thoughts on seasonal cooking.".into(),
+        };
+        assert_eq!(
+            guard_section_class(&pure_essay, SectionClass::EssayOrTechnique),
+            SectionClass::EssayOrTechnique
+        );
+        assert_eq!(
+            guard_section_class(&pure_essay, SectionClass::FrontOrBackMatter),
+            SectionClass::FrontOrBackMatter
+        );
+    }
+
+    #[test]
+    fn chunk_triaged_sections_guards_and_splits_long_misclassified_recipe_chapter() {
+        let mut body = String::from("<p>An opening essay about pantry staples.</p>");
+        for r in 0..8 {
+            body.push_str(&format!(
+                "<h2>Synthetic Dish {r}</h2><p>Serves 4</p>\
+                 <p>2 cups ingredient alpha {r}</p>\
+                 <p>1 tbsp ingredient beta {r}</p>\
+                 <p>1 tsp spice gamma {r}</p>\
+                 <p>1.Cook slowly for 25 minutes until fragrant and tender, stirring occasionally to build depth of flavour for dish {r}.</p>"
+            ));
+        }
+        let docs = [
+            crate::epub::open::SpineDoc {
+                index: 0,
+                path: "OEBPS/xhtml/00_dedication.xhtml".into(),
+                xhtml: "<html><body><p>For everyone who loves to cook.</p></body></html>".into(),
+            },
+            crate::epub::open::SpineDoc {
+                index: 1,
+                path: "OEBPS/xhtml/01_mains.xhtml".into(),
+                xhtml: format!("<html><body>{body}</body></html>"),
+            },
+        ];
+        let book = BookLines::build(&docs, &crate::epub::nav::Nav::default());
+        // Hostile triage marks BOTH docs as EssayOrTechnique.
+        let classifications = [
+            (0, SectionClass::EssayOrTechnique),
+            (1, SectionClass::EssayOrTechnique),
+        ];
+        let chunks = chunk_triaged_sections(
+            &book,
+            &classifications,
+            &crate::chunk::ChunkOptions {
+                budget: 500,
+                slack: 150,
+            },
+        );
+        // Doc 0 (dedication, no recipe signals) stays dropped; doc 1 survives AND splits into multiple chunks.
+        assert!(
+            chunks.len() >= 2,
+            "expected long promoted chapter to split into multiple chunks, got {}",
+            chunks.len()
+        );
+        assert_eq!(chunks[0].start, book.docs[1].first_line);
+        assert_eq!(
+            chunks.last().map(|c| c.end),
+            Some(book.docs[1].first_line + book.docs[1].len)
         );
     }
 }

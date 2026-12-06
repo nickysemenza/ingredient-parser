@@ -347,12 +347,13 @@ impl Book {
                         return None;
                     }
                     let _guard = decision::InFlightGuard::enter(in_flight_ref);
-                    let (class, is_failed) = match decision.classify_section(&summary, cancel).await
-                    {
-                        Ok(c) => (c, false),
-                        Err(TransportError::Cancelled) => return None,
-                        Err(_) => (decision::heuristic_classify_section(&summary), true),
-                    };
+                    let (raw_class, is_failed) =
+                        match decision.classify_section(&summary, cancel).await {
+                            Ok(c) => (c, false),
+                            Err(TransportError::Cancelled) => return None,
+                            Err(_) => (decision::heuristic_classify_section(&summary), true),
+                        };
+                    let class = decision::guard_section_class(&summary, raw_class);
                     Some((pos, summary.doc_index, class, is_failed))
                 })
                 .buffer_unordered(concurrency.max(1));
