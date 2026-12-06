@@ -173,7 +173,19 @@ brand?: string | null,
  * lines, compound lines, unquantified alternatives, and primary branches
  * leave this `None` so JSON output stays compact and non-redundant.
  */
-quantity?: Quantity | null, };
+quantity?: Quantity | null,
+/**
+ * Optional per-item modifier override when an alternative branch states
+ * its own preparation/notes (e.g. `"1 medium yellow onion or 3 leeks,
+ * white and light green parts, thinly sliced"` sets `None` on item 0 so
+ * it inherits the line's top-level `modifier`, and
+ * `Some("white and light green parts, thinly sliced")` on item 1).
+ *
+ * Invariant: `None` means "inherit `Ingredient.modifier`". Single-item
+ * lines, compound lines, unquantified alternatives, and primary branches
+ * leave this `None` so JSON output stays compact and non-redundant.
+ */
+modifier?: string | null, };
 export type ItemsRelation = "single" | "alternate" | "compound";
 export type EdibleState = "as_purchased" | "edible_portion" | "drained" | "cooked";
 export type DensityQualifier = "chopped" | "diced" | "sliced" | "grated" | "shredded" | "melted" | "sifted" | "packed" | "whole" | "halved" | "crushed" | "minced";

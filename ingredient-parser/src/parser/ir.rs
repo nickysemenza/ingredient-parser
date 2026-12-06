@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use crate::canonical::{
-    ItemsRelation, SubRecipeHint, SubRecipeRefMethod, build_items_and_relation,
+    ItemsRelation, SubRecipeHint, SubRecipeRefMethod, build_items_and_relation, build_single_item,
     infer_density_qualifier,
 };
 use crate::parser::{MeasurementMode, MeasurementParser};
@@ -244,6 +244,13 @@ impl ParsedIngredient {
             build_items_and_relation(&self.name, &prep_tokens, modifier.as_deref());
 
         if !self.alternatives.is_empty() {
+            if items_relation == ItemsRelation::Compound {
+                items = vec![build_single_item(
+                    &self.name,
+                    &prep_tokens,
+                    modifier.as_deref(),
+                )];
+            }
             for alt in self.alternatives {
                 let alt_modifier = super::refine::strip_wrapping_parens(alt.modifier_string());
                 let alt_divided = detect_divided(&alt.modifier, alt_modifier.as_deref());
@@ -259,10 +266,20 @@ impl ParsedIngredient {
                 let alt_qty =
                     Quantity::from_equivalents(alt.equivalents, alt_divided, alt_plus_extra);
                 let alt_qty_opt = alt_qty.is_measured().then_some(alt_qty);
-                let (alt_items, _) =
+                let (alt_items, alt_relation) =
                     build_items_and_relation(&alt.name, &alt_prep_tokens, alt_modifier.as_deref());
-                for mut item in alt_items {
+                let branch_items = if alt_relation == ItemsRelation::Compound {
+                    vec![build_single_item(
+                        &alt.name,
+                        &alt_prep_tokens,
+                        alt_modifier.as_deref(),
+                    )]
+                } else {
+                    alt_items
+                };
+                for mut item in branch_items {
                     item.quantity = alt_qty_opt.clone();
+                    item.modifier = alt_modifier.clone();
                     items.push(item);
                 }
             }

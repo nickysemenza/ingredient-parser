@@ -141,6 +141,9 @@ export function ResultSummary({ row }: { row: IngredientRow }) {
                       <span className="text-[11px] text-faint">inherits amount</span>
                     ) : null}
                   </div>
+                  {item.modifier && (
+                    <div className="mt-1 text-[11.5px] text-violet/85">{item.modifier}</div>
+                  )}
                   {(item.form || item.brand || (item.prep && item.prep.length > 0)) && (
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {item.form && <Badge tone="neutral">{item.form}</Badge>}
