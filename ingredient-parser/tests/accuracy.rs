@@ -92,7 +92,12 @@ fn accuracy_corpus() {
 
     assert!(
         regressions.is_empty(),
-        "{} non-xfail corpus row(s) mismatch — see report above",
+        "{} non-xfail corpus row(s) mismatch — see report above.\n\
+         If the parser is right and the label is new, regenerate the row with\n\
+         `cargo run -p food-cli -- ingredient parse \"<line>\" --emit-corpus-row`.\n\
+         If the label is the desired parse, keep it and add `\"xfail\": \"<reason>\"`.\n\
+         Never edit an existing committed label to match new parser output without\n\
+         a `docs/parser-semantics.md` rule that justifies the change.",
         regressions.len()
     );
 }

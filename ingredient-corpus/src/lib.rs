@@ -66,6 +66,24 @@ fn authored_token(v: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// A JSON number that looks hand-rounded (`0.667`, `2.333`) is a different
+/// rational from the fraction it approximates, so it can never match the
+/// parser — and on an `xfail` row it would never promote. Accept terminating
+/// values with at most two decimals, eighths, and full-precision float
+/// spellings (`0.6666666666666666`); reject everything in between.
+fn truncated_decimal(n: f64) -> Option<String> {
+    let text = format!("{n}");
+    let decimals = text.split_once('.').map_or(0, |(_, frac)| frac.len());
+    if decimals <= 2 || decimals >= 15 || (n * 8.0).fract() == 0.0 {
+        return None;
+    }
+    Some(format!(
+        "amount value {text} looks truncated; write an exact fraction string \
+         such as \"2/3\" or \"1 1/2\" (or emit the row with \
+         `food-cli ingredient parse \"<line>\" --emit-corpus-row`)"
+    ))
+}
+
 impl<'de> Deserialize<'de> for AuthoredMeasure {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         // Capture the raw JSON first so the spelling survives, then let
@@ -81,6 +99,13 @@ impl<'de> Deserialize<'de> for AuthoredMeasure {
             .get("upper_value")
             .filter(|v| !v.is_null())
             .and_then(authored_token);
+        for key in ["value", "upper_value"] {
+            if let Some(n) = raw.get(key).and_then(serde_json::Value::as_f64)
+                && let Some(message) = truncated_decimal(n)
+            {
+                return Err(serde::de::Error::custom(message));
+            }
+        }
         let measure = Measure::deserialize(raw).map_err(serde::de::Error::custom)?;
         Ok(AuthoredMeasure {
             measure,
@@ -878,6 +903,14 @@ not valid json
                 );
             }
         }
+        let mut seen = std::collections::HashSet::new();
+        for row in corpus.rows() {
+            assert!(
+                seen.insert(row.input.as_str()),
+                "duplicate corpus input (edit the existing row instead): {}",
+                row.input
+            );
+        }
         assert_eq!(corpus.sections[0], "(ungrouped)");
         assert!(corpus.sections.len() > 30, "section headers not picked up");
         for entry in &corpus.entries {
@@ -898,8 +931,18 @@ not valid json
         let from_number = measures(r#"[{"unit":"cup","value":0.6666666666666666}]"#);
         assert_eq!(from_fraction, from_number);
 
-        let truncated = measures(r#"[{"unit":"cup","value":0.667}]"#);
-        assert_ne!(from_fraction, truncated);
+        for (truncated, accepted) in [
+            ("0.667", false),
+            ("2.333", false),
+            ("0.25", true),
+            ("0.375", true),
+            ("168.75", true),
+        ] {
+            let row = parse(&format!(
+                r#"{{"input":"x","amounts":[{{"unit":"cup","value":1,"upper_value":{truncated}}}]}}"#
+            ));
+            assert_eq!(row.problems().count() == 0, accepted, "{truncated}");
+        }
 
         let quoted_decimal = parse(r#"{"input":"x","amounts":[{"unit":"cup","value":"0.667"}]}"#);
         assert_eq!(

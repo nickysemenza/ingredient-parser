@@ -4,10 +4,11 @@
 text, and measures retain exact rational values and range bounds. The parser does
 not infer a food ontology or expose its private structural representation.
 
-- Preserve ambiguous coordination without inventing a shared food name:
-  `red or white onion` and `canola, vegetable, or melted coconut oil` remain whole
-  names. An explicit quantity alternative such as `garlic or 1 teaspoon garlic
-  powder` retains the alternative in the modifier. Supported preparation
+- Unquantified food alternatives become `alternate` items. A lone qualifier
+  before `or` borrows the following head noun: `red or white onion` is
+  `red onion` / `white onion`, and `canola, vegetable, or melted coconut oil`
+  is three oils. An explicit quantity alternative such as `garlic or 1 teaspoon
+  garlic powder` retains the alternative in the modifier. Supported preparation
   alternatives, such as `grated or finely chopped lemon zest`, still separate
   preparation from the food.
   Mixed size/count alternatives such as `1 small or ½ medium bottle gourd`
