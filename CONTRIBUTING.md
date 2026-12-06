@@ -114,9 +114,9 @@ There are two kinds of rows:
   fails [`tests/accuracy.rs`](ingredient-parser/tests/accuracy.rs). This is a
   per-row ratchet — no committed row can ever silently regress.
 - **Known gaps** (`"xfail": "reason"`): the label is the *desired* parse the
-  parser does not yet produce. A mismatch is reported but tolerated. When the
-  parser improves enough that an `xfail` row passes, the test prints a
-  `PROMOTE` hint so you can remove the `xfail` marker.
+  parser does not yet produce. A mismatch is reported but tolerated. An `xfail`
+  row that passes fails the test (`PROMOTE`): remove the marker, or pin the
+  field that is actually wrong.
 
 ### Adding cases
 

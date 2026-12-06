@@ -774,21 +774,28 @@ mod tests {
         assert_ne!(render_authored(&mixed), render_authored(&plain));
     }
 
-    /// Characterization snapshot over every real corpus row that has amounts.
-    /// It does not assert the spelling is *right* — it asserts it does not
-    /// *change*, which is what makes swapping the corpus-table renderer onto
-    /// `render_authored` provably a no-op.
+    /// Over every real corpus row: one rendered segment per amount, and every
+    /// value the file spells as a string survives verbatim. (This replaced a
+    /// whole-corpus snapshot that broke on every legitimate row append.)
     #[test]
     fn authored_rendering_over_the_real_corpus() {
         let corpus = parse(embedded());
-        // Keyed on the input, not the line number: inserting one corpus row
-        // should not rewrite every line below it.
-        let lines: Vec<String> = corpus
-            .rows()
-            .filter(|r| !r.amounts.is_empty())
-            .map(|r| format!("{}\t{}", r.input, render_authored(&r.amounts)))
-            .collect();
-        insta::assert_snapshot!(lines.join("\n"));
+        for row in corpus.rows().filter(|r| !r.amounts.is_empty()) {
+            let rendered = render_authored(&row.amounts);
+            assert_eq!(
+                rendered.split(", ").count(),
+                row.amounts.len(),
+                "{}: {rendered}",
+                row.input
+            );
+            for token in row.amounts.iter().filter_map(|a| a.value_token.as_deref()) {
+                assert!(
+                    token.parse::<f64>().is_ok() || rendered.contains(token),
+                    "{}: authored {token:?} lost in {rendered:?}",
+                    row.input
+                );
+            }
+        }
     }
 
     fn row(json: &str) -> CorpusRow {

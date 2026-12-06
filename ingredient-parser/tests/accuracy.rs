@@ -8,8 +8,8 @@
 //!   fails this test — this is the regression guard, a per-case ratchet stronger
 //!   than an aggregate threshold (no committed row can ever silently regress).
 //! - **Known gaps** (`"xfail": "reason"`): a mismatch is tolerated and reported.
-//!   When the parser improves enough that an xfail row passes, the test prints a
-//!   `PROMOTE` hint so the `xfail` marker can be removed.
+//!   An xfail row that passes fails the test (`PROMOTE`), so a stale marker or
+//!   a label that cannot see the defect never sits silently.
 //!
 //! The headline metric is `exact matches / total`; it rises as Phase-2 work
 //! closes known gaps. Grow the corpus by appending real lines: if a new line
@@ -90,6 +90,14 @@ fn accuracy_corpus() {
         }
     }
 
+    assert!(
+        promotable.is_empty(),
+        "{} xfail row(s) already pass — see PROMOTE above. Either the parser now\n\
+         handles them (remove `xfail`), or the label does not pin the field that is\n\
+         wrong: name-only rows cannot see an item split, so add `items` /\n\
+         `items_relation`.",
+        promotable.len()
+    );
     assert!(
         regressions.is_empty(),
         "{} non-xfail corpus row(s) mismatch — see report above.\n\
@@ -184,4 +192,35 @@ fn observation_modes_match_across_the_corpus() {
             assert_eq!(observed.trace.is_some(), detail == TraceDetail::Full);
         }
     }
+}
+
+/// A bare size word is never a food. Over every corpus input, no parsed item
+/// may be just a size. Name-only corpus rows cannot see this (the joined
+/// display name is unchanged), so labelers repeatedly accepted the bad split.
+/// `KNOWN` lists current violations; remove an entry once it is fixed.
+#[test]
+fn no_item_is_a_bare_size_word() {
+    const SIZES: &[&str] = &["small", "medium", "large", "extra large", "jumbo"];
+    const KNOWN: &[&str] = &["1 small or ½ medium bottle gourd, peeled and grated"];
+    let mut violations = Vec::new();
+    for row in load() {
+        let ing = from_str(&row.input);
+        if ing
+            .items
+            .iter()
+            .any(|i| SIZES.contains(&i.name.trim().to_lowercase().as_str()))
+        {
+            violations.push(row.input);
+        }
+    }
+    let new: Vec<&String> = violations
+        .iter()
+        .filter(|v| !KNOWN.contains(&v.as_str()))
+        .collect();
+    let fixed: Vec<&&str> = KNOWN
+        .iter()
+        .filter(|k| !violations.iter().any(|v| v == *k))
+        .collect();
+    assert!(new.is_empty(), "items that are only a size word: {new:?}");
+    assert!(fixed.is_empty(), "fixed; remove from KNOWN: {fixed:?}");
 }

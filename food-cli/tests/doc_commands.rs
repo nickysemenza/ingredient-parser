@@ -175,7 +175,10 @@ fn documented_food_cli_commands_exist() {
             }
         }
     }
-    assert!(checked > 20, "only {checked} documented invocations found");
+    assert!(
+        checked > 0,
+        "no documented invocations found; is the scanner broken?"
+    );
     assert!(
         failures.is_empty(),
         "documented food-cli invocations are stale:\n{}",

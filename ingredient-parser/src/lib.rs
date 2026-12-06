@@ -287,7 +287,7 @@ pub enum ReviewReason {
     /// No recognizer or core parse succeeded; the whole line became the name.
     FellBack,
     /// The line contains a digit that produced no measure — a likely missed
-    /// quantity, and the corpus-harvest signal.
+    /// quantity, and the corpus-harvesting signal.
     UnparsedDigit,
 }
 
