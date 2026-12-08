@@ -95,7 +95,8 @@ parser_version: string,
  */
 raw: string,
 /**
- * One or more structured food items (`items.len() >= 1`).
+ * One or more structured food items. Empty only for a table header row
+ * (see [`crate::is_table_header_line`]), which callers should drop.
  */
 items: Array<IngredientItem>,
 /**

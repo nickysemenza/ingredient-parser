@@ -177,6 +177,37 @@ pub fn default_parser() -> &'static IngredientParser {
     &DEFAULT_PARSER
 }
 
+/// The line the parser actually reads: the authored line with extraction
+/// artifacts removed (list bullets, footnote glyphs, doubled parentheses,
+/// trailing baker's-percentage table columns, EPUB-glued mixed fractions) and
+/// whitespace collapsed. [`Ingredient::raw`] stays the authored line; use this
+/// for a cleaned display or storage copy.
+///
+/// ```
+/// use ingredient::normalize_line;
+/// assert_eq!(normalize_line("WATER (850 g) | BAKER’S %: 85%"), "WATER (850 g)");
+/// assert_eq!(normalize_line("212 g/11/2 cups Kamut flour"), "212 g/1 1/2 cups Kamut flour");
+/// assert_eq!(normalize_line("1 pound 90/10 ground beef"), "1 pound 90/10 ground beef");
+/// ```
+pub fn normalize_line(input: &str) -> String {
+    parser::normalize::normalize_input(input).into_owned()
+}
+
+/// Whether a line is a rendered cookbook table header row
+/// (`FLOUR | BAKER’S % | WEIGHT`, `Ingredient | Weight (g) | Baker’s %`) rather
+/// than an ingredient. [`from_str`] parses such a line to an [`Ingredient`]
+/// with no items.
+///
+/// ```
+/// use ingredient::{from_str, is_table_header_line};
+/// assert!(is_table_header_line("FLOUR | BAKER’S % | WEIGHT"));
+/// assert!(!is_table_header_line("Flour (500 g | 4 cups)"));
+/// assert!(from_str("BAKER’S % | WEIGHT").items.is_empty());
+/// ```
+pub fn is_table_header_line(input: &str) -> bool {
+    parser::normalize::is_table_header_line(&parser::normalize::normalize_input(input))
+}
+
 /// Decompose a line into final-field spans over the authored source, using the
 /// shared default parser. See [`IngredientParser::decompose`].
 ///

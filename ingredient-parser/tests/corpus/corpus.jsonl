@@ -660,3 +660,24 @@
 {"input": "2 tbsp butter or 3 tbsp olive oil", "name": "butter or olive oil", "items": ["butter", "olive oil"], "items_relation": "alternate", "amounts": [{"unit": "tbsp", "value": 2}]}
 {"input": "2 tbsp loose Assam or Darjeeling tea, or 3 English breakfast teabags", "name": "loose Assam tea or Darjeeling tea or English breakfast teabags", "items": ["loose Assam tea", "Darjeeling tea", "English breakfast teabags"], "items_relation": "alternate", "amounts": [{"unit": "tbsp", "value": 2}]}
 {"input": "1/2 cup walnuts, pecans, or almonds", "name": "walnuts or pecans or almonds", "items": ["walnuts", "pecans", "almonds"], "items_relation": "alternate", "amounts": [{"unit": "cup", "value": 0.5}]}
+// --- cookbook extraction artifacts: EPUB-glued mixed fractions (1<sup>1</sup>/<sub>2</sub> → 11/2) ---
+{"input": "212 g/11/2 cups Kamut flour", "name": "Kamut flour", "amounts": [{"unit": "g", "value": 212}, {"unit": "cup", "value": 1.5}]}
+{"input": "272 g/21/3 cups whole-grain barley flour", "name": "whole-grain barley flour", "amounts": [{"unit": "g", "value": 272}, {"unit": "cup", "value": "2 1/3"}]}
+{"input": "255 g/22/3 cups walnuts, toasted and finely chopped", "name": "walnuts", "amounts": [{"unit": "g", "value": 255}, {"unit": "cup", "value": "2 2/3"}], "modifier": "toasted and finely chopped"}
+{"input": "300 ml/11/3 cups water", "name": "water", "amounts": [{"unit": "ml", "value": 300}, {"unit": "cup", "value": "1 1/3"}]}
+{"input": "680 g/43/4 cups whole-grain Kamut flour", "name": "whole-grain Kamut flour", "amounts": [{"unit": "g", "value": 680}, {"unit": "cup", "value": 4.75}]}
+{"input": "21/4 t baking powder", "name": "baking powder", "amounts": [{"unit": "tsp", "value": 2.25}]}
+{"input": "11/4 t baking powder", "name": "baking powder", "amounts": [{"unit": "tsp", "value": 1.25}]}
+{"input": "13/4 t fine sea salt", "name": "fine sea salt", "amounts": [{"unit": "tsp", "value": 1.75}]}
+{"input": "11/2 t minced fresh thyme leaves", "name": "thyme leaves", "amounts": [{"unit": "tsp", "value": 1.5}], "modifier": "minced, fresh"}
+{"input": "37 g/2 T plus 11/2 t Same-Day Poolish (page 58)", "name": "Same-Day Poolish", "amounts": [{"unit": "g", "value": 37}, {"unit": "tsp", "value": 7.5}]}
+{"input": "226 g/13/4 cups plus 2 T raw pistachios", "name": "raw pistachios", "amounts": [{"unit": "g", "value": 226}, {"unit": "tsp", "value": 90}]}
+{"input": "454 g/22/3 cups chopped bittersweet chocolate (70%), preferably Valrhona", "name": "bittersweet chocolate", "amounts": [{"unit": "g", "value": 454}, {"unit": "cup", "value": "2 2/3"}], "modifier": "chopped, 70%, preferably Valrhona"}
+// --- cookbook extraction artifacts: rendered baker's-% table columns ---
+{"input": "WATER (850 g) | BAKER’S %: 85%", "name": "WATER", "amounts": [{"unit": "g", "value": 850}]}
+{"input": "FINE SEA SALT (25 g) | BAKER’S %: 2.5%", "name": "FINE SEA SALT", "amounts": [{"unit": "g", "value": 25}]}
+{"input": "LEAVEN (500 g) | 50%", "name": "LEAVEN", "amounts": [{"unit": "g", "value": 500}]}
+{"input": "Yeast (2 g) | 0.2%", "name": "Yeast", "amounts": [{"unit": "g", "value": 2}]}
+{"input": "Overnight poolish (see page 58) (250 g) | 25%", "name": "Overnight poolish", "amounts": [{"unit": "g", "value": 250}]}
+{"input": "Whole-grain Kamut flour | BAKER’S %: 60%", "name": "Whole-grain Kamut flour"}
+{"input": "Kefir Butter (see page 245) or unsalted butter (160 g) | 45%", "name": "Kefir Butter or unsalted butter", "items": ["Kefir Butter","unsalted butter"], "items_relation": "alternate", "amounts": [{"unit": "g", "value": 160}]}

@@ -1,13 +1,17 @@
 //! Text-artifact normalization with occurrence-level source mappings.
 //!
 //! Only typography and extraction artifacts belong here: whitespace, list
-//! bullets, footnote glyphs and doubled parenthetical wrappers. Optionality,
+//! bullets, footnote glyphs, doubled parenthetical wrappers, rendered
+//! baker's-percentage table columns, and EPUB-glued mixed fractions. Optionality,
 //! references, quantity qualifiers and other ingredient meaning are resolved
 //! from source-bearing parser structure.
 
 use std::borrow::Cow;
 
 use crate::parser::token::matching_close_paren;
+
+mod extraction;
+pub(crate) use extraction::is_table_header_line;
 
 /// A circled-number glyph (①②③ …) used as a footnote/technique-note marker in
 /// some cookbooks (e.g. Claire Saffitz's *Dessert Person*). They're not part of
@@ -106,6 +110,18 @@ fn doubled_paren_edits(input: &str) -> Vec<Edit> {
     edits
 }
 
+/// Drop trailing pipe-delimited percentage columns a rendered cookbook table
+/// appends ("WATER (850 g) | BAKER’S %: 85%" → "WATER (850 g)").
+fn strip_bakers_percent_columns(input: &str) -> Cow<'_, str> {
+    rewrite_text(RewriteId::BakersPercentColumns, input)
+}
+
+/// Separate a whole number glued onto a fraction by flattened EPUB
+/// superscript markup ("11/2 cups" → "1 1/2 cups").
+fn unglue_mixed_fractions(input: &str) -> Cow<'_, str> {
+    rewrite_text(RewriteId::GluedMixedFractions, input)
+}
+
 type Rewrite = fn(&str) -> Cow<'_, str>;
 
 crate::define_stage_pipeline! {
@@ -127,7 +143,16 @@ crate::define_stage_pipeline! {
         "strip_trailing_footnote_markers",
         strip_trailing_footnote_markers
     ),
-
+    (
+        BakersPercentColumns,
+        "strip_bakers_percent_columns",
+        strip_bakers_percent_columns
+    ),
+    (
+        GluedMixedFractions,
+        "unglue_mixed_fractions",
+        unglue_mixed_fractions
+    ),
 }
 
 /// Apply one rewrite to the accumulator, preserving its owned-ness: a borrowed
@@ -153,7 +178,7 @@ fn apply_rewrite<'a>(acc: Cow<'a, str>, rewrite: &RewriteEntry) -> Cow<'a, str> 
 
 /// Run all pre-parse rewrites on a raw ingredient line, then collapse any
 /// trailing/doubled whitespace a rewrite may have left behind.
-pub(super) fn normalize_input(input: &str) -> Cow<'_, str> {
+pub(crate) fn normalize_input(input: &str) -> Cow<'_, str> {
     let mut normalized = Cow::Borrowed(input);
     for rewrite in REWRITES {
         normalized = apply_rewrite(normalized, rewrite);
@@ -234,6 +259,8 @@ fn rewrite_edits(id: RewriteId, input: &str) -> Vec<Edit> {
             deletions(&TRAILING_MARK, input)
         }
         RewriteId::CollapseDoubledParens => doubled_paren_edits(input),
+        RewriteId::BakersPercentColumns => extraction::bakers_percent_column_edits(input),
+        RewriteId::GluedMixedFractions => extraction::glued_fraction_edits(input),
     }
 }
 

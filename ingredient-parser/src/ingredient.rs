@@ -23,7 +23,9 @@ fn default_parser_version() -> String {
 ///
 /// * `parser_version` - Semver version of the parser that produced this result ([`PARSER_VERSION`])
 /// * `raw` - Preserved raw source line
-/// * `items` - One or more parsed food items (`items.len() >= 1`), each with
+/// * `items` - One or more parsed food items (`items.len() >= 1`, except an
+///   empty list for a cookbook table header row such as
+///   `FLOUR | BAKER’S % | WEIGHT`, which names no food), each with
 ///   surface `name`, normalized `canonical_name`, nutrition-bearing `form`,
 ///   prep-only `prep`, `edible_state`, optional `brand`, and optional per-item
 ///   `quantity` override (`None` inherits the line's top-level `quantity`)
@@ -59,7 +61,8 @@ pub struct Ingredient {
     /// Original raw input line as provided to the parser.
     #[serde(default)]
     pub raw: String,
-    /// One or more structured food items (`items.len() >= 1`).
+    /// One or more structured food items. Empty only for a table header row
+    /// (see [`crate::is_table_header_line`]), which callers should drop.
     pub items: Vec<IngredientItem>,
     /// Relationship among `items` (`single`, `alternate`, or `compound`).
     #[serde(default)]
