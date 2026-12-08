@@ -56,6 +56,7 @@ pub fn assemble(
         collect_outside(lowered, &mut ignored, &mut chapter_headings, &mut captions);
         for (index, item) in lowered.items.iter().enumerate() {
             let mut item = item.clone();
+            drop_table_header_ingredients(&mut item);
             if item.kind == Kind::Recipe && strip_variation_label(&item.title) != item.title.trim()
             {
                 // The book's own marker outranks the model's kind.
@@ -510,6 +511,17 @@ fn split_group_heading(book: &BookLines, item: &ChunkItem) -> Option<(ChunkItem,
     Some((section, recipe))
 }
 
+/// A rendered table header row (`FLOUR | BAKER’S % | WEIGHT`) stays in the
+/// chunk so the model reads the table's columns, but it names no food: when
+/// the model files it under ingredients, it is dropped.
+fn drop_table_header_ingredients(item: &mut ChunkItem) {
+    for section in &mut item.sections {
+        section
+            .ingredients
+            .retain(|t| !ingredient::is_table_header_line(&t.text));
+    }
+}
+
 /// Every ingredient line is a sentence.
 fn ingredients_are_prose(item: &ChunkItem) -> bool {
     item.ingredient_count() > 0
@@ -884,5 +896,58 @@ mod tests {
     #[case("Heat the grill to high.", "Heat the grill to high.")]
     fn step_numbers_strip_without_corrupting_decimals(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(strip_step_number(input), expected);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn table_header_rows_are_not_ingredients() {
+        use crate::chunk::{Boundary, Chunk};
+        use crate::epub::open::SpineDoc;
+        use serde_json::json;
+
+        let doc = SpineDoc {
+            index: 0,
+            path: "c.xhtml".into(),
+            xhtml: "<html><body><p>Country Loaf</p><table>\
+                <tr><td>FLOUR</td><td>BAKER\u{2019}S %</td><td>WEIGHT</td></tr>\
+                <tr><td>WATER</td><td>85</td><td>850 g</td></tr>\
+                <tr><td>ADDITIONS</td><td>BAKER\u{2019}S %</td><td>WEIGHT</td></tr>\
+                <tr><td>FINE SEA SALT</td><td>2.5</td><td>25 g</td></tr>\
+                </table><p>Mix and bake.</p></body></html>"
+                .into(),
+        };
+        let book = BookLines::build(&[doc], &Nav::default());
+        let texts: Vec<&str> = (0..book.len()).map(|i| book.text(i)).collect();
+        assert_eq!(
+            texts,
+            [
+                "Country Loaf",
+                "FLOUR | BAKER\u{2019}S % | WEIGHT",
+                "WATER (850 g) | BAKER\u{2019}S %: 85%",
+                "ADDITIONS | BAKER\u{2019}S % | WEIGHT",
+                "FINE SEA SALT (25 g) | BAKER\u{2019}S %: 2.5%",
+                "Mix and bake.",
+            ]
+        );
+        let chunk = Chunk {
+            id: "k000".into(),
+            index: 0,
+            start: 0,
+            end: book.len(),
+            chars: 0,
+            title_hint: None,
+            boundary: Boundary::Start,
+        };
+        let payload =
+            json!({"items":[{"title":[0],"sections":[{"ingredients":[1,2,3,4],"steps":[5]}]}]});
+        let lowered = crate::contract::lower(&chunk, &book, payload).unwrap();
+        let mut item = lowered.items[0].clone();
+        drop_table_header_ingredients(&mut item);
+        let kept: Vec<usize> = item.sections[0]
+            .ingredients
+            .iter()
+            .map(|t| t.line)
+            .collect();
+        assert_eq!(kept, [2, 4]);
     }
 }

@@ -228,6 +228,22 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                     if skip_depth > 0 {
                         continue;
                     }
+                    if name == "sup" && element.is_some_and(is_fraction_numerator) {
+                        // `1<sup>1</sup>/<sub>2</sub>` is a mixed number:
+                        // keep the whole apart from the numerator (`1 1/2`).
+                        let active = if table_depth == 0 || in_caption {
+                            Some(&mut buf)
+                        } else if in_cell {
+                            row_cells.last_mut().map(|(cell, _)| cell)
+                        } else {
+                            None
+                        };
+                        if let Some(text) = active
+                            && text.ends_with(|c: char| c.is_ascii_digit())
+                        {
+                            text.push(' ');
+                        }
+                    }
                     if is_figure(e) {
                         if figure_depth == 0 {
                             figure_start = buf.len();
@@ -940,6 +956,26 @@ fn is_footnote_marker(element: ElementRef<'_>) -> bool {
             let text = element.text().collect::<String>();
             !text.trim().is_empty() && text.trim().chars().all(|c| c.is_ascii_digit())
         }
+}
+
+/// A `<sup>` holding the numerator of a typeset fraction: digits, then a
+/// slash (inside it or right after) or a `<sub>` denominator, as in
+/// `1<sup>1</sup>/<sub>2</sub>`.
+fn is_fraction_numerator(element: ElementRef<'_>) -> bool {
+    const SLASHES: [char; 2] = ['/', '\u{2044}'];
+    let text = element.text().collect::<String>();
+    let digits = text.trim_end_matches(SLASHES);
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    if digits.len() < text.len() {
+        return true;
+    }
+    match element.next_sibling().map(|n| n.value()) {
+        Some(Node::Text(t)) => t.starts_with(SLASHES),
+        Some(Node::Element(e)) => e.name() == "sub",
+        _ => false,
+    }
 }
 
 /// Tags that introduce a line break: every block-level element plus `<br>`.
@@ -1675,6 +1711,35 @@ mod tests {
         "1 teaspoon seeds, roasted and crushed\n1 Roast in a dry pan."
     )]
     #[case::superscript_not_reference("<p>2<sup>3</sup> cups</p>", "23 cups")]
+    // A typeset mixed number keeps its whole apart from the numerator.
+    #[case::mixed_fraction_after_metric(
+        "<p>212 g/1<sup>1</sup>/<sub>2</sub> cups Kamut flour</p>",
+        "212 g/1 1/2 cups Kamut flour"
+    )]
+    #[case::mixed_fraction_line_start(
+        "<p>2<sup>1</sup>/<sub>4</sub> t baking powder</p>",
+        "2 1/4 t baking powder"
+    )]
+    #[case::mixed_fraction_in_table_cell(
+        "<table><tr><td>Water</td><td>1<sup>1</sup>/<sub>3</sub> cups water</td></tr></table>",
+        "Water (1 1/3 cups water)"
+    )]
+    #[case::mixed_fraction_slash_inside_sup(
+        "<p>1<sup>1\u{2044}</sup><sub>3</sub> cups water</p>",
+        "1 1\u{2044}3 cups water"
+    )]
+    #[case::mixed_fraction_sub_denominator("<p>1<sup>1</sup><sub>2</sub> cups</p>", "1 12 cups")]
+    #[case::bare_fraction("<p><sup>1</sup>/<sub>2</sub> cup sugar</p>", "1/2 cup sugar")]
+    #[case::spaced_mixed_fraction("<p>1 <sup>1</sup>/<sub>2</sub> cups</p>", "1 1/2 cups")]
+    // Footnote markers are still dropped.
+    #[case::footnote_after_word("<p>flour<a href='#n1'><sup>1</sup></a></p>", "flour")]
+    #[case::footnote_after_digit(
+        "<p>2 cups flour 2<a href='#n2'><sup>2</sup></a>/3</p>",
+        "2 cups flour 2/3"
+    )]
+    // Unlinked superscripts that are not fraction numerators are untouched.
+    #[case::unlinked_superscript_after_word("<p>flour<sup>1</sup></p>", "flour1")]
+    #[case::bracket_superscript("<p>word<sup>[2]</sup></p>", "word[2]")]
     #[case::inline("<p>1 cup <b>all-purpose</b> flour</p>", "1 cup all-purpose flour")]
     #[case::small_runs(
         "<p class=\"sub-head-fp\">P<small>OLENTA</small> <i>with</i> F<small>RESH</small> C<small>ORN</small></p>",

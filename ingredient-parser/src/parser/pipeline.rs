@@ -77,6 +77,18 @@ impl IngredientParser {
     /// Returns the parsed ingredient and `true` if it came from the name-only
     /// fallback (no recognizer or core parse succeeded).
     fn parse_normalized_ingredient_inner(&self, input: &str) -> (Ingredient, bool, Ownership) {
+        if super::normalize::is_table_header_line(input) {
+            // A rendered table header row names columns, not food: no items.
+            return (
+                table_header_ingredient(),
+                false,
+                Ownership {
+                    spans: Vec::new(),
+                    unresolved_quantity: false,
+                    has_alternative_modifier: false,
+                },
+            );
+        }
         // First try the whole-line special-form recognizers (first match wins),
         // then fall back to the general core parse, then to a name-only ingredient.
         if let Some(mut parsed) = self.parse_shape(input) {
@@ -238,6 +250,15 @@ fn spans_from_labels(
         });
     }
     spans
+}
+
+/// The parse of a table header row (`FLOUR | BAKER’S % | WEIGHT`): no items
+/// and no quantity, so callers drop the line.
+fn table_header_ingredient() -> Ingredient {
+    Ingredient {
+        items: Vec::new(),
+        ..fallback_ingredient("")
+    }
 }
 
 /// A name-only ingredient for a line the grammar could not parse.
