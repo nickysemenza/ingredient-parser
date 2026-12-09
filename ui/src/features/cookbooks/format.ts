@@ -184,7 +184,7 @@ export function orderChunks(chunks: ChunkReport[]): ChunkReport[] {
 const number = (value: number) =>
   Number.isInteger(value) ? String(value) : String(Number(value.toFixed(3)));
 const measureValue = (measure: Measure) =>
-  measure.upper_value === null || measure.upper_value === undefined
+  measure.upper_value === undefined
     ? number(measure.value)
     : `${number(measure.value)}–${number(measure.upper_value)}`;
 /** One parsed amount, with its range when the line carried one. */

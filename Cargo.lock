@@ -824,7 +824,6 @@ dependencies = [
  "futures",
  "ingredient",
  "insta",
- "jiff 1.1.0",
  "js-sys",
  "llm_models_spider",
  "maud",
@@ -855,6 +854,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "web-time",
  "zip",
 ]
 
@@ -2646,12 +2646,10 @@ dependencies = [
  "jiff-core 1.1.0",
  "jiff-static 1.1.0",
  "jiff-tzdb-platform 1.0.0",
- "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "wasm-bindgen",
  "windows-link",
 ]
 

@@ -16,6 +16,7 @@ use crate::model::{BookLayout, ImageRef, PageImage};
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct PageImageRef {
     /// Host-supplied image identifier or asset path (e.g. `"page-12-img-0.jpg"`).
     pub path: String,
@@ -44,6 +45,7 @@ impl PageImageRef {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct PageInput {
     /// 1-based page number (as printed or PDF page index).
     pub page_number: u32,
@@ -62,6 +64,7 @@ pub struct PageInput {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct BookMetadataInput {
     /// Caller's label (file name or display title).
     pub label: String,

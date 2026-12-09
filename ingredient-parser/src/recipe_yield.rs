@@ -11,7 +11,77 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::parser::{MeasurementMode, MeasurementParser};
-use crate::unit::{MeasureKind, Unit, singular};
+use crate::unit::{Measure, MeasureKind, Unit, convert_with_fallback, make_graph, singular};
+
+/// The unit of one complete run of a recipe: the node every declared yield
+/// maps onto in [`yield_mappings`], and the unit [`yield_ratio`] answers in.
+///
+/// It is distinct from [`Unit::Batch`] because a recipe can declare its yield
+/// in batches (`"Makes 2 batches"`), in which case one batch is half a run.
+/// The spelling is two words so no parsed amount can produce it.
+pub const FULL_RECIPE_UNIT: &str = "full recipe";
+
+/// Conversion mappings that tie a recipe's declared yields to
+/// [`FULL_RECIPE_UNIT`]: `(yield, 1 full recipe)` for each yield with a
+/// positive, finite value, plus `(1 batch, 1 full recipe)` unless a yield is
+/// itself in batches, so `"1 batch"` / `"½ recipe"` always denominates.
+///
+/// Feed these into a graph alongside per-run mappings (the run's cost, weight,
+/// or nutrients, keyed on `1 full recipe`) to convert a parent recipe's amount
+/// of a sub-recipe through its yield. [`yield_ratio`] is the yield-only case.
+pub fn yield_mappings(yields: &[Measure]) -> Vec<(Measure, Measure)> {
+    let full_recipe = Measure::new(FULL_RECIPE_UNIT, 1.0);
+    let usable = yields
+        .iter()
+        .filter(|measure| measure.value().is_finite() && measure.value() > 0.0);
+    let mut mappings: Vec<(Measure, Measure)> = usable
+        .map(|measure| (measure.clone(), full_recipe.clone()))
+        .collect();
+    if !mappings
+        .iter()
+        .any(|(measure, _)| measure.unit().normalize() == Unit::Batch)
+    {
+        mappings.push((Measure::new("batch", 1.0), full_recipe));
+    }
+    mappings
+}
+
+/// How many complete runs of a recipe `amounts` represent, given the recipe's
+/// equivalent declared `yields` (`"8 servings"`, `"1.5 kg"`, `"2 batches"`).
+///
+/// Built-in unit conversion does the rest: `300 g` of a `1.5 kg` yield is 0.2,
+/// `1 quart` of an `8 cup` yield is 0.5, `2 servings` of `8 servings` is 0.25,
+/// and a written `"1 batch"` or `"½ recipe"` is a fraction of one run even with
+/// no declared yield. Ranges propagate in either position. The amounts are
+/// tried canonical-first ([`convert_with_fallback`]), and the answer is
+/// [`FULL_RECIPE_UNIT`]s, or `None` when no amount reaches a yield or the result
+/// is not positive and finite.
+///
+/// ```
+/// use ingredient::unit::Measure;
+/// use ingredient::yield_ratio;
+///
+/// let ratio = |yields: &[Measure], amount: Measure| {
+///     yield_ratio(yields, &[amount]).map(|runs| runs.value())
+/// };
+/// assert_eq!(ratio(&[Measure::new("kg", 1.5)], Measure::new("g", 300.0)), Some(0.2));
+/// assert_eq!(
+///     ratio(&[Measure::new("servings", 8.0), Measure::new("kg", 1.0)], Measure::new("g", 250.0)),
+///     Some(0.25),
+/// );
+/// assert_eq!(ratio(&[Measure::new("batches", 2.0)], Measure::new("batch", 1.0)), Some(0.5));
+/// assert_eq!(ratio(&[], Measure::new("recipe", 0.5)), Some(0.5));
+/// assert_eq!(ratio(&[Measure::new("cup", 4.0)], Measure::new("ladle", 1.0)), None);
+/// ```
+pub fn yield_ratio(yields: &[Measure], amounts: &[Measure]) -> Option<Measure> {
+    let graph = make_graph(&yield_mappings(yields));
+    convert_with_fallback(
+        amounts,
+        &graph,
+        MeasureKind::Other(FULL_RECIPE_UNIT.to_string()),
+    )
+    .filter(|runs| runs.value().is_finite() && runs.value() > 0.0)
+}
 
 /// Semantic category of a [`YieldAmount`] unit.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
@@ -468,6 +538,75 @@ fn to_serving_u32(v: f64) -> Option<u32> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn runs(yields: &[Measure], amounts: &[Measure]) -> Option<(f64, Option<f64>)> {
+        yield_ratio(yields, amounts).map(|m| (m.value(), m.upper_value()))
+    }
+
+    #[test]
+    fn yield_ratio_scales_through_unit_conversion() {
+        let cup = |v| Measure::new("cup", v);
+        assert_eq!(runs(&[cup(4.0)], &[cup(2.0)]), Some((0.5, None)));
+        assert_eq!(
+            runs(&[cup(8.0)], &[Measure::new("quart", 1.0)]),
+            Some((0.5, None))
+        );
+        assert_eq!(
+            runs(
+                &[Measure::new("servings", 8.0)],
+                &[Measure::new("serving", 2.0)]
+            ),
+            Some((0.25, None))
+        );
+        // A ranged yield makes a ranged answer, and so does a ranged amount.
+        assert_eq!(
+            runs(
+                &[Measure::with_range("servings", 4.0, 8.0)],
+                &[Measure::new("serving", 2.0)]
+            ),
+            Some((0.25, Some(0.5)))
+        );
+        assert_eq!(
+            runs(&[cup(4.0)], &[Measure::with_range("cup", 1.0, 2.0)]),
+            Some((0.25, Some(0.5)))
+        );
+    }
+
+    #[test]
+    fn yield_ratio_batches_and_unusable_yields() {
+        // No usable yield: a batch amount still denominates; anything else cannot.
+        for unusable in [
+            vec![],
+            vec![Measure::new("cup", 0.0)],
+            vec![Measure::new("cup", f64::NAN)],
+        ] {
+            assert_eq!(
+                runs(&unusable, &[Measure::new("batch", 2.0)]),
+                Some((2.0, None))
+            );
+            assert_eq!(runs(&unusable, &[Measure::new("cup", 2.0)]), None);
+        }
+        // A declared batch yield replaces the implicit 1 batch = 1 run.
+        assert_eq!(
+            runs(
+                &[Measure::new("batches", 2.0)],
+                &[Measure::new("batch", 1.0)]
+            ),
+            Some((0.5, None))
+        );
+        assert_eq!(
+            runs(
+                &[Measure::new("servings", 8.0)],
+                &[Measure::new("g", 200.0)]
+            ),
+            None
+        );
+        assert_eq!(
+            runs(&[Measure::new("cup", 4.0)], &[Measure::new("batch", 0.0)]),
+            None
+        );
+        assert_eq!(yield_mappings(&[]).len(), 1);
+    }
 
     #[test]
     fn makes_12_pancakes_preserves_singular_count_noun() {

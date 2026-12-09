@@ -18,6 +18,7 @@ where
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 #[serde(default)]
 pub struct Usage {
     #[serde(deserialize_with = "deserialize_null_default")]

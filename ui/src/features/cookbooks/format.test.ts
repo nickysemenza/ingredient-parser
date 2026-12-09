@@ -109,8 +109,8 @@ describe("money and duration", () => {
         kind: "measured",
         value: {
           equivalents: [
-            { terms: [{ measure: { unit: "cup", value: 1.5, upper_value: null } }] },
-            { terms: [{ measure: { unit: "g", value: 360, upper_value: null } }] },
+            { terms: [{ measure: { unit: "cup", value: 1.5 } }] },
+            { terms: [{ measure: { unit: "g", value: 360 } }] },
           ],
         },
       }),
@@ -133,8 +133,8 @@ describe("money and duration", () => {
             {
               terms: [
                 {
-                  measure: { unit: "can", value: 2, upper_value: null },
-                  per_unit: { unit: "oz", value: 14.5, upper_value: null },
+                  measure: { unit: "can", value: 2 },
+                  per_unit: { unit: "oz", value: 14.5 },
                 },
               ],
             },
@@ -150,8 +150,8 @@ describe("money and duration", () => {
           equivalents: [
             {
               terms: [
-                { measure: { unit: "cup", value: 1, upper_value: null } },
-                { measure: { unit: "tbsp", value: 2, upper_value: null } },
+                { measure: { unit: "cup", value: 1 } },
+                { measure: { unit: "tbsp", value: 2 } },
               ],
             },
           ],

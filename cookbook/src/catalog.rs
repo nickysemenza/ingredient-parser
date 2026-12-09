@@ -260,7 +260,7 @@ async fn read_window<E: ModelExecutor, C: ChunkCache>(
                             contract: CONTRACT.into(),
                             response: response.clone(),
                             usage: result.usage,
-                            recorded_at: jiff::Timestamp::now().to_string(),
+                            recorded_at: crate::clock::Timestamp::now().to_string(),
                         },
                     );
                 }
@@ -380,7 +380,7 @@ async fn build_in<E: ModelExecutor, C: ChunkCache>(
             &path,
             dir.join(format!(
                 "{key}-{}.json",
-                jiff::Timestamp::now().as_microsecond()
+                crate::clock::Timestamp::now().as_microsecond()
             )),
         )
         .map_err(|e| e.to_string())?;
@@ -395,7 +395,7 @@ async fn build_in<E: ModelExecutor, C: ChunkCache>(
         auditor: options.auditor.clone(),
         status: "building".into(),
         error: None,
-        updated_at: jiff::Timestamp::now().to_string(),
+        updated_at: crate::clock::Timestamp::now().to_string(),
         windows: vec![],
         entries: vec![],
         concerns: vec![],
@@ -425,7 +425,7 @@ async fn build_in<E: ModelExecutor, C: ChunkCache>(
             let record =
                 read_window(book, range, &options.reader, None, executor, cache, cancel).await?;
             catalog.windows.push(record);
-            catalog.updated_at = jiff::Timestamp::now().to_string();
+            catalog.updated_at = crate::clock::Timestamp::now().to_string();
             write(&path, &catalog)?;
         }
         reconcile(&mut catalog, book);
@@ -508,7 +508,7 @@ async fn build_in<E: ModelExecutor, C: ChunkCache>(
                 audit.usage.add(&window.usage);
                 audit.wall_ms += window.wall_ms;
                 catalog.windows[idx] = audit;
-                catalog.updated_at = jiff::Timestamp::now().to_string();
+                catalog.updated_at = crate::clock::Timestamp::now().to_string();
                 write(&path, &catalog)?;
             }
             reconcile(&mut catalog, book);
@@ -516,7 +516,7 @@ async fn build_in<E: ModelExecutor, C: ChunkCache>(
         Ok::<(), String>(())
     }
     .await;
-    catalog.updated_at = jiff::Timestamp::now().to_string();
+    catalog.updated_at = crate::clock::Timestamp::now().to_string();
     if let Err(e) = outcome {
         catalog.status = "failed".into();
         catalog.error = Some(e.clone());

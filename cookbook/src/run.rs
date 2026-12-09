@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::clock::Timestamp;
 use futures::{FutureExt, StreamExt, stream};
-use jiff::Timestamp;
 
 use crate::cache::{CachedCall, ChunkCache};
 use crate::chunk::Chunk;

@@ -23,7 +23,7 @@ export function RichText({ chunks, className }: { chunks: RichChunk[]; className
           <Tip
             key={i}
             label={chunk.amounts
-              .map((m) => `${formatValue(m.value)}${m.upper_value !== null ? `–${formatValue(m.upper_value)}` : ""} ${m.unit}`)
+              .map((m) => `${formatValue(m.value)}${m.upper_value !== undefined ? `–${formatValue(m.upper_value)}` : ""} ${m.unit}`)
               .join(" · ")}
           >
             <span data-kind="measure" className="rounded-sm bg-amount/12 px-0.5 font-medium text-amount tabular-nums">

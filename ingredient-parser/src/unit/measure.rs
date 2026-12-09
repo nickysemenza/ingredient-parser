@@ -146,13 +146,16 @@ pub struct Measure {
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
     #[cfg_attr(feature = "wasm", tsify(type = "number"))]
     value: Rational64,
+    // Omitted when absent, so a point measure is `{unit, value}` (the shape
+    // downstream amount types use); `null` still deserializes as absent.
     #[serde(
         default,
+        skip_serializing_if = "Option::is_none",
         serialize_with = "serialize_rational_opt",
         deserialize_with = "deserialize_rational_opt"
     )]
-    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
-    #[cfg_attr(feature = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(feature = "typescript", ts(as = "Option<f64>", optional))]
+    #[cfg_attr(feature = "wasm", tsify(type = "number", optional))]
     upper_value: Option<Rational64>,
 }
 
@@ -863,13 +866,15 @@ impl fmt::Display for Measure {
             };
         }
         // `Unit::Whole` is the parser-internal sentinel for a bare count ("2 eggs"); it
-        // renders as just the quantity. Serialization still emits "whole" via `to_str()`.
+        // renders as just the quantity, as does an empty `Unit::Other("")`.
+        // Serialization still emits "whole" via `to_str()`.
         // The suffix must come from the DENORMALIZED measure: `denormalize` can remap
         // the unit (48 tsp -> 1 cup, 7200 s -> 2 hours), and value/unit must agree.
-        let suffix = if *measure.unit() == Unit::Whole {
+        let unit = measure.unit_as_string();
+        let suffix = if *measure.unit() == Unit::Whole || unit.is_empty() {
             String::new()
         } else {
-            format!(" {}", measure.unit_as_string())
+            format!(" {unit}")
         };
         if let Some(u) = measure.upper_value() {
             if u != 0.0 {
@@ -1250,6 +1255,19 @@ mod tests {
         assert_eq!(deserialized.upper_value(), upper);
     }
 
+    /// A point measure omits `upper_value`; a range carries it.
+    #[test]
+    fn test_measure_serializes_upper_value_only_for_ranges() {
+        assert_eq!(
+            serde_json::to_string(&Measure::new("cup", 2.0)).unwrap(),
+            r#"{"unit":"cup","value":2.0}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Measure::with_range("cup", 1.0, 2.0)).unwrap(),
+            r#"{"unit":"cup","value":1.0,"upper_value":2.0}"#
+        );
+    }
+
     #[test]
     fn test_measure_deserialization_unknown_unit() {
         let json = r#"{"unit":"weird_unit","value":1.0,"upper_value":null}"#;
@@ -1268,6 +1286,8 @@ mod tests {
     // `Unit::Whole` renders bare (no " whole") — it's the parser-internal bare-count
     // sentinel. Serialization still emits "whole" (see core.rs `to_str` / `unit_as_string`).
     #[case::whole_unit("whole", 3.0, None, "3")]
+    #[case::empty_unit("", 3.0, None, "3")]
+    #[case::empty_unit_range("", 1.0, Some(2.0), "1 - 2")]
     #[case::whole_single("whole", 1.0, None, "1")]
     #[case::whole_range("whole", 2.0, Some(4.0), "2 - 4")]
     #[case::zero_upper_bound("cup", 1.0, Some(0.0), "1 cup")]
@@ -1562,6 +1582,6 @@ mod typescript_tests {
         let decl = Measure::decl(&ts_rs::Config::default());
         assert!(decl.contains("unit: string"), "{decl}");
         assert!(decl.contains("value: number"), "{decl}");
-        assert!(decl.contains("upper_value: number | null"), "{decl}");
+        assert!(decl.contains("upper_value?: number,"), "{decl}");
     }
 }

@@ -230,7 +230,7 @@ pub async fn classify_with_executor<T: ModelExecutor, C: ChunkCache>(
                             contract: CLASSIFY_CONTRACT.to_string(),
                             response: r.clone(),
                             usage: Usage::default(),
-                            recorded_at: jiff::Timestamp::now().to_string(),
+                            recorded_at: crate::clock::Timestamp::now().to_string(),
                         },
                     );
                 }

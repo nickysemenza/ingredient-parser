@@ -201,7 +201,7 @@ impl Unit {
     }
 }
 
-static UNIT_MAPPINGS: &[(&str, Unit)] = &[
+pub(super) static UNIT_MAPPINGS: &[(&str, Unit)] = &[
     ("mg", Unit::Milligram),
     ("milligram", Unit::Milligram),
     ("g", Unit::Gram),

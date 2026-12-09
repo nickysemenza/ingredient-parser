@@ -331,9 +331,9 @@ pub fn retry_after_secs(response: &HttpResponse) -> Option<u64> {
     if let Ok(secs) = value.parse::<u64>() {
         return Some(secs);
     }
-    let at = jiff::fmt::rfc2822::parse(value).ok()?;
-    let now = jiff::Timestamp::now();
-    Some(at.timestamp().duration_since(now).as_secs().max(0) as u64)
+    let at = crate::clock::Timestamp::parse_http_date(value)?;
+    let wait_ms = at.as_millisecond() - crate::clock::Timestamp::now().as_millisecond();
+    Some((wait_ms / 1000).max(0) as u64)
 }
 
 /// Decode a response for `route`.
@@ -766,14 +766,11 @@ mod tests {
 
     #[test]
     fn retry_after_accepts_http_dates() {
-        let future = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(90);
+        let now = crate::clock::Timestamp::now();
+        let future = crate::clock::Timestamp::from_millisecond(now.as_millisecond() + 90_000);
         let r = HttpResponse {
             status: 503,
-            headers: vec![(
-                "Retry-After".into(),
-                jiff::fmt::rfc2822::to_string(&future.to_zoned_datetime(jiff::tz::TimeZone::UTC))
-                    .unwrap(),
-            )],
+            headers: vec![("Retry-After".into(), future.http_date())],
             body: String::new(),
         };
         let secs = retry_after_secs(&r).unwrap();

@@ -29,6 +29,7 @@ pub type ProgressSink<'a> = &'a mut dyn FnMut(Progress);
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct Extraction {
     pub cookbook: Cookbook,
     pub report: RunReport,
@@ -39,6 +40,7 @@ pub struct Extraction {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 #[serde(default)]
 pub struct ExtractOptions {
     /// The caller's label for the book (shown in reports and gateway metadata).
@@ -90,6 +92,7 @@ impl Default for ExtractOptions {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct Estimate {
     pub chunks: usize,
     pub lines: usize,
@@ -154,6 +157,7 @@ pub struct Eta {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct Progress {
     pub phase: Phase,
     /// Chunks settled (extracted, cached, or failed).
@@ -431,6 +435,7 @@ pub struct RunReport {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct BookOutline {
     pub source: BookSource,
     pub cover: Option<crate::model::ImageRef>,

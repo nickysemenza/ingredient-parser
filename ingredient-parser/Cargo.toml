@@ -21,7 +21,11 @@ exclude = ["/tests"]
 
 [features]
 default = []
-bench = ["dep:criterion"]
+bench = ["dep:criterion", "regex-perf"]
+# The `regex` crate's faster engines (lazy DFA, one-pass, backtracker, literal
+# prefilters). Off by default because they add ~250 kB to a wasm build; native
+# hosts turn it on. Without it parsing is ~12% slower and results are identical.
+regex-perf = ["regex/perf"]
 # Opt-in TypeScript declarations for the public data types (`Ingredient`,
 # `Measure`, `IngredientUsage`, `Confidence`). Neither feature changes runtime
 # behavior or the JSON shape; they only add derives so downstream crates can
@@ -36,8 +40,9 @@ tracing.workspace = true
 petgraph = "0.8.0"
 nom-language = "0.1.0"
 # Patterns use only `\s`/`\d`/`\b` and `(?i)`. The other Unicode tables (script,
-# age, gencat, segment) add ~230 kB to downstream WASM builds.
-regex = { version = "1.10", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+# age, gencat, segment) add ~230 kB to downstream WASM builds. The perf engines
+# are behind `regex-perf`.
+regex = { version = "1.10", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 num-rational = { version = "0.4", default-features = false }
 num-traits = "0.2"
 thiserror.workspace = true

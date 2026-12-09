@@ -12,6 +12,24 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+- `parse_quantity` / `IngredientParser::parse_quantity`: the strict inverse of
+  `util::format_quantity_ascii`, reading a bare number, fraction, mixed number,
+  vulgar fraction, number word or range (and rejecting units or trailing text)
+  through the shared default parser.
+- `unit::known_aliases_for_kinds`: every spelling (with round-tripping plurals)
+  the amount grammar reads as a unit of the given kinds, longest first, derived
+  from the unit table.
+- `Unit::is_retail_container` and `Unit::is_multipack_inner_unit`, backed by the
+  parser's container vocabulary.
+- `MeasureConversions::implicit_bridges`: the minimal edges joining stored
+  mappings that built-in conversions already connect, for graph drawings.
+- `unit::usda_portion_unit` (drops clarifying parentheticals, canonicalizes
+  density-qualified portions) and `unit::usda_serving_size_unit` (FDC serving
+  codes such as `GRM`, `MLT`).
+- `yield_ratio`, `yield_mappings` and `FULL_RECIPE_UNIT`: scale an amount of a
+  sub-recipe through one or more equivalent declared yields, `Unit::Batch`
+  amounts and ranges included.
+- `regex-perf` feature: the `regex` crate's faster engines, now opt-in.
 - `Ingredient::parse_notes`, a non-failing `ParseNotes { confidence, fell_back,
   unparsed_digit }` field (with the `Confidence` enum) — surfaces whether a
   line parsed cleanly or quietly fell back to a name-only ingredient.
@@ -37,6 +55,13 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Changed
 
+- `Measure` serializes `upper_value` only for ranges (`{"unit":"cup","value":2}`);
+  the TypeScript declarations say `upper_value?: number`. `null` still
+  deserializes as absent.
+- `Measure`'s `Display` no longer leaves a trailing space for an empty
+  `Unit::Other("")`.
+- The `regex` perf engines are off unless `regex-perf` is enabled, which trims
+  about 250 kB from wasm builds at a ~12% parse-throughput cost.
 - **Unit conversions no longer round their result to a whole number.**
   `convert_measure_with_graph`, `convert_measure_with_graph_explained`, and
   `Measure::convert_measure_via_mappings` now round to 6 significant figures
