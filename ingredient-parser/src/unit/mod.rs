@@ -1,7 +1,7 @@
 pub(crate) mod core;
 pub(crate) use core::is_addon_unit;
-pub use core::singular;
 pub use core::{Unit, is_valid};
+pub use core::{plural, singular};
 
 pub mod kind;
 pub use kind::MeasureKind;

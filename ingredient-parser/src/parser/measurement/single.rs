@@ -337,6 +337,11 @@ fn rich_text_fixed_unit(input: &str) -> Option<(&str, &'static str)> {
         ("° c", "°c"),
         ("°f", "fahrenheit"),
         ("°c", "°c"),
+        // The masculine ordinal `º` stands in for the degree sign on many sites.
+        ("º f", "fahrenheit"),
+        ("º c", "°c"),
+        ("ºf", "fahrenheit"),
+        ("ºc", "°c"),
         ("centimeters", "cm"),
         ("centimetres", "cm"),
         ("millimeters", "mm"),

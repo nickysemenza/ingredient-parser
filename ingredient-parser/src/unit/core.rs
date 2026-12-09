@@ -329,6 +329,76 @@ impl fmt::Display for Unit {
     }
 }
 
+/// Irregular culinary/unit plurals, as `(plural, singular)`. [`strip_plural`]
+/// reads them one way and [`plural`] the other, so the two cannot drift.
+const IRREGULAR_PLURALS: &[(&str, &str)] = &[
+    ("leaves", "leaf"),
+    ("loaves", "loaf"),
+    ("halves", "half"),
+    ("knives", "knife"),
+    ("tomatoes", "tomato"),
+    ("potatoes", "potato"),
+    ("mangoes", "mango"),
+    ("anchovies", "anchovy"),
+    ("berries", "berry"),
+    ("pastries", "pastry"),
+    ("patties", "patty"),
+    ("cherries", "cherry"),
+    ("strawberries", "strawberry"),
+    ("blueberries", "blueberry"),
+    ("raspberries", "raspberry"),
+    ("cranberries", "cranberry"),
+    ("blackberries", "blackberry"),
+    ("boysenberries", "boysenberry"),
+    ("gooseberries", "gooseberry"),
+    ("elderberries", "elderberry"),
+    ("mulberries", "mulberry"),
+    ("chilies", "chili"),
+    ("chillies", "chilli"),
+    ("bellies", "belly"),
+    ("quantities", "quantity"),
+];
+
+/// Nouns whose singular ends in "-ie", so their "-ies" plural drops only the
+/// "s" rather than becoming "-y".
+const IE_NOUNS: &[&str] = &[
+    "cookie",
+    "brownie",
+    "pie",
+    "smoothie",
+    "veggie",
+    "calorie",
+    "hoagie",
+    "tie",
+    "rotisserie",
+    "boulangerie",
+    "patisserie",
+    "eau-de-vie",
+];
+
+/// Words and abbreviations that end in `s` but are not plurals.
+const INVARIANT_S: &[&str] = &[
+    "tbs",
+    "celsius",
+    "celcius",
+    "molasses",
+    "coulis",
+    "hummus",
+    "couscous",
+    "asparagus",
+    "citrus",
+    "series",
+    "species",
+    "oats",
+    "grits",
+    "greens",
+    "nibs",
+    "swiss",
+    "bass",
+    "octopus",
+    "hibiscus",
+];
+
 /// Strip a plural suffix from an already-lowercase (singular or plural) unit
 /// or count-noun word.
 ///
@@ -341,62 +411,15 @@ impl fmt::Display for Unit {
 /// against stripping singular words ending in `-ss`, `-us`, `-is`, or known
 /// invariant abbreviations (`tbs`, `celsius`, `glass`, `hummus`, `molasses`).
 fn strip_plural(s: &str) -> Cow<'_, str> {
-    // Known irregular culinary/unit plurals.
-    let irregular = match s {
-        "leaves" => Some("leaf"),
-        "loaves" => Some("loaf"),
-        "halves" => Some("half"),
-        "knives" => Some("knife"),
-        "tomatoes" => Some("tomato"),
-        "potatoes" => Some("potato"),
-        "mangoes" => Some("mango"),
-        "anchovies" => Some("anchovy"),
-        "berries" => Some("berry"),
-        "pastries" => Some("pastry"),
-        "patties" => Some("patty"),
-        "cherries" => Some("cherry"),
-        "strawberries" => Some("strawberry"),
-        "blueberries" => Some("blueberry"),
-        "raspberries" => Some("raspberry"),
-        "cranberries" => Some("cranberry"),
-        "blackberries" => Some("blackberry"),
-        "boysenberries" => Some("boysenberry"),
-        "gooseberries" => Some("gooseberry"),
-        "elderberries" => Some("elderberry"),
-        "mulberries" => Some("mulberry"),
-        "chilies" => Some("chili"),
-        "chillies" => Some("chilli"),
-        "bellies" => Some("belly"),
-        "quantities" => Some("quantity"),
-        _ => None,
-    };
+    let irregular = IRREGULAR_PLURALS
+        .iter()
+        .find_map(|(many, one)| (*many == s).then_some(*one));
     if let Some(fixed) = irregular {
         return Cow::Borrowed(fixed);
     }
 
     // Known invariant words & abbreviations that end in `s`.
-    if matches!(
-        s,
-        "tbs"
-            | "celsius"
-            | "celcius"
-            | "molasses"
-            | "coulis"
-            | "hummus"
-            | "couscous"
-            | "asparagus"
-            | "citrus"
-            | "series"
-            | "species"
-            | "oats"
-            | "grits"
-            | "greens"
-            | "nibs"
-            | "swiss"
-            | "bass"
-            | "octopus"
-            | "hibiscus"
-    ) {
+    if INVARIANT_S.contains(&s) {
         return Cow::Borrowed(s);
     }
 
@@ -410,6 +433,19 @@ fn strip_plural(s: &str) -> Cow<'_, str> {
             || base.ends_with('z'))
     {
         return Cow::Borrowed(base);
+    }
+
+    // "-ies" is "-y" ("candies" -> "candy", "patties" -> "patty"), except for
+    // nouns whose singular ends in "-ie" ("cookies" -> "cookie").
+    if let Some(stem) = s.strip_suffix("ies")
+        && !stem.is_empty()
+    {
+        let ie = &s[..s.len() - 1];
+        return if IE_NOUNS.contains(&ie) {
+            Cow::Borrowed(ie)
+        } else {
+            Cow::Owned(format!("{stem}y"))
+        };
     }
 
     // Preserve singular nouns ending in "-ss" ("glass", "cress", "watercress"),
@@ -444,9 +480,66 @@ pub fn singular(s: &str) -> Cow<'_, str> {
     }
 }
 
+/// The plural of a singular noun phrase, pluralizing its last word: the
+/// inverse of [`singular`] for the words it knows ("loaf" -> "loaves",
+/// "batch" -> "batches", "berry" -> "berries", "pancake" -> "pancakes").
+/// Words that end in `s` without being plurals ("celsius") stay as they are.
+pub fn plural(s: &str) -> String {
+    let (head, last) = s.rsplit_once(' ').map_or(("", s), |(h, l)| (h, l));
+    let many = if let Some((many, _)) = IRREGULAR_PLURALS.iter().find(|(_, one)| *one == last) {
+        (*many).to_string()
+    } else if INVARIANT_S.contains(&last) || last.is_empty() {
+        last.to_string()
+    } else if ["ch", "sh", "ss", "x", "z"]
+        .iter()
+        .any(|end| last.ends_with(end))
+    {
+        format!("{last}es")
+    } else if let Some(stem) = last.strip_suffix('y')
+        && !stem.ends_with(['a', 'e', 'i', 'o', 'u'])
+        && !stem.is_empty()
+    {
+        format!("{stem}ies")
+    } else {
+        format!("{last}s")
+    };
+    if head.is_empty() {
+        many
+    } else {
+        format!("{head} {many}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_plural_inverts_singular() {
+        for (one, many) in [
+            ("pancake", "pancakes"),
+            ("loaf", "loaves"),
+            ("batch", "batches"),
+            ("berry", "berries"),
+            ("serving", "servings"),
+            ("day", "days"),
+            ("celsius", "celsius"),
+        ] {
+            assert_eq!(plural(one), many);
+        }
+        for many in ["pancakes", "loaves", "batches", "berries", "servings"] {
+            assert_eq!(plural(&singular(many)), many);
+        }
+        for (many, one) in [
+            ("candies", "candy"),
+            ("cookies", "cookie"),
+            ("brownies", "brownie"),
+            ("pies", "pie"),
+        ] {
+            assert_eq!(singular(many), one);
+            assert_eq!(plural(one), many);
+        }
+    }
 
     #[test]
     fn test_singular_plural_suffixes() {

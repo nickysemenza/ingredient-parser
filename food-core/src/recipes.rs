@@ -148,26 +148,29 @@ pub fn view(recipe: &ScrapedRecipe, factor: f64) -> AppResult<RecipeView> {
         category: recipe.category.clone(),
         times: recipe.times.clone(),
         recipe_yield: recipe.recipe_yield.as_ref().map(|y| {
-            if let Some(first) = y.equivalents.first() {
-                let qty = match first.upper_value {
+            // The count scales; the noun is plural when the scaled count (its
+            // upper end) is more than one: "24 pancakes", "½ loaf".
+            let printed = |value: f64, upper: Option<f64>, noun: &str| {
+                let (value, upper) = (value * factor, upper.map(|u| u * factor));
+                let qty = match upper {
                     Some(upper) => format!(
                         "{}-{}",
-                        ingredient::util::format_quantity(first.value * factor),
-                        ingredient::util::format_quantity(upper * factor),
+                        ingredient::util::format_quantity(value),
+                        ingredient::util::format_quantity(upper),
                     ),
-                    None => ingredient::util::format_quantity(first.value * factor),
+                    None => ingredient::util::format_quantity(value),
                 };
-                format!("{qty} {}", first.unit).trim().to_owned()
+                let noun = if upper.unwrap_or(value) > 1.0 {
+                    ingredient::unit::plural(noun)
+                } else {
+                    noun.to_owned()
+                };
+                format!("{qty} {noun}").trim().to_owned()
+            };
+            if let Some(first) = y.equivalents.first() {
+                printed(first.value, first.upper_value, &first.unit)
             } else if let Some(s) = y.servings {
-                let qty = match s.max {
-                    Some(max) => format!(
-                        "{}-{}",
-                        ingredient::util::format_quantity(f64::from(s.min) * factor),
-                        ingredient::util::format_quantity(f64::from(max) * factor),
-                    ),
-                    None => ingredient::util::format_quantity(f64::from(s.min) * factor),
-                };
-                format!("{qty} serving")
+                printed(f64::from(s.min), s.max.map(f64::from), "serving")
             } else {
                 y.raw.clone()
             }
@@ -235,8 +238,8 @@ mod tests {
 
         let scaled = scale(original.source.clone(), 2.0).unwrap();
         assert_eq!(scaled.source, original.source);
-        assert_eq!(original.recipe_yield.as_deref(), Some("4 serving"));
-        assert_eq!(scaled.recipe_yield.as_deref(), Some("8 serving"));
+        assert_eq!(original.recipe_yield.as_deref(), Some("4 servings"));
+        assert_eq!(scaled.recipe_yield.as_deref(), Some("8 servings"));
         let row = &scaled.sections[0].ingredients[0];
         assert_eq!(row.input, first.input);
         assert_eq!(row.segments, first.segments);

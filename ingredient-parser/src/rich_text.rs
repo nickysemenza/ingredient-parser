@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::{
     DEFAULT_PARSER, IngredientParser,
     parser::{MeasurementMode, MeasurementParser},
-    unit::Measure,
+    unit::{Measure, Unit},
 };
 use serde::{Deserialize, Serialize};
 
@@ -236,6 +236,72 @@ fn could_start_prose_measure(slice: &str) -> bool {
     slice.starts_with("up to") || slice.starts_with("at most")
 }
 
+/// Words that put a following number in an oven or pan-heat setting ("bake
+/// at 180C", "heat the oil to 180 C"). Within a few words of the number they
+/// decide that a bare `C` is Celsius rather than the cup abbreviation, which
+/// it stays elsewhere ("reduce to 1 c").
+const HEATING_CUES: &[&str] = &[
+    "oven",
+    "heat",
+    "heated",
+    "preheat",
+    "preheated",
+    "bake",
+    "roast",
+    "broil",
+    "fry",
+    "temperature",
+];
+
+/// Whether the prose just before a number is a heating phrase: the word right
+/// before it is "at", or a heating cue is among the four words before it.
+fn heating_context(before: &str) -> bool {
+    let words: Vec<String> = before
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .rev()
+        .take(4)
+        .map(str::to_lowercase)
+        .collect();
+    words.first().is_some_and(|w| w == "at")
+        || words.iter().any(|w| HEATING_CUES.contains(&w.as_str()))
+}
+
+/// In a heating phrase, a measure written with a bare `C`/`c` ("180C", "180 c")
+/// is a Celsius temperature, not cups.
+fn celsius_for_bare_c(consumed: &str, measures: Vec<Measure>) -> Vec<Measure> {
+    let mut tail = consumed.trim_end().chars().rev();
+    let bare_c = matches!(tail.next(), Some('c' | 'C'))
+        && tail
+            .next()
+            .is_some_and(|c| c.is_ascii_digit() || c.is_whitespace());
+    if !bare_c || !measures.iter().all(|m| *m.unit() == Unit::Cup) {
+        return measures;
+    }
+    measures
+        .iter()
+        .map(|m| Measure::new_with_upper(Unit::Celsius, m.value(), m.upper_value()))
+        .collect()
+}
+
+/// In a heating phrase, a bare number right after "at" or "to" ("Preheat the
+/// oven to 375", "Bake at 425 for 20 minutes") is a temperature with no named
+/// scale, so it stays fixed when the recipe scales; elsewhere ("bake 2 loaves")
+/// it is still a count.
+fn bare_number_degrees(before: &str, measures: Vec<Measure>) -> Vec<Measure> {
+    let after_at_or_to = before
+        .split(|c: char| !c.is_alphabetic())
+        .rfind(|w| !w.is_empty())
+        .is_some_and(|w| w.eq_ignore_ascii_case("at") || w.eq_ignore_ascii_case("to"));
+    if !after_at_or_to || !measures.iter().all(|m| *m.unit() == Unit::Whole) {
+        return measures;
+    }
+    measures
+        .iter()
+        .map(|m| Measure::new_with_upper(Unit::Degree, m.value(), m.upper_value()))
+        .collect()
+}
+
 /// Linearly scan `input`, slicing contiguous plain-text runs in O(n) with zero
 /// per-character `String` allocations.
 fn scan_prose_chunks(units: &HashSet<String>, input: &str) -> Rich {
@@ -253,6 +319,13 @@ fn scan_prose_chunks(units: &HashSet<String>, input: &str) -> Rich {
             if cursor > text_start {
                 chunks.push(Chunk::Text(input[text_start..cursor].to_string()));
             }
+            let consumed = &slice[..slice.len() - rest.len()];
+            let before = &input[..cursor];
+            let measures = if heating_context(before) {
+                bare_number_degrees(before, celsius_for_bare_c(consumed, measures))
+            } else {
+                measures
+            };
             chunks.push(Chunk::Measure(measures));
             cursor = input.len() - rest.len();
             text_start = cursor;
@@ -660,6 +733,9 @@ mod tests {
     #[case::degrees_f("Bake at 365 degrees F.")]
     #[case::degree_sign_f("Bake at 350°F.")]
     #[case::spaced_degree_sign_c("Bake at 180° C.")]
+    #[case::bare_c("Bake at 180C for 20 minutes.")]
+    #[case::spaced_bare_c("Heat the oil to 180 c.")]
+    #[case::ordinal_c("Preheat the oven to 160ºC.")]
     #[case::temperature_range("Bake at 350–375°F.")]
     #[case::centimeters("Cut into 3cm (1¼ inch) cubes.")]
     #[case::dimension_range("Cut into 2–3cm pieces.")]
@@ -684,6 +760,30 @@ mod tests {
                 .all(|measure| measure.scale(2.0) == **measure),
             "scaled a temperature or dimension: {parsed:?}"
         );
+    }
+
+    /// A bare `C` is Celsius only in a heating phrase; elsewhere it is still the
+    /// cup abbreviation.
+    #[rstest]
+    #[case::bake_at("Bake at 180C.", Unit::Celsius)]
+    #[case::cook_at("Cook at 180 C.", Unit::Celsius)]
+    #[case::reduce_to("Simmer until reduced to 1 c.", Unit::Cup)]
+    #[case::add("Add 2 C water.", Unit::Cup)]
+    #[case::oven_to_bare("Preheat the oven to 375.", Unit::Degree)]
+    #[case::bake_at_bare("Bake at 425 until golden.", Unit::Degree)]
+    #[case::bake_count("Bake 2 loaves.", Unit::Other("loaf".into()))]
+    fn test_bare_c_reads_by_context(parser: RichParser, #[case] input: &str, #[case] unit: Unit) {
+        let parsed = parser.parse(input).unwrap();
+        let units: Vec<_> = parsed
+            .iter()
+            .filter_map(|chunk| match chunk {
+                Chunk::Measure(measures) => Some(measures),
+                Chunk::Text(_) | Chunk::Ing(_) => None,
+            })
+            .flatten()
+            .map(|m| m.unit().clone())
+            .collect();
+        assert_eq!(units, vec![unit], "{input}: {parsed:?}");
     }
 
     /// The presentation path scales ingredient quantities in an instruction but

@@ -31,6 +31,7 @@
   "devDependencies": {
     "@playwright/test": "catalog:",
     "@tailwindcss/vite": "catalog:",
+    "@tanstack/oracles": "^0.0.1",
     "@tauri-apps/cli": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
@@ -39,6 +40,7 @@
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "fast-check": "^4.11.0",
     "jsdom": "catalog:",
     "oxlint": "catalog:",
     "tailwindcss": "catalog:",

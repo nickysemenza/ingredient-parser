@@ -866,8 +866,11 @@ impl fmt::Display for Measure {
         // renders as just the quantity. Serialization still emits "whole" via `to_str()`.
         // The suffix must come from the DENORMALIZED measure: `denormalize` can remap
         // the unit (48 tsp -> 1 cup, 7200 s -> 2 hours), and value/unit must agree.
+        // A degree with no named scale prints as the sign it was read from ("375°").
         let suffix = if *measure.unit() == Unit::Whole {
             String::new()
+        } else if *measure.unit() == Unit::Degree {
+            "°".to_string()
         } else {
             format!(" {}", measure.unit_as_string())
         };
