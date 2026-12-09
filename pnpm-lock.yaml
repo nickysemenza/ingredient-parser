@@ -192,6 +192,9 @@ catalogs:
     '@tailwindcss/vite':
       specifier: ^4.3.5
       version: 4.3.5
+    '@tanstack/oracles':
+      specifier: ^0.0.1
+      version: 0.0.1
     '@tanstack/react-virtual':
       specifier: ^3.14.26
       version: 3.14.32
@@ -234,6 +237,9 @@ catalogs:
     cmdk:
       specifier: ^1.1.1
       version: 1.1.1
+    fast-check:
+      specifier: ^4.11.0
+      version: 4.11.0
     jsdom:
       specifier: ^31.0.0
       version: 31.0.1
@@ -315,7 +321,7 @@ importers:
         specifier: 'catalog:'
         version: 4.3.5(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
       '@tanstack/oracles':
-        specifier: ^0.0.1
+        specifier: 'catalog:'
         version: 0.0.1(fast-check@4.11.0)(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)))
       '@tauri-apps/cli':
         specifier: 'catalog:'
@@ -342,7 +348,7 @@ importers:
         specifier: 'catalog:'
         version: 6.3.1(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0))
       fast-check:
-        specifier: ^4.11.0
+        specifier: 'catalog:'
         version: 4.11.0
       jsdom:
         specifier: 'catalog:'

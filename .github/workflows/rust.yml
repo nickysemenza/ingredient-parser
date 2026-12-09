@@ -191,6 +191,8 @@ jobs:
           pnpm build
       - run: pnpm --filter @ingredient-parser/ui lint
       - run: pnpm --filter @ingredient-parser/ui test
+      - name: Oracles (property tests against the WASM build)
+        run: pnpm --filter @ingredient-parser/ui test:oracle
       - run: pnpm --filter @ingredient-parser/ui exec playwright install --with-deps chromium webkit
       - run: cargo run -p food-app --example create_run_fixture -- /tmp/food-app-qa
       - name: E2E (web against WASM, desktop shell against the fixture)

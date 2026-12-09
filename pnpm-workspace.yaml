@@ -6,6 +6,7 @@ catalog:
   "@base-ui/react": ^1.9.0
   "@playwright/test": ^1.65.0
   "@tailwindcss/vite": ^4.3.5
+  "@tanstack/oracles": ^0.0.1
   "@tanstack/react-virtual": ^3.14.26
   "@tauri-apps/api": ^2.12.4
   "@tauri-apps/cli": ^2.12.4
@@ -20,6 +21,7 @@ catalog:
   "@vitejs/plugin-react": ^6.3.0
   clsx: ^2.1.1
   cmdk: ^1.1.1
+  fast-check: ^4.11.0
   jsdom: ^31.0.0
   lucide-react: ^1.71.0
   oxlint: ^1.93.0
