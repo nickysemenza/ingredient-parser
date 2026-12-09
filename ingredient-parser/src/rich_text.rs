@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::{
     DEFAULT_PARSER, IngredientParser,
     parser::{MeasurementMode, MeasurementParser},
-    unit::Measure,
+    unit::{Measure, Unit},
 };
 use serde::{Deserialize, Serialize};
 
@@ -236,6 +236,141 @@ fn could_start_prose_measure(slice: &str) -> bool {
     slice.starts_with("up to") || slice.starts_with("at most")
 }
 
+/// Heating and cooking cues that place a following `at`/`to` target number
+/// in a temperature setting ("bake at 180C", "heating the oil to 180 C",
+/// "cook at 200 C", "preheat oven to 375").
+const HEATING_CUES: &[&str] = &[
+    "oven",
+    "heat",
+    "heated",
+    "heating",
+    "preheat",
+    "preheated",
+    "preheating",
+    "bake",
+    "baked",
+    "baking",
+    "roast",
+    "roasted",
+    "roasting",
+    "broil",
+    "broiled",
+    "broiling",
+    "fry",
+    "fried",
+    "frying",
+    "cook",
+    "cooked",
+    "cooking",
+    "grill",
+    "grilled",
+    "grilling",
+    "smoke",
+    "smoked",
+    "smoking",
+    "warm",
+    "warmed",
+    "warming",
+    "temp",
+    "temperature",
+];
+
+/// Minimum plausible temperature when disambiguating a bare `C`/`c` token from
+/// cups ("bake at 180C" vs "cook until reduced to 1 c").
+const MIN_BARE_CELSIUS: f64 = 50.0;
+
+/// Minimum plausible temperature when interpreting a unitless target number
+/// after `at`/`to` as degrees ("preheat oven to 375" vs "reduce heat to 5").
+const MIN_BARE_DEGREE: f64 = 100.0;
+
+/// Clause-local prose immediately preceding a measure, resetting at sentence
+/// and clause punctuation so an earlier step cannot bleed across boundaries
+/// ("Remove from the heat. Add 2 c water.").
+fn clause_before(before: &str) -> &str {
+    match before.rfind(['.', ';', '!', '?', '\n']) {
+        Some(idx) => &before[idx + 1..],
+        None => before,
+    }
+}
+
+/// Whether `before` ends with a heating target phrase: within the same clause,
+/// the number is introduced by `at` or `to` (allowing an optional `about` or
+/// `around` right before the number), and a heating cue appears in the five
+/// words before that preposition.
+fn heating_target_context(before: &str) -> bool {
+    let clause = clause_before(before);
+    let mut words = clause
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .rev();
+
+    let Some(last) = words.next() else {
+        return false;
+    };
+    let prep = if last.eq_ignore_ascii_case("about") || last.eq_ignore_ascii_case("around") {
+        let Some(prev) = words.next() else {
+            return false;
+        };
+        prev
+    } else {
+        last
+    };
+    if !(prep.eq_ignore_ascii_case("at") || prep.eq_ignore_ascii_case("to")) {
+        return false;
+    }
+
+    words
+        .take(5)
+        .any(|w| HEATING_CUES.iter().any(|cue| w.eq_ignore_ascii_case(cue)))
+}
+
+/// True when `consumed` contains a bare `c`/`C` unit token (such as `"180C"`,
+/// `"180 c"`, `"180-200C"`, or `"180C / 350F"`), excluding spelled-out words
+/// like `"180 cups"`.
+fn has_bare_c_token(consumed: &str) -> bool {
+    let bytes = consumed.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if !matches!(b, b'c' | b'C') {
+            continue;
+        }
+        let next_is_alpha = consumed[i + 1..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphabetic);
+        if next_is_alpha {
+            continue;
+        }
+        let preceded_by_digit = consumed[..i]
+            .trim_end()
+            .bytes()
+            .last()
+            .is_some_and(|prev| prev.is_ascii_digit());
+        if preceded_by_digit {
+            return true;
+        }
+    }
+    false
+}
+
+/// Reclassify a plausible heating target written with a bare `C`/`c`
+/// (`"180C"`, `"180 c"`) from cups to Celsius, or a plausible unitless target
+/// number (`"Preheat the oven to 375"`) from `Whole` to `Degree`.
+fn reclassify_heating_measures(consumed: &str, measures: Vec<Measure>) -> Vec<Measure> {
+    let bare_c = has_bare_c_token(consumed);
+    measures
+        .into_iter()
+        .map(|m| {
+            if bare_c && *m.unit() == Unit::Cup && m.value() >= MIN_BARE_CELSIUS {
+                Measure::new_with_upper(Unit::Celsius, m.value(), m.upper_value())
+            } else if *m.unit() == Unit::Whole && m.value() >= MIN_BARE_DEGREE {
+                Measure::new_with_upper(Unit::Degree, m.value(), m.upper_value())
+            } else {
+                m
+            }
+        })
+        .collect()
+}
+
 /// Linearly scan `input`, slicing contiguous plain-text runs in O(n) with zero
 /// per-character `String` allocations.
 fn scan_prose_chunks(units: &HashSet<String>, input: &str) -> Rich {
@@ -253,6 +388,13 @@ fn scan_prose_chunks(units: &HashSet<String>, input: &str) -> Rich {
             if cursor > text_start {
                 chunks.push(Chunk::Text(input[text_start..cursor].to_string()));
             }
+            let consumed = &slice[..slice.len() - rest.len()];
+            let before = &input[..cursor];
+            let measures = if heating_target_context(before) {
+                reclassify_heating_measures(consumed, measures)
+            } else {
+                measures
+            };
             chunks.push(Chunk::Measure(measures));
             cursor = input.len() - rest.len();
             text_start = cursor;
@@ -660,6 +802,12 @@ mod tests {
     #[case::degrees_f("Bake at 365 degrees F.")]
     #[case::degree_sign_f("Bake at 350°F.")]
     #[case::spaced_degree_sign_c("Bake at 180° C.")]
+    #[case::bare_c("Bake at 180C for 20 minutes.")]
+    #[case::spaced_bare_c("Heat the oil to 180 c.")]
+    #[case::participle_bare_c("Heating the oil to 180C.")]
+    #[case::ordinal_c("Preheat the oven to 160ºC.")]
+    #[case::ordinal_bare("Roast at 180º until tender.")]
+    #[case::bare_oven_number("Preheat the oven to 375.")]
     #[case::temperature_range("Bake at 350–375°F.")]
     #[case::centimeters("Cut into 3cm (1¼ inch) cubes.")]
     #[case::dimension_range("Cut into 2–3cm pieces.")]
@@ -684,6 +832,46 @@ mod tests {
                 .all(|measure| measure.scale(2.0) == **measure),
             "scaled a temperature or dimension: {parsed:?}"
         );
+    }
+
+    /// Bare `C` becomes Celsius and bare unitless numbers become `Degree` only
+    /// inside a clause-local heating target (`at`/`to` + heating cue + plausible
+    /// temperature floor). Cup amounts and small counts stay scalable.
+    #[rstest]
+    #[case::bake_at("Bake at 180C.", Unit::Celsius)]
+    #[case::cook_at("Cook at 180 C.", Unit::Celsius)]
+    #[case::grill_about("Grill at about 200 C.", Unit::Celsius)]
+    #[case::heating_participle("Heating the oil to 180C.", Unit::Celsius)]
+    #[case::warm_temp("Warm milk to 60C.", Unit::Celsius)]
+    #[case::ordinal_bare("Roast at 180º.", Unit::Degree)]
+    #[case::oven_to_bare("Preheat the oven to 375.", Unit::Degree)]
+    #[case::bake_at_bare("Bake at 425 until golden.", Unit::Degree)]
+    #[case::heat_cup_milk("Heat 1 c milk.", Unit::Cup)]
+    #[case::fry_cup_oil("Fry in 2 c oil.", Unit::Cup)]
+    #[case::roast_cup_stock("Roast with 1 c stock.", Unit::Cup)]
+    #[case::cross_sentence_heat("Remove from the heat. Add 2 c water.", Unit::Cup)]
+    #[case::cook_reduced_cup("Cook until reduced to 1 c.", Unit::Cup)]
+    #[case::simmer_reduced_cup("Simmer until reduced to 1 c.", Unit::Cup)]
+    #[case::add_cups("Add 2 C water.", Unit::Cup)]
+    #[case::reduce_heat_fraction("Reduce heat to 1/2.", Unit::Whole)]
+    #[case::oven_rack_number("Move oven rack to 2.", Unit::Whole)]
+    #[case::bake_count("Bake 2 loaves.", Unit::Other("loaf".into()))]
+    fn test_temperature_disambiguation_by_context(
+        parser: RichParser,
+        #[case] input: &str,
+        #[case] unit: Unit,
+    ) {
+        let parsed = parser.parse(input).unwrap();
+        let units: Vec<_> = parsed
+            .iter()
+            .filter_map(|chunk| match chunk {
+                Chunk::Measure(measures) => Some(measures),
+                Chunk::Text(_) | Chunk::Ing(_) => None,
+            })
+            .flatten()
+            .map(|m| m.unit().clone())
+            .collect();
+        assert_eq!(units, vec![unit], "{input}: {parsed:?}");
     }
 
     /// The presentation path scales ingredient quantities in an instruction but

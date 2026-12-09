@@ -89,3 +89,14 @@
 // v2 European decimal commas, expanded units, and context-neutral bare degrees.
 {"input":"Add 1,5 kg potatoes and 2 dl stock.","ingredients":["potato"],"chunks":[{"text":"Add "},{"measure":[{"unit":"kg","value":1.5}]},{"text":" "},{"ing":"potatoes"},{"text":" and "},{"measure":[{"unit":"dl","value":2.0}]},{"text":" stock."}]}
 {"input":"Roast at 180° until tender.","chunks":[{"text":"Roast at "},{"measure":[{"unit":"degree","value":180.0}]},{"text":" until tender."}]}
+// Context-gated bare Celsius, masculine ordinal º, bare oven degrees, and cup/count guards.
+{"input":"Bake at 180C for 20 minutes.","chunks":[{"text":"Bake at "},{"measure":[{"unit":"celsius","value":180.0}]},{"text":" for "},{"measure":[{"unit":"minute","value":20.0}]},{"text":"."}]}
+{"input":"Heating the oil to 180 c.","chunks":[{"text":"Heating the oil to "},{"measure":[{"unit":"celsius","value":180.0}]},{"text":"."}]}
+{"input":"Cook at 180 C.","chunks":[{"text":"Cook at "},{"measure":[{"unit":"celsius","value":180.0}]},{"text":"."}]}
+{"input":"Preheat the oven to 160ºC.","chunks":[{"text":"Preheat the oven to "},{"measure":[{"unit":"celsius","value":160.0}]},{"text":"."}]}
+{"input":"Roast at 180º until tender.","chunks":[{"text":"Roast at "},{"measure":[{"unit":"degree","value":180.0}]},{"text":" until tender."}]}
+{"input":"Preheat the oven to 375.","chunks":[{"text":"Preheat the oven to "},{"measure":[{"unit":"degree","value":375.0}]},{"text":"."}]}
+{"input":"Heat 1 c milk.","ingredients":["milk"],"chunks":[{"text":"Heat "},{"measure":[{"unit":"cup","value":1.0}]},{"text":" "},{"ing":"milk"},{"text":"."}]}
+{"input":"Fry in 2 c oil.","ingredients":["oil"],"chunks":[{"text":"Fry in "},{"measure":[{"unit":"cup","value":2.0}]},{"text":" "},{"ing":"oil"},{"text":"."}]}
+{"input":"Remove from the heat. Add 2 c water.","ingredients":["water"],"chunks":[{"text":"Remove from the heat. Add "},{"measure":[{"unit":"cup","value":2.0}]},{"text":" "},{"ing":"water"},{"text":"."}]}
+{"input":"Reduce heat to 1/2 and simmer.","chunks":[{"text":"Reduce heat to "},{"measure":[{"unit":"whole","value":0.5}]},{"text":" and simmer."}]}

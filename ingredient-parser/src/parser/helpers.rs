@@ -177,7 +177,7 @@ pub(crate) fn decimal_comma_number(input: &str) -> Res<&str, f64> {
 /// Returns the consumed slice directly via `recognize`, avoiding the per-token
 /// `Vec<&str>` + `join` allocation this used to do on every unit parse.
 pub(crate) fn parse_unit_text(input: &str) -> Res<&str, &str> {
-    recognize(many0(alt((alpha1, tag("°"), tag("\""))))).parse(input)
+    recognize(many0(alt((alpha1, tag("°"), tag("º"), tag("\""))))).parse(input)
 }
 
 /// Match a spelled-out number word, requiring a trailing word boundary

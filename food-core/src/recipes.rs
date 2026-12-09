@@ -148,26 +148,31 @@ pub fn view(recipe: &ScrapedRecipe, factor: f64) -> AppResult<RecipeView> {
         category: recipe.category.clone(),
         times: recipe.times.clone(),
         recipe_yield: recipe.recipe_yield.as_ref().map(|y| {
-            if let Some(first) = y.equivalents.first() {
-                let qty = match first.upper_value {
+            // The count scales; the noun shares `Measure::unit_as_string()` so
+            // count nouns pluralize above 1 ("24 pancakes", "4 servings",
+            // "½ loaf") while unit abbreviations ("500 g", "250 ml", "16 oz")
+            // stay invariant.
+            let printed = |value: f64, upper: Option<f64>, noun: &str| {
+                let (value, upper) = (value * factor, upper.map(|u| u * factor));
+                let qty = match upper {
                     Some(upper) => format!(
                         "{}-{}",
-                        ingredient::util::format_quantity(first.value * factor),
-                        ingredient::util::format_quantity(upper * factor),
+                        ingredient::util::format_quantity(value),
+                        ingredient::util::format_quantity(upper),
                     ),
-                    None => ingredient::util::format_quantity(first.value * factor),
+                    None => ingredient::util::format_quantity(value),
                 };
-                format!("{qty} {}", first.unit).trim().to_owned()
+                let unit = if noun.trim().is_empty() {
+                    String::new()
+                } else {
+                    Measure::new(noun, upper.unwrap_or(value)).unit_as_string()
+                };
+                format!("{qty} {unit}").trim().to_owned()
+            };
+            if let Some(first) = y.equivalents.first() {
+                printed(first.value, first.upper_value, &first.unit)
             } else if let Some(s) = y.servings {
-                let qty = match s.max {
-                    Some(max) => format!(
-                        "{}-{}",
-                        ingredient::util::format_quantity(f64::from(s.min) * factor),
-                        ingredient::util::format_quantity(f64::from(max) * factor),
-                    ),
-                    None => ingredient::util::format_quantity(f64::from(s.min) * factor),
-                };
-                format!("{qty} serving")
+                printed(f64::from(s.min), s.max.map(f64::from), "serving")
             } else {
                 y.raw.clone()
             }
@@ -235,8 +240,8 @@ mod tests {
 
         let scaled = scale(original.source.clone(), 2.0).unwrap();
         assert_eq!(scaled.source, original.source);
-        assert_eq!(original.recipe_yield.as_deref(), Some("4 serving"));
-        assert_eq!(scaled.recipe_yield.as_deref(), Some("8 serving"));
+        assert_eq!(original.recipe_yield.as_deref(), Some("4 servings"));
+        assert_eq!(scaled.recipe_yield.as_deref(), Some("8 servings"));
         let row = &scaled.sections[0].ingredients[0];
         assert_eq!(row.input, first.input);
         assert_eq!(row.segments, first.segments);
@@ -288,5 +293,31 @@ mod tests {
             })
             .collect();
         assert_eq!(measures, vec!["½ cup", "236 g"]);
+    }
+
+    #[test]
+    fn yield_pluralizes_count_nouns_without_corrupting_unit_abbreviations() {
+        for (raw_yield, factor, expected) in [
+            ("Makes 12 pancakes", 2.0, "24 pancakes"),
+            ("1 loaf", 0.5, "½ loaf"),
+            ("1 loaf", 2.0, "2 loaves"),
+            ("Makes 1 candy", 2.0, "2 candies"),
+            ("Makes 500 g", 1.0, "500 g"),
+            ("Makes 500 g", 2.0, "1000 g"),
+            ("Makes 250 ml", 2.0, "500 ml"),
+            ("Makes 16 oz", 2.0, "32 oz"),
+            ("Makes 2 cups", 2.0, "4 cups"),
+        ] {
+            let html = format!(
+                r#"<script type="application/ld+json">{{"name":"Test","recipeYield":"{raw_yield}","recipeIngredient":["1 cup flour"],"recipeInstructions":[]}}</script>"#
+            );
+            let base = from_html(&html, "https://example.com/y").unwrap();
+            let scaled = scale(base.source, factor).unwrap();
+            assert_eq!(
+                scaled.recipe_yield.as_deref(),
+                Some(expected),
+                "yield {raw_yield:?} x {factor}"
+            );
+        }
     }
 }

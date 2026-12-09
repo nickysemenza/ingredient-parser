@@ -60,7 +60,7 @@ default-features = false
 features = ["alloc"]
 
 [dev-dependencies]
-proptest = "1.5"
+proptest.workspace = true
 rstest.workspace = true
 insta = "1"
 ingredient-corpus.workspace = true

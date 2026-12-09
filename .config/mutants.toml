@@ -1,0 +1,21 @@
+# Mutation testing configuration for `cargo-mutants` (https://mutants.rs).
+# Run locally with `cargo mutants` or `cargo mutants --in-diff <patch>` or via
+# the manual/weekly `.github/workflows/mutants.yml` workflow.
+
+timeout_multiplier = 3.0
+minimum_test_timeout = 30
+test_tool = "nextest"
+
+# Focus default runs on the recipe-scaling, rich-text, and unit-formatting paths.
+examine_globs = [
+    "food-core/src/recipes.rs",
+    "ingredient-parser/src/rich_text.rs",
+    "ingredient-parser/src/unit/core.rs",
+    "ingredient-parser/src/unit/measure.rs",
+    "ingredient-parser/src/parser/measurement/single.rs",
+]
+
+# Skip formatting-only/debug helpers that aren't behavioral contracts.
+exclude_re = [
+    "impl .*Debug for",
+]

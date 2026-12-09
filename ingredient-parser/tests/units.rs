@@ -477,6 +477,10 @@ fn test_graph_creation_and_printing() {
 
 #[test]
 fn test_measure_custom_unit_singularized() {
-    let m = Measure::new("packets", 2.0);
-    assert_eq!(m.unit_as_string(), "packet");
+    let two = Measure::new("packets", 2.0);
+    assert_eq!(two.unit().to_str(), "packet");
+    assert_eq!(two.unit_as_string(), "packets");
+    let one = Measure::new("packets", 1.0);
+    assert_eq!(one.unit().to_str(), "packet");
+    assert_eq!(one.unit_as_string(), "packet");
 }

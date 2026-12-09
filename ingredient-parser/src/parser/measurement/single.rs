@@ -337,6 +337,11 @@ fn rich_text_fixed_unit(input: &str) -> Option<(&str, &'static str)> {
         ("° c", "°c"),
         ("°f", "fahrenheit"),
         ("°c", "°c"),
+        // The masculine ordinal `º` stands in for the degree sign on many sites.
+        ("º f", "fahrenheit"),
+        ("º c", "°c"),
+        ("ºf", "fahrenheit"),
+        ("ºc", "°c"),
         ("centimeters", "cm"),
         ("centimetres", "cm"),
         ("millimeters", "mm"),
@@ -583,7 +588,7 @@ mod tests {
     /// Before a normal unit it is left in place for the name ("1 small can").
     #[rstest]
     #[case::small_handful("1 small handful basil", 1.0, "handful")]
-    #[case::large_pinch("2 large pinch salt", 2.0, "pinch")]
+    #[case::large_pinch("2 large pinch salt", 2.0, "pinches")]
     // Size-qualifiable containers: the size word qualifies the bunch/head, so it is
     // discarded and the unit is consumed ("large bunch" -> bunch, "small head" -> head).
     #[case::large_bunch("1 large bunch kale", 1.0, "bunch")]
@@ -764,6 +769,6 @@ mod tests {
         let (remaining, measure) = result.unwrap();
         assert_eq!(remaining, " CHASHU");
         assert_eq!(measure.value(), 4.0);
-        assert_eq!(measure.unit_as_string(), "slice");
+        assert_eq!(measure.unit_as_string(), "slices");
     }
 }
