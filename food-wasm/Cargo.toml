@@ -20,7 +20,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 food-core.workspace = true
 # `RunSummary` for run files the user opens; no native default.
-cookbook = { path = "../cookbook", default-features = false, features = ["browser"] }
+cookbook = { path = "../cookbook", default-features = false }
 serde_json.workspace = true
 wasm-bindgen.workspace = true
 console_error_panic_hook = "0.1.7"

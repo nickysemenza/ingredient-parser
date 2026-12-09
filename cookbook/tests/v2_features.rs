@@ -415,9 +415,13 @@ async fn triage_sections_runs_concurrently_preserves_order_and_emits_progress() 
     let cancel = CancelToken::new();
     let mut events: Vec<Progress> = Vec::new();
     let classes = book
-        .triage_sections_with_progress(&decision, 4, jiff::Timestamp::now(), &cancel, &mut |p| {
-            events.push(p)
-        })
+        .triage_sections_with_progress(
+            &decision,
+            4,
+            cookbook::Timestamp::now(),
+            &cancel,
+            &mut |p| events.push(p),
+        )
         .await;
 
     let max_in_flight = decision.max_in_flight.load(Ordering::SeqCst);
@@ -565,7 +569,7 @@ async fn filter_chapter_images_runs_concurrently_preserves_order_and_emits_progr
         &mut chapters,
         &decision,
         3,
-        jiff::Timestamp::now(),
+        cookbook::Timestamp::now(),
         2,
         0.15,
         &cancel,
@@ -615,7 +619,7 @@ async fn filter_chapter_images_cancel_stops_pending_work_and_keeps_unclassified_
         &mut chapters,
         &decision,
         3,
-        jiff::Timestamp::now(),
+        cookbook::Timestamp::now(),
         2,
         0.15,
         &cancel,

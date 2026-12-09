@@ -492,7 +492,7 @@ impl LibraryReport {
         totals.mean_recall =
             (!recalls.is_empty()).then(|| recalls.iter().sum::<f32>() / recalls.len() as f32);
         LibraryReport {
-            generated_at: jiff::Timestamp::now().to_string(),
+            generated_at: crate::clock::Timestamp::now().to_string(),
             library_dir: library_dir.map(|p| p.to_string_lossy().into_owned()),
             totals,
             rows,

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct Cookbook {
     /// The model contract version that produced this tree (`CONTRACT_VERSION`).
     pub contract: String,
@@ -48,6 +49,7 @@ impl Cookbook {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 #[serde(rename_all = "snake_case")]
 pub enum BookLayout {
     #[default]
@@ -61,6 +63,7 @@ pub enum BookLayout {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct PageImage {
     /// 0-based spine index (or 1-based page number for page-stream inputs).
     pub page_index: usize,
@@ -339,6 +342,7 @@ pub struct Edge {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct ImageRef {
     /// Archive-relative path (resolved against the referencing document).
     pub path: String,

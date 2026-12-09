@@ -409,6 +409,129 @@ impl MeasureConversions {
         components
     }
 
+    /// The minimal edges that join stored mappings the engine already treats
+    /// as connected, for drawing a unit-mapping graph.
+    ///
+    /// `edges` names each mapping this module was built from by the unit
+    /// strings the caller displays (the same strings its [`Measure`]s were
+    /// built from). Built-in conversions (cup ↔ tbsp, g ↔ lb) and portion
+    /// labels (`"tbsp, drained"`) can make two units convertible even when no
+    /// stored edge joins them, so a drawing of the stored edges alone shows
+    /// pieces that conversion treats as one. For every engine component the
+    /// stored edges split into several pieces, this returns one edge per extra
+    /// piece, preferring a same-kind pair of endpoints so the edge reads as the
+    /// real conversion. A genuinely unreachable unit gets no edge.
+    ///
+    /// Bridges come back in the order their units first appear in `edges`.
+    ///
+    /// ```
+    /// use ingredient::unit::{Measure, MeasureConversions};
+    ///
+    /// let stored = [("cup", "g"), ("lb", "dollar"), ("widget", "gadget")];
+    /// let conversions = MeasureConversions::new(&[
+    ///     (Measure::new("cup", 1.0), Measure::new("g", 120.0)),
+    ///     (Measure::new("lb", 2.0), Measure::new("dollar", 5.0)),
+    ///     (Measure::new("widget", 1.0), Measure::new("gadget", 3.0)),
+    /// ]);
+    /// assert_eq!(conversions.implicit_bridges(&stored), vec![("g", "lb")]);
+    /// ```
+    pub fn implicit_bridges<'a>(&self, edges: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        use petgraph::unionfind::UnionFind;
+
+        // Distinct units in first-seen order, so the output is stable.
+        let mut units: Vec<&'a str> = Vec::new();
+        let mut index_of: HashMap<&'a str, usize> = HashMap::new();
+        for &(a, b) in edges {
+            for unit in [a, b] {
+                index_of.entry(unit).or_insert_with(|| {
+                    units.push(unit);
+                    units.len() - 1
+                });
+            }
+        }
+
+        // The engine component of each unit's graph node: the same node
+        // `make_graph` inserted for it (`None` when no admitted mapping did).
+        let component_of_node: HashMap<NodeIndex, usize> =
+            petgraph::algo::kosaraju_scc(&self.graph)
+                .into_iter()
+                .enumerate()
+                .flat_map(|(component, nodes)| nodes.into_iter().map(move |n| (n, component)))
+                .collect();
+        let node_of: HashMap<&Unit, NodeIndex> = self
+            .graph
+            .node_indices()
+            .map(|index| (&self.graph[index], index))
+            .collect();
+        let engine_component: Vec<Option<usize>> = units
+            .iter()
+            .map(|unit| {
+                let (node, _, _) = normalize_mapping_endpoint(&Measure::new(unit, 1.0));
+                node_of
+                    .get(&node)
+                    .and_then(|index| component_of_node.get(index))
+                    .copied()
+            })
+            .collect();
+
+        // The pieces the stored edges alone form.
+        let mut pieces = UnionFind::<usize>::new(units.len());
+        for &(a, b) in edges {
+            if let (Some(&a), Some(&b)) = (index_of.get(a), index_of.get(b)) {
+                pieces.union(a, b);
+            }
+        }
+
+        let kind_of: Vec<MeasureKind> = units
+            .iter()
+            .map(|unit| {
+                normalize_mapping_endpoint(&Measure::new(unit, 1.0))
+                    .0
+                    .kind()
+            })
+            .collect();
+
+        // Group units by engine component, then by piece, in first-seen order.
+        let mut components: Vec<(usize, Vec<Vec<usize>>)> = Vec::new();
+        for (unit, component) in engine_component.iter().enumerate() {
+            let Some(component) = *component else {
+                continue;
+            };
+            let position = match components.iter().position(|(c, _)| *c == component) {
+                Some(position) => position,
+                None => {
+                    components.push((component, Vec::new()));
+                    components.len() - 1
+                }
+            };
+            let component_pieces = &mut components[position].1;
+            let root = pieces.find(unit);
+            match component_pieces
+                .iter_mut()
+                .find(|piece| pieces.find(piece[0]) == root)
+            {
+                Some(piece) => piece.push(unit),
+                None => component_pieces.push(vec![unit]),
+            }
+        }
+
+        let mut bridges = Vec::new();
+        for (_, component_pieces) in &components {
+            let Some((anchor, rest)) = component_pieces.split_first() else {
+                continue;
+            };
+            for piece in rest {
+                let (a, b) = anchor
+                    .iter()
+                    .flat_map(|&a| piece.iter().map(move |&b| (a, b)))
+                    .find(|&(a, b)| kind_of[a] == kind_of[b])
+                    .unwrap_or((anchor[0], piece[0]));
+                bridges.push((units[a], units[b]));
+            }
+        }
+        bridges
+    }
+
     fn convert_explained_with_qualifier(
         &self,
         measure: &Measure,
@@ -1142,6 +1265,78 @@ pub(crate) fn convert_measure_via_mappings(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// Bridges for stored `(unit, value, unit, value)` mappings, as sorted
+    /// `a|b` keys so assertions don't depend on endpoint order.
+    fn bridges(stored: &[(&str, f64, &str, f64)]) -> Vec<String> {
+        let mappings: Vec<(Measure, Measure)> = stored
+            .iter()
+            .map(|&(a, av, b, bv)| (Measure::new(a, av), Measure::new(b, bv)))
+            .collect();
+        let edges: Vec<(&str, &str)> = stored.iter().map(|&(a, _, b, _)| (a, b)).collect();
+        let mut keys: Vec<String> = MeasureConversions::new(&mappings)
+            .implicit_bridges(&edges)
+            .into_iter()
+            .map(|(a, b)| {
+                let mut pair = [a, b];
+                pair.sort_unstable();
+                pair.join("|")
+            })
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn implicit_bridges_join_pieces_the_engine_connects() {
+        // A cup price is its own stored piece, but cup reaches the food cluster
+        // through the built-in volume family and the "tbsp, drained" portion:
+        // one bridge, on the same-kind pair.
+        assert_eq!(
+            bridges(&[
+                ("g", 100.0, "kcal", 387.0),
+                ("g", 1.0, "tbsp, drained", 0.0667),
+                ("cup", 1.0, "dollar", 5.0),
+                ("tbsp, drained", 1.0, "tbsp", 1.0),
+            ]),
+            ["cup|tbsp"]
+        );
+        // Several pieces in one engine component each get one bridge.
+        assert_eq!(
+            bridges(&[
+                ("cup", 1.0, "g", 120.0),
+                ("lb", 2.0, "dollar", 5.0),
+                ("tbsp", 1.0, "kcal", 60.0),
+            ]),
+            ["cup|tbsp", "g|lb"]
+        );
+        // Plural / case-variant custom units normalize to the same kind so the
+        // drawn bridge joins `serving` <-> `Servings`, not unrelated `g` <-> `dollar`.
+        assert_eq!(
+            bridges(&[
+                ("g", 100.0, "serving", 1.0),
+                ("Servings", 2.0, "dollar", 5.0),
+            ]),
+            ["Servings|serving"]
+        );
+    }
+
+    #[test]
+    fn implicit_bridges_leave_connected_and_unreachable_units_alone() {
+        // Already connected by stored edges.
+        assert!(bridges(&[("cup", 1.0, "g", 120.0), ("g", 100.0, "dollar", 2.0)]).is_empty());
+        // A true island, a single unit, unitless endpoints, and an inadmissible
+        // mapping that never reached the graph.
+        assert!(bridges(&[("cup", 1.0, "g", 120.0), ("widget", 1.0, "gadget", 3.0)]).is_empty());
+        assert!(bridges(&[("cup", 1.0, "cup", 2.0)]).is_empty());
+        assert!(bridges(&[("", 1.0, "widget", 2.0), ("lb", 1.0, "dollar", 3.0)]).is_empty());
+        assert_eq!(
+            bridges(&[("", 1.0, "g", 50.0), ("lb", 1.0, "dollar", 3.0)]),
+            ["g|lb"]
+        );
+        assert!(bridges(&[("widget", -1.0, "gadget", 1.0), ("lb", 1.0, "dollar", 3.0)]).is_empty());
+        assert!(bridges(&[]).is_empty());
+    }
 
     #[test]
     fn canonical_amount_prefers_the_first_weight() {

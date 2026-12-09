@@ -106,7 +106,8 @@ pub use crate::error::{IngredientError, IngredientResult};
 pub use crate::ingredient::Ingredient;
 pub use crate::quantity::{AmountExpr, MeasuredQuantity, PlusExtra, Quantity, QuantityTerm};
 pub use crate::recipe_yield::{
-    ParsedRecipeYield, ServingsRange, YieldAmount, YieldUnitKind, parse_yield,
+    FULL_RECIPE_UNIT, ParsedRecipeYield, ServingsRange, YieldAmount, YieldUnitKind, parse_yield,
+    yield_mappings, yield_ratio,
 };
 pub use crate::usage::{IngredientUsage, classify_usage};
 use parser::{MeasurementMode, MeasurementParser};
@@ -170,6 +171,12 @@ pub fn from_str(input: &str) -> Ingredient {
 /// Parse a standalone amount string using the shared default parser.
 pub fn parse_amount(input: &str) -> IngredientResult<Vec<Measure>> {
     DEFAULT_PARSER.parse_amount(input)
+}
+
+/// Parse a bare quantity using the shared default parser. See
+/// [`IngredientParser::parse_quantity`].
+pub fn parse_quantity(input: &str) -> IngredientResult<Measure> {
+    DEFAULT_PARSER.parse_quantity(input)
 }
 
 /// Borrow the shared process-lifetime default [`IngredientParser`].
@@ -884,6 +891,43 @@ impl IngredientParser {
     ///    vec![Measure::new("grams",120.0),Measure::new("cup", 1.0),Measure::new("whole", 1.0)]
     ///  );
     /// ```
+    /// Parse a bare quantity: the inverse of [`util::format_quantity_ascii`].
+    ///
+    /// Accepts whole numbers, decimals (including a decimal comma), fractions,
+    /// mixed numbers, vulgar fractions, number words and ranges, and nothing
+    /// else: the whole input must be one quantity with no unit or trailing
+    /// text. The result is a [`Unit::Whole`] measure carrying the value and a
+    /// range's upper bound.
+    ///
+    /// ```
+    /// use ingredient::{parse_quantity, util::format_quantity_ascii};
+    ///
+    /// assert_eq!(parse_quantity("1 1/2").unwrap().value(), 1.5);
+    /// assert_eq!(parse_quantity("⅓").unwrap().value(), 1.0 / 3.0);
+    /// let range = parse_quantity("2-3").unwrap();
+    /// assert_eq!((range.value(), range.upper_value()), (2.0, Some(3.0)));
+    /// assert_eq!(parse_quantity(&format_quantity_ascii(0.75)).unwrap().value(), 0.75);
+    /// assert!(parse_quantity("2 cups").is_err());
+    /// assert!(parse_quantity("2 x").is_err());
+    /// assert!(parse_quantity("").is_err());
+    /// ```
+    pub fn parse_quantity(&self, input: &str) -> IngredientResult<Measure> {
+        let error = |reason: &str| IngredientError::AmountParseError {
+            input: input.to_string(),
+            reason: reason.to_string(),
+        };
+        let mp = MeasurementParser::new(&self.units, MeasurementMode::IngredientList);
+        match mp.parse_measurement_list(input.trim()) {
+            Ok((rest, measures)) if rest.trim().is_empty() => match measures.as_slice() {
+                [measure] if *measure.unit() == Unit::Whole => Ok(measure.clone()),
+                [_] => Err(error("a quantity takes no unit")),
+                _ => Err(error("expected a single quantity")),
+            },
+            Ok(_) => Err(error("unexpected text after the quantity")),
+            Err(_) => Err(error("no recognizable quantity found")),
+        }
+    }
+
     #[tracing::instrument(name = "parse_amount", level = "trace", skip_all)]
     pub fn parse_amount(&self, input: &str) -> IngredientResult<Vec<Measure>> {
         let mp = MeasurementParser::new(&self.units, MeasurementMode::IngredientList);
@@ -905,6 +949,25 @@ impl IngredientParser {
 #[cfg(test)]
 mod review_reason_tests {
     use super::*;
+
+    #[test]
+    fn parse_quantity_accepts_bare_numbers_fractions_ranges_and_rejects_units_or_trailing_text() {
+        assert_eq!(parse_quantity("1 1/2").map(|m| m.value()).ok(), Some(1.5));
+        assert_eq!(
+            parse_quantity(" ⅓ ").map(|m| m.value()).ok(),
+            Some(1.0 / 3.0)
+        );
+        assert_eq!(
+            parse_quantity("2-3")
+                .map(|m| (m.value(), m.upper_value()))
+                .ok(),
+            Some((2.0, Some(3.0)))
+        );
+        assert!(parse_quantity("2 cups").is_err());
+        assert!(parse_quantity("2 x").is_err());
+        assert!(parse_quantity("").is_err());
+        assert!(parse_quantity("1 / 2 3").is_err());
+    }
 
     #[test]
     fn clean_parse_has_no_review_reasons() {

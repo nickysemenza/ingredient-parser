@@ -18,8 +18,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::clock::Timestamp;
 use futures::{FutureExt, StreamExt, stream};
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::Chunk;
@@ -59,6 +59,7 @@ impl Drop for InFlightGuard<'_> {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 #[serde(rename_all = "snake_case")]
 pub enum SectionClass {
     SingleRecipe,
@@ -80,6 +81,7 @@ impl SectionClass {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct SectionSummary {
     pub doc_index: usize,
     pub doc_path: String,
@@ -99,6 +101,7 @@ pub struct SectionSummary {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 #[serde(rename_all = "snake_case")]
 pub enum ImageClass {
     FinishedDish,
@@ -118,6 +121,7 @@ impl ImageClass {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct ImageSummary {
     pub path: String,
     pub mime: String,
@@ -131,6 +135,7 @@ pub struct ImageSummary {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 #[serde(rename_all = "snake_case")]
 pub enum QaVerdict {
     Pass,
@@ -142,6 +147,7 @@ pub enum QaVerdict {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 pub struct ChunkQaSummary {
     pub chunk_id: String,
     pub chunk_index: usize,
@@ -162,6 +168,7 @@ pub struct ChunkQaSummary {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DecisionRequest {
     TriageSection(SectionSummary),
@@ -174,6 +181,7 @@ pub enum DecisionRequest {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[cfg_attr(feature = "wasm", tsify(hashmap_as_object))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DecisionResponse {
     Section { class: SectionClass },

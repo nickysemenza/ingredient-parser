@@ -15,6 +15,7 @@ description = "Extract a structured recipe tree from an EPUB cookbook via Cloudf
 [features]
 default = ["native"]
 native = [
+    "regex-perf",
     "dep:reqwest",
     "dep:maud",
     "dep:tempfile",
@@ -23,10 +24,7 @@ native = [
     "dep:walkdir",
     "dep:rayon",
 ]
-# The JavaScript clock, for hosts that run the core in a browser.
-browser = ["jiff/js"]
 wasm = [
-    "browser",
     "dep:wasm-bindgen",
     "dep:wasm-bindgen-futures",
     "dep:js-sys",
@@ -36,6 +34,9 @@ wasm = [
     "recipe-types/wasm",
 ]
 typescript = ["dep:ts-rs", "ingredient/typescript", "recipe-types/typescript"]
+# The `regex` perf engines here and in `ingredient` (see `ingredient/regex-perf`);
+# `native` turns them on, browser builds stay without them.
+regex-perf = ["regex/perf", "ingredient/regex-perf"]
 # Scripted/oracle transports for tests in this and downstream crates.
 test-support = []
 
@@ -57,11 +58,14 @@ petgraph = "0.8"
 strsim = "0.11"
 unicode-normalization = "0.1"
 mime_guess = "2"
-jiff = { version = "1.0", default-features = false, features = ["std"] }
+# The wall clock: `Date.now()` on wasm32, the system clock natively. Already in
+# the tree through `ingredient`. Calendar formatting lives in `clock.rs`.
+web-time = "1"
 sha2 = "0.11"
 # Patterns use only `\s`/`\d`/`\b` and `(?i)`. The other Unicode tables (script,
-# age, gencat, segment) add ~230 kB to downstream WASM builds.
-regex = { version = "1.10", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+# age, gencat, segment) add ~230 kB to downstream WASM builds. The perf engines
+# are behind `regex-perf`.
+regex = { version = "1.10", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 # Model prices, read at compile time in `models.rs`. Git because the crates.io
 # release (0.1.95) predates the catalog's models.
 llm_models_spider = { git = "https://github.com/spider-rs/llm_models", branch = "main" }

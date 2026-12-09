@@ -18,3 +18,9 @@ pub use conversion::{
 
 pub(crate) mod measure;
 pub use measure::{Measure, MeasureGraph, make_graph, print_graph};
+
+mod usda;
+pub use usda::{usda_portion_unit, usda_serving_size_unit};
+
+mod vocabulary;
+pub use vocabulary::known_aliases_for_kinds;

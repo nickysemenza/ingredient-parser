@@ -452,6 +452,32 @@ pub(crate) const CONTAINER_NOUNS: &[&str] = &[
     "envelopes",
 ];
 
+/// Sealed retail packages a shopper buys one of (`"1 box"`, `"2 cans"`), as
+/// singular unit words. Backs [`Unit::is_retail_container`](crate::unit::Unit::is_retail_container),
+/// so downstream costing can treat one package as one `each` without keeping
+/// its own copy. Every entry except the `pkg` abbreviation is also a parser
+/// unit in [`NON_STANDARD_UNITS`] (checked by a test below).
+pub(crate) const RETAIL_CONTAINER_UNITS: &[&str] = &[
+    "bag",
+    "bottle",
+    "box",
+    "can",
+    "carton",
+    "container",
+    "jar",
+    "package",
+    "pkg",
+    "pouch",
+    "tin",
+    "tub",
+    "tube",
+];
+
+/// Units that name the inner item of a multipack (`"6 packets"`, `"10 sachets"`)
+/// besides the retail containers themselves. Backs
+/// [`Unit::is_multipack_inner_unit`](crate::unit::Unit::is_multipack_inner_unit).
+pub(crate) const MULTIPACK_INNER_UNITS: &[&str] = &["pack", "packet", "sachet"];
+
 /// Distance unit base forms for dimension detection (see
 /// `measurement::guards::is_distance_unit`, which also handles plurals).
 pub(crate) const DISTANCE_UNIT_BASES: &[&str] = &[
@@ -521,6 +547,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    // A retail container the parser cannot read as a unit would never reach the
+    // `Unit::is_retail_container` check. `pkg` is the one abbreviation that is
+    // only ever a stored unit string, never parsed off a recipe line.
+    #[test]
+    fn retail_containers_are_recognized_units() {
+        let parsed: Vec<&str> = RETAIL_CONTAINER_UNITS
+            .iter()
+            .chain(MULTIPACK_INNER_UNITS)
+            .copied()
+            .filter(|unit| !matches!(*unit, "pkg" | "pack"))
+            .collect();
+        assert_subset(
+            &parsed,
+            "RETAIL_CONTAINER_UNITS + MULTIPACK_INNER_UNITS",
+            NON_STANDARD_UNITS,
+            "NON_STANDARD_UNITS",
+        );
     }
 
     // The extractor moves "for the pan" into the modifier; the classifier reads it back
@@ -602,6 +647,8 @@ mod tests {
             ("INTENSIFIER_ADVERBS", INTENSIFIER_ADVERBS),
             ("MANNER_ADVERBS", MANNER_ADVERBS),
             ("CONTAINER_NOUNS", CONTAINER_NOUNS),
+            ("RETAIL_CONTAINER_UNITS", RETAIL_CONTAINER_UNITS),
+            ("MULTIPACK_INNER_UNITS", MULTIPACK_INNER_UNITS),
             ("DISTANCE_UNIT_BASES", DISTANCE_UNIT_BASES),
         ];
         for (name, list) in lists {

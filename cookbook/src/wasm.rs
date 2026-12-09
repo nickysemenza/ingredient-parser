@@ -31,6 +31,11 @@ use crate::report::{BookOutline, Estimate, ExtractOptions, Progress};
 use crate::transport::{CancelToken, HttpRequest, HttpResponse, Transport, TransportError};
 use crate::{Error, Usage};
 
+/// How every value crosses to JavaScript: maps (and `serde_json::Value`
+/// objects) as plain objects, `None` as `undefined`. The boundary types derive
+/// `tsify(hashmap_as_object)` so values returned through their wasm ABI match,
+/// and the declarations say `Record` rather than `Map`. A host can
+/// `structuredClone`, `postMessage` or `JSON.stringify` any result as-is.
 fn serializer() -> serde_wasm_bindgen::Serializer {
     serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true)
 }
@@ -424,7 +429,7 @@ pub fn usage_from_response(model: &str, body: &str) -> Option<Usage> {
 /// What a host records per gateway call: the provider, the token usage, and
 /// the catalog's cost for it (`None` for unpriced models).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Tsify)]
-#[tsify(into_wasm_abi, from_wasm_abi)]
+#[tsify(into_wasm_abi, from_wasm_abi, hashmap_as_object)]
 pub struct GatewayCallUsage {
     pub provider: String,
     pub usage: Usage,

@@ -20,6 +20,7 @@ pub mod cache;
 pub mod catalog;
 pub mod chunk;
 pub mod classify;
+pub mod clock;
 pub mod contract;
 pub mod cost;
 pub mod crosscheck;
@@ -54,6 +55,7 @@ pub mod validate;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub mod wasm;
 
+pub use clock::Timestamp;
 pub use cost::{Usage, cost_for_usage};
 pub use decision::{
     ChunkQaSummary, DecisionRequest, DecisionResponse, DecisionTransport,
@@ -72,7 +74,6 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::{FutureExt, StreamExt, stream};
-use jiff::Timestamp;
 
 use crate::cache::ChunkCache;
 use crate::chunk::{Chunk, ChunkOptions};
@@ -774,11 +775,7 @@ impl Book {
         let incomplete = output.incomplete || image_triage_cancelled;
         let finished = Timestamp::now();
         let report = RunReport {
-            run_id: format!(
-                "{}-{}",
-                started.strftime("%Y%m%dT%H%M%SZ"),
-                &self.source.sha256[..8]
-            ),
+            run_id: format!("{}-{}", started.compact(), &self.source.sha256[..8]),
             started_at: started.to_string(),
             finished_at: finished.to_string(),
             book: self.source.clone(),

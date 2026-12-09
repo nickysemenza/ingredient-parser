@@ -278,7 +278,7 @@ container_size?: boolean,
  * an alternative clause in the modifier).
  */
 alternate_items?: boolean, };
-export type Measure = { unit: string, value: number, upper_value: number | null, };
+export type Measure = { unit: string, value: number, upper_value?: number, };
 export type IngredientUsage = "normal" | "frying_medium" | "pan_grease" | "seasoning" | "dredging" | "garnish" | "marinade";
 export type Confidence = "high" | "medium" | "low";
 export type RecipeTimes = { active?: string | null, total?: string | null, prep?: string | null, cook?: string | null, active_minutes?: number | null, total_minutes?: number | null, prep_minutes?: number | null, cook_minutes?: number | null, };
