@@ -802,7 +802,7 @@ pub(super) fn dimensional_spans(input: &str) -> Vec<Range<usize>> {
     );
     crate::lazy_regex!(
         TEMPERATURE,
-        r"(?i)[0-9]+(?:[.][0-9]+)?(?:\s*(?:[-–]|to)\s*[0-9]+(?:[.][0-9]+)?)?\s*(?:°\s*(?:fahrenheit|celsius|[fc])?|degrees?\s*(?:fahrenheit|celsius|[fc]\b)|fahrenheit|celsius)"
+        r"(?i)[0-9]+(?:[.][0-9]+)?(?:\s*(?:[-–]|to)\s*[0-9]+(?:[.][0-9]+)?)?\s*(?:[°º]\s*(?:fahrenheit|celsius|[fc])?|degrees?\s*(?:fahrenheit|celsius|[fc]\b)|fahrenheit|celsius)"
     );
     crate::lazy_regex!(QUOTED_LENGTH, r#"[0-9]+(?:[./][0-9]+)?\s*["″]"#);
     for m in DIMENSION

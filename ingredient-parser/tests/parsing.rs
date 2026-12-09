@@ -131,8 +131,8 @@ fn leading_newline_empty_remainder_preserves_observations_and_spans() {
 // ============================================================================
 
 #[rstest]
-#[case::handfuls("2 handfuls spinach", "spinach", "handful", 2.0)]
-#[case::sprigs("3 sprigs thyme", "thyme", "sprig", 3.0)]
+#[case::handfuls("2 handfuls spinach", "spinach", "handfuls", 2.0)]
+#[case::sprigs("3 sprigs thyme", "thyme", "sprigs", 3.0)]
 #[case::knob("1 knob ginger", "ginger", "knob", 1.0)]
 fn test_custom_units(
     parser_custom_units: IngredientParser,

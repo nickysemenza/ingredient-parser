@@ -379,7 +379,7 @@
             "kind": "Measure",
             "value": [
               {
-                "unit": "whole",
+                "unit": "degree",
                 "value": 375.0,
                 "upper_value": null
               }

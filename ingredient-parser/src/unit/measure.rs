@@ -830,18 +830,16 @@ impl Measure {
     }
     /// Get the unit as a display string, pluralized when appropriate.
     ///
-    /// For example, `Measure::new("cup", 2.0).unit_as_string()` returns `"cups"`.
+    /// For example, `Measure::new("cup", 2.0).unit_as_string()` returns `"cups"`,
+    /// `Measure::new("loaf", 2.0).unit_as_string()` returns `"loaves"`, while
+    /// abbreviations (`"g"`, `"ml"`, `"oz"`, `"fl oz"`) stay invariant.
     pub fn unit_as_string(&self) -> String {
         let unit_str = self.unit().to_str();
         let base = singular(&unit_str);
-        if matches!(
-            self.unit(),
-            Unit::Cup | Unit::Second | Unit::Minute | Unit::Hour | Unit::Day
-        ) && (self.value() > 1.0 || self.upper_value().unwrap_or(0.0) > 1.0)
+        if self.unit().is_pluralizable()
+            && (self.value() > 1.0 || self.upper_value().unwrap_or(0.0) > 1.0)
         {
-            let mut s = base.into_owned();
-            s.push('s');
-            s
+            super::core::plural_noun(&base)
         } else {
             base.into_owned()
         }
@@ -870,9 +868,12 @@ impl fmt::Display for Measure {
         // Serialization still emits "whole" via `to_str()`.
         // The suffix must come from the DENORMALIZED measure: `denormalize` can remap
         // the unit (48 tsp -> 1 cup, 7200 s -> 2 hours), and value/unit must agree.
+        // A degree with no named scale prints as the sign it was read from ("375°").
         let unit = measure.unit_as_string();
         let suffix = if *measure.unit() == Unit::Whole || unit.is_empty() {
             String::new()
+        } else if *measure.unit() == Unit::Degree {
+            "°".to_string()
         } else {
             format!(" {unit}")
         };

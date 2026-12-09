@@ -136,7 +136,7 @@ pub(crate) fn optional_note(inner: &str) -> Option<&str> {
 /// token.
 /// (the ambiguous "in"/"m" bases count only when number-adjacent).
 pub(crate) fn is_descriptive(inner: &str) -> bool {
-    if inner.contains('°') {
+    if inner.contains(['°', 'º']) {
         return true;
     }
     let number_adjacent = |token_start: usize| {

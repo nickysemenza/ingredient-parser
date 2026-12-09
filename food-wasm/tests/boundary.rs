@@ -54,3 +54,55 @@ fn corpus_scores_without_a_filesystem() {
     let corpus = call("score_corpus", json!({ "path": null }));
     assert!(corpus["cases"].as_array().unwrap().len() > 100);
 }
+
+#[wasm_bindgen_test]
+fn recipe_scaling_crosses_the_boundary() {
+    let html = r#"<script type="application/ld+json">{
+        "name": "WASM Cakes",
+        "recipeYield": "Makes 12 pancakes",
+        "recipeIngredient": ["1 cup flour", "2 (14.5 oz) cans tomatoes"],
+        "recipeInstructions": [
+            {"@type": "HowToStep", "text": "Preheat the oven to 375. Bake at 180C for 20 minutes. Heat 1 c milk."}
+        ]
+    }</script>"#;
+
+    let base = call(
+        "recipe_from_html",
+        json!({ "html": html, "url": "https://example.com/wasm-cakes" }),
+    );
+    assert_eq!(base["recipeYield"], "12 pancakes");
+
+    let scaled = call(
+        "scale_recipe",
+        json!({ "source": base["source"], "factor": 2.0 }),
+    );
+    assert_eq!(scaled["factor"], 2.0);
+    assert_eq!(scaled["recipeYield"], "24 pancakes");
+    assert_eq!(
+        scaled["sections"][0]["ingredients"][0]["amounts"][0],
+        "2 cups"
+    );
+    assert_eq!(
+        scaled["sections"][0]["ingredients"][1]["amounts"][0],
+        "4 cans"
+    );
+
+    let measure_texts: Vec<&str> = scaled["sections"][0]["instructions"][0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "measure")
+        .filter_map(|c| c["text"].as_str())
+        .collect();
+    assert_eq!(
+        measure_texts,
+        vec!["375°", "180 celsius", "20 minutes", "2 cups"]
+    );
+
+    let err = food_wasm::dispatch(
+        "scale_recipe",
+        &json!({ "source": base["source"], "factor": 0.0 }).to_string(),
+    )
+    .unwrap_err();
+    assert_eq!(err, "Scale must be between 0.01 and 100");
+}

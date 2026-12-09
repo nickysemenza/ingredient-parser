@@ -314,7 +314,7 @@ mod tests {
     #[rstest]
     #[case::piece("1 (1-ounce) piece ginger", "piece", 1.0)]
     #[case::can("1 (28-ounce) can tomatoes", "can", 28.0)]
-    #[case::space_form("2 (14.5 oz) cans tomatoes", "can", 29.0)]
+    #[case::space_form("2 (14.5 oz) cans tomatoes", "cans", 29.0)]
     fn test_count_with_parenthetical_size(
         units_fx: HashSet<String>,
         #[case] input: &str,
