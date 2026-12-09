@@ -148,26 +148,14 @@ pub fn view(recipe: &ScrapedRecipe, factor: f64) -> AppResult<RecipeView> {
         category: recipe.category.clone(),
         times: recipe.times.clone(),
         recipe_yield: recipe.recipe_yield.as_ref().map(|y| {
-            // The count scales; the noun shares `Measure::unit_as_string()` so
-            // count nouns pluralize above 1 ("24 pancakes", "4 servings",
-            // "½ loaf") while unit abbreviations ("500 g", "250 ml", "16 oz")
-            // stay invariant.
-            let printed = |value: f64, upper: Option<f64>, noun: &str| {
-                let (value, upper) = (value * factor, upper.map(|u| u * factor));
-                let qty = match upper {
-                    Some(upper) => format!(
-                        "{}-{}",
-                        ingredient::util::format_quantity(value),
-                        ingredient::util::format_quantity(upper),
-                    ),
-                    None => ingredient::util::format_quantity(value),
-                };
-                let unit = if noun.trim().is_empty() {
-                    String::new()
-                } else {
-                    Measure::new(noun, upper.unwrap_or(value)).unit_as_string()
-                };
-                format!("{qty} {unit}").trim().to_owned()
+            let printed = |value: f64, upper_value: Option<f64>, unit: &str| {
+                ingredient::recipe_yield::YieldAmount {
+                    value,
+                    upper_value,
+                    unit: unit.to_owned(),
+                    unit_kind: ingredient::recipe_yield::YieldUnitKind::Other,
+                }
+                .format_scaled(factor)
             };
             if let Some(first) = y.equivalents.first() {
                 printed(first.value, first.upper_value, &first.unit)
@@ -317,6 +305,31 @@ mod tests {
                 scaled.recipe_yield.as_deref(),
                 Some(expected),
                 "yield {raw_yield:?} x {factor}"
+            );
+        }
+    }
+
+    #[test]
+    fn yield_preserves_authored_unit_aliases_without_collapsing_to_unit_codes() {
+        let html = r#"<script type="application/ld+json">{"name":"Test","recipeIngredient":["1 cup flour"],"recipeInstructions":[]}</script>"#;
+        let base = from_html(html, "https://example.com/y").unwrap();
+        for (unit, factor, expected) in [
+            ("recipe", 2.0, "2 recipes"),
+            ("quantity", 2.0, "2 quantities"),
+            ("calories", 2.0, "2 calories"),
+            ("grams", 2.0, "2 grams"),
+            ("ounces", 2.0, "2 ounces"),
+        ] {
+            let mut source = base.source.clone();
+            source["recipe_yield"] = serde_json::json!({
+                "raw": format!("1 {unit}"),
+                "equivalents": [{ "value": 1.0, "unit": unit, "unit_kind": "other" }],
+            });
+            let scaled = scale(source, factor).unwrap();
+            assert_eq!(
+                scaled.recipe_yield.as_deref(),
+                Some(expected),
+                "yield unit {unit:?} x {factor}"
             );
         }
     }

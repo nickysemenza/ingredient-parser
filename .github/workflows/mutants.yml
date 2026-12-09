@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: "Optional package filter (leave empty to use .config/mutants.toml defaults)"
+        description: "Optional package filter (leave empty to use .cargo/mutants.toml defaults)"
         required: false
         default: ""
   schedule:

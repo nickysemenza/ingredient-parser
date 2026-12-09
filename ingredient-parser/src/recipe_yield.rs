@@ -109,6 +109,32 @@ pub struct YieldAmount {
     pub unit_kind: YieldUnitKind,
 }
 
+impl YieldAmount {
+    /// Format this yield scaled by `factor`, pluralizing countable nouns above
+    /// 1 while preserving the authored unit spelling (so aliases such as
+    /// `"recipe"`, `"quantity"`, `"calories"`, `"grams"`, or `"ounces"` are not
+    /// collapsed to canonical unit codes) and keeping abbreviations (`"g"`,
+    /// `"ml"`, `"oz"`, `"fl oz"`) invariant.
+    pub fn format_scaled(&self, factor: f64) -> String {
+        let value = self.value * factor;
+        let upper = self.upper_value.map(|u| u * factor);
+        let qty = match upper {
+            Some(upper) => format!(
+                "{}-{}",
+                crate::util::format_quantity(value),
+                crate::util::format_quantity(upper),
+            ),
+            None => crate::util::format_quantity(value),
+        };
+        let unit = crate::unit::core::format_unit_label(&self.unit, upper.unwrap_or(value));
+        if unit.is_empty() {
+            qty
+        } else {
+            format!("{qty} {unit}")
+        }
+    }
+}
+
 /// Integer servings count or range (e.g. `"Serves 4-6"` -> `min: 4, max: Some(6)`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -740,5 +766,42 @@ mod tests {
         assert_eq!(with_vol.equivalents[0].unit_kind, YieldUnitKind::Batch);
         assert_eq!(with_vol.equivalents[1].unit, "ml");
         assert_eq!(with_vol.equivalents[1].unit_kind, YieldUnitKind::Volume);
+    }
+
+    #[test]
+    fn format_scaled_preserves_authored_unit_spelling_and_abbreviations() {
+        for (value, upper, unit, factor, expected) in [
+            (1.0, None, "recipe", 1.0, "1 recipe"),
+            (1.0, None, "recipe", 2.0, "2 recipes"),
+            (1.0, None, "quantity", 2.0, "2 quantities"),
+            (1.0, None, "calories", 200.0, "200 calories"),
+            (1.0, None, "calories", 1.0, "1 calorie"),
+            (500.0, None, "grams", 1.0, "500 grams"),
+            (1.0, None, "grams", 1.0, "1 gram"),
+            (16.0, None, "ounces", 2.0, "32 ounces"),
+            (500.0, None, "g", 2.0, "1000 g"),
+            (250.0, None, "ml", 2.0, "500 ml"),
+            (16.0, None, "oz", 2.0, "32 oz"),
+            (8.0, None, "fl oz", 2.0, "16 fl oz"),
+            (1.0, None, "loaf", 0.5, "½ loaf"),
+            (1.0, None, "loaf", 2.0, "2 loaves"),
+            (1.0, None, "candy", 2.0, "2 candies"),
+            (1.0, None, "potpies", 1.0, "1 potpie"),
+            (1.0, None, "potpies", 2.0, "2 potpies"),
+            (2.0, Some(4.0), "serving", 2.0, "4-8 servings"),
+            (2.0, None, "", 2.0, "4"),
+        ] {
+            let y = YieldAmount {
+                value,
+                upper_value: upper,
+                unit: unit.to_string(),
+                unit_kind: YieldUnitKind::Other,
+            };
+            assert_eq!(
+                y.format_scaled(factor),
+                expected,
+                "yield ({value}, {upper:?}, {unit:?}) x {factor}"
+            );
+        }
     }
 }

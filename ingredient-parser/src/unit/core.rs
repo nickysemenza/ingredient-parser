@@ -317,18 +317,39 @@ impl Unit {
             | Unit::Hour
             | Unit::Day
             | Unit::Batch => true,
-            Unit::Other(s) => {
-                let norm = singular(s);
-                !norm.is_empty()
-                    && !is_length_unit(&norm)
-                    && !is_nutrient_unit(&norm)
-                    && !norm.contains(['(', ')', '%', '"', '°', 'º'])
-                    && !INVARIANT_ABBREVS.contains(&norm.as_ref())
-                    && !crate::parser::vocab::SIZE_WORDS.contains(&norm.as_ref())
-                    && !crate::parser::vocab::SIZE_UNIT_WORDS.contains(&norm.as_ref())
-            }
+            Unit::Other(s) => is_pluralizable_label(&singular(s)),
             _ => false,
         }
+    }
+}
+
+/// Whether an already-singularized lowercase unit or count-noun label should
+/// take plural inflection when formatted above 1.
+pub(crate) fn is_pluralizable_label(norm: &str) -> bool {
+    let norm = norm.trim();
+    !norm.is_empty()
+        && !is_length_unit(norm)
+        && !is_nutrient_unit(norm)
+        && !norm.contains(['(', ')', '%', '"', '°', 'º'])
+        && !INVARIANT_ABBREVS.contains(&norm)
+        && !crate::parser::vocab::SIZE_WORDS.contains(&norm)
+        && !crate::parser::vocab::SIZE_UNIT_WORDS.contains(&norm)
+}
+
+/// Format an arbitrary unit or yield noun label for `max_value`, preserving
+/// its authored spelling (unlike `Unit::from_str`, never collapsing aliases
+/// such as `recipe` -> `batch` or `grams` -> `g`) while pluralizing countable
+/// nouns above 1 and leaving abbreviations invariant.
+pub(crate) fn format_unit_label(raw: &str, max_value: f64) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let base = singular(trimmed);
+    if is_pluralizable_label(&base) && max_value > 1.0 {
+        plural_noun(&base)
+    } else {
+        base.into_owned()
     }
 }
 
@@ -390,25 +411,11 @@ const IRREGULAR_PLURALS: &[(&str, &str)] = &[
     ("chilies", "chili"),
     ("chillies", "chilli"),
     ("bellies", "belly"),
+    ("candies", "candy"),
+    ("curries", "curry"),
+    ("gravies", "gravy"),
+    ("jellies", "jelly"),
     ("quantities", "quantity"),
-];
-
-/// Nouns whose singular ends in `-ie`, so their `-ies` plural drops only the
-/// `s` rather than becoming `-y`.
-const IE_NOUNS: &[&str] = &[
-    "cookie",
-    "brownie",
-    "blondie",
-    "pie",
-    "smoothie",
-    "veggie",
-    "calorie",
-    "hoagie",
-    "tie",
-    "rotisserie",
-    "boulangerie",
-    "patisserie",
-    "eau-de-vie",
 ];
 
 /// Words and abbreviations that end in `s` but are not plurals.
@@ -466,19 +473,6 @@ fn strip_plural_word(word: &str) -> Cow<'_, str> {
         return Cow::Borrowed(base);
     }
 
-    // "-ies" is "-y" ("candies" -> "candy", "patties" -> "patty"), except for
-    // nouns whose singular ends in "-ie" ("cookies" -> "cookie").
-    if let Some(stem) = word.strip_suffix("ies")
-        && !stem.is_empty()
-    {
-        let ie = &word[..word.len() - 1];
-        return if IE_NOUNS.contains(&ie) {
-            Cow::Borrowed(ie)
-        } else {
-            Cow::Owned(format!("{stem}y"))
-        };
-    }
-
     // Preserve singular nouns ending in "-ss" ("glass", "cress", "watercress"),
     // "-us" ("citrus", "hummus"), or "-is" ("coulis").
     if word.ends_with("ss") || word.ends_with("us") || word.ends_with("is") {
@@ -487,7 +481,9 @@ fn strip_plural_word(word: &str) -> Cow<'_, str> {
 
     // Preserve lone "s" from matching as a 0-char stem, while still stripping
     // regular plural "-s" on multi-char words ("cups" -> "cup", "cookies" ->
-    // "cookie", "pancakes" -> "pancake", "lbs" -> "lb").
+    // "cookie", "brookies" -> "brookie", "potpies" -> "potpie", "pancakes" ->
+    // "pancake", "lbs" -> "lb"). Known "-ies" -> "-y" culinary nouns live in
+    // `IRREGULAR_PLURALS` so unlisted `-ie` stems never get rewritten to `-y`.
     match word.strip_suffix('s') {
         Some(base) if !base.is_empty() => Cow::Borrowed(base),
         _ => Cow::Borrowed(word),
@@ -568,6 +564,11 @@ mod tests {
             ("berry", "berries"),
             ("candy", "candies"),
             ("cookie", "cookies"),
+            ("brookie", "brookies"),
+            ("potpie", "potpies"),
+            ("goodie", "goodies"),
+            ("baggie", "baggies"),
+            ("brie", "bries"),
             ("brownie", "brownies"),
             ("blondie", "blondies"),
             ("pie", "pies"),
