@@ -951,6 +951,25 @@ mod review_reason_tests {
     use super::*;
 
     #[test]
+    fn parse_quantity_accepts_bare_numbers_fractions_ranges_and_rejects_units_or_trailing_text() {
+        assert_eq!(parse_quantity("1 1/2").map(|m| m.value()).ok(), Some(1.5));
+        assert_eq!(
+            parse_quantity(" ⅓ ").map(|m| m.value()).ok(),
+            Some(1.0 / 3.0)
+        );
+        assert_eq!(
+            parse_quantity("2-3")
+                .map(|m| (m.value(), m.upper_value()))
+                .ok(),
+            Some((2.0, Some(3.0)))
+        );
+        assert!(parse_quantity("2 cups").is_err());
+        assert!(parse_quantity("2 x").is_err());
+        assert!(parse_quantity("").is_err());
+        assert!(parse_quantity("1 / 2 3").is_err());
+    }
+
+    #[test]
     fn clean_parse_has_no_review_reasons() {
         assert!(
             from_str("2 cups flour")

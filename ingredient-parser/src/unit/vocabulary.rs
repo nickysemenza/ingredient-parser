@@ -79,6 +79,14 @@ fn plural_spelling(alias: &str) -> Option<String> {
     {
         return None;
     }
+    if let Some(stem) = alias.strip_suffix('y')
+        && !matches!(
+            stem.chars().last(),
+            Some('a' | 'e' | 'i' | 'o' | 'u' | 'A' | 'E' | 'I' | 'O' | 'U')
+        )
+    {
+        return Some(format!("{stem}ies"));
+    }
     let sibilant = ["s", "x", "ch", "sh"]
         .iter()
         .any(|end| alias.ends_with(end));
@@ -160,9 +168,12 @@ mod tests {
         ] {
             assert!(aliases.iter().any(|a| a == plural), "{plural}");
         }
-        for invented in ["gs", "cs", "ozs", "ozes", "fl ozs"] {
+        for invented in ["gs", "cs", "ozs", "ozes", "fl ozs", "quantitys"] {
             assert!(!aliases.iter().any(|a| a == invented), "{invented}");
         }
+        let batch_aliases = known_aliases_for_kinds(&[MeasureKind::Other("batch".to_string())]);
+        assert!(batch_aliases.iter().any(|a| a == "quantities"));
+        assert!(!batch_aliases.iter().any(|a| a == "quantitys"));
     }
 
     #[test]

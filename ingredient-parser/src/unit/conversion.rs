@@ -485,8 +485,8 @@ impl MeasureConversions {
         let kind_of: Vec<MeasureKind> = units
             .iter()
             .map(|unit| {
-                Unit::from_str(unit)
-                    .unwrap_or_else(|()| Unit::Other(unit.to_string()))
+                normalize_mapping_endpoint(&Measure::new(unit, 1.0))
+                    .0
                     .kind()
             })
             .collect();
@@ -1309,6 +1309,15 @@ mod tests {
                 ("tbsp", 1.0, "kcal", 60.0),
             ]),
             ["cup|tbsp", "g|lb"]
+        );
+        // Plural / case-variant custom units normalize to the same kind so the
+        // drawn bridge joins `serving` <-> `Servings`, not unrelated `g` <-> `dollar`.
+        assert_eq!(
+            bridges(&[
+                ("g", 100.0, "serving", 1.0),
+                ("Servings", 2.0, "dollar", 5.0),
+            ]),
+            ["Servings|serving"]
         );
     }
 
