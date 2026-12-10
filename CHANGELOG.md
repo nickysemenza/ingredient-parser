@@ -117,6 +117,16 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Fixed
 
+- A comma-split series of pre-nominal adjectives before a food now names that
+  food: `"460ml dry, spicy bourbon"` parses as `"dry, spicy bourbon"` and
+  `"½ cup dry, crisp white wine"` as `"dry, crisp white wine"`, instead of
+  naming `"dry"` and stranding the food in the modifier. `"dry white wine"`
+  and `"dry mustard"` are unchanged.
+- A paren-less hyphenated size that is a range or mixed number now reads as a
+  per-unit size: `"One 3- to 4-pound chicken"` parses as `1 whole` per
+  `3–4 lb` chicken and `"One 1 1/2-pound chicken"` as `1 whole` per `1.5 lb`.
+  A unitless value or a plain following measure (`"1 2-3 cups water"`) is never
+  read as a size.
 - `classify_usage` classifies every line in a garnish section (`To garnish`,
   `For garnish`, `Garnish:`, `To decorate`, `For decoration`) as
   `IngredientUsage::Garnish`. The whole heading must match, and serving

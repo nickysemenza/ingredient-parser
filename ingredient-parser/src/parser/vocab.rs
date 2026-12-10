@@ -104,6 +104,21 @@ pub(crate) const DEFAULT_PREPARATION_ADJECTIVES: &[&str] = &[
     "divided",
 ];
 
+/// Bare descriptive adjectives that can open a comma-coordinated pre-nominal
+/// series naming one food: "dry, spicy bourbon", "dry, crisp white wine". The
+/// segmenter merges such a series into the name instead of leaving the first
+/// adjective as the name. Deliberately disjoint from
+/// [`DEFAULT_PREPARATION_ADJECTIVES`] ("fresh" is extracted as preparation
+/// already), and never extracted from a name on its own, so "dry white wine"
+/// and "dry mustard" keep their identity. See
+/// `segment::coordinate_adjective_end`.
+pub(crate) const COORDINATE_ADJECTIVES: &[&str] = &[
+    "dry", "crisp", "sweet", "tart", "spicy", "smoky", "firm", "ripe", "rich", "sharp", "mild",
+    "dark", "light", "hot", "cold", "bright", "tangy", "bold", "smooth", "fruity", "nutty",
+    "earthy", "aromatic", "fragrant", "creamy", "crunchy", "tender", "juicy", "meaty", "lean",
+    "fatty", "thick", "thin", "fine", "coarse",
+];
+
 /// Purpose phrases that get extracted into the modifier (e.g. "for garnish").
 /// These describe what the ingredient is used for.
 pub(crate) const DEFAULT_PURPOSE_PHRASES: &[&str] = &[
@@ -635,6 +650,18 @@ mod tests {
         }
     }
 
+    // A coordinate adjective that were also a preparation adjective would be
+    // classified as a leading prep clause before the coordination pass sees it.
+    #[test]
+    fn coordinate_adjectives_disjoint_from_preparation_adjectives() {
+        for adjective in COORDINATE_ADJECTIVES {
+            assert!(
+                !DEFAULT_PREPARATION_ADJECTIVES.contains(adjective),
+                "coordinate adjective {adjective:?} also appears in DEFAULT_PREPARATION_ADJECTIVES"
+            );
+        }
+    }
+
     // Hygiene: every membership list is duplicate-free and lowercase. Consumers
     // lowercase input before matching, so an upper-cased entry would be dead code.
     #[test]
@@ -664,6 +691,7 @@ mod tests {
             ("INTENSIFIER_ADVERBS", INTENSIFIER_ADVERBS),
             ("MANNER_ADVERBS", MANNER_ADVERBS),
             ("CONTAINER_NOUNS", CONTAINER_NOUNS),
+            ("COORDINATE_ADJECTIVES", COORDINATE_ADJECTIVES),
             ("RETAIL_CONTAINER_UNITS", RETAIL_CONTAINER_UNITS),
             ("MULTIPACK_INNER_UNITS", MULTIPACK_INNER_UNITS),
             ("DISTANCE_UNIT_BASES", DISTANCE_UNIT_BASES),

@@ -541,15 +541,24 @@ impl IngredientParser {
         trace_clauses(rest, &clauses);
         let mut found_name = false;
         let mut leading_prep = false;
+        // The last clause index merged into the name, and whether that merge is
+        // opaque alternative identity (whose aliases stay with their conjunct)
+        // rather than a coordinate-adjective series.
         let mut coordination_end = None;
+        let mut opaque_coordination = false;
         for (clause_index, clause) in clauses.iter().enumerate() {
-            let candidate_coordination_end = if found_name {
-                None
+            let (candidate_coordination_end, candidate_opaque) = if found_name {
+                (None, false)
+            } else if let Some(end) = opaque_coordination_end(&clauses, clause_index, &mp) {
+                (Some(end), true)
             } else {
-                opaque_coordination_end(&clauses, clause_index, &mp)
+                (coordinate_adjective_end(&clauses, clause_index), false)
             };
-            let coordinated_name = coordination_end.is_some_and(|end| clause_index <= end)
-                || candidate_coordination_end.is_some();
+            let merged = coordination_end.is_some_and(|end| clause_index <= end);
+            let coordinated_name = (merged && opaque_coordination) || candidate_opaque;
+            // A coordinate-adjective conjunct is part of the name clause, so its
+            // parentheticals resolve as they would on an uncoordinated name.
+            let descriptive_tail = found_name && (!merged || opaque_coordination);
             let mut text = SourceText::default();
             let mut cursor = clause.range.start;
             for p in &clause.parens {
@@ -570,7 +579,9 @@ impl IngredientParser {
                     ParenKind::Alias if coordinated_name => {
                         text.append(&rest[p.range.clone()], base + p.range.start);
                     }
-                    ParenKind::Descriptive | ParenKind::Alias | ParenKind::Other if found_name => {
+                    ParenKind::Descriptive | ParenKind::Alias | ParenKind::Other
+                        if descriptive_tail =>
+                    {
                         // Parenthetical details in a descriptive tail stay in
                         // their host phrase: "cut into (1-inch) pieces".
                         text.append(&rest[p.range.clone()], base + p.range.start);
@@ -641,6 +652,7 @@ impl IngredientParser {
             }
             parsed.set_name(text);
             coordination_end = candidate_coordination_end;
+            opaque_coordination = candidate_opaque;
             if clause.kind == ClauseKind::MinusMeasure {
                 let prefix = parsed.name.split_once(' ').map(|(_, r)| r).unwrap_or("");
                 if let Ok((remaining, _)) = mp.parse_measurement_list(prefix)
@@ -966,6 +978,50 @@ fn opaque_coordination_end(
     None
 }
 
+/// Comma-split coordinate adjectives before their noun name one food:
+/// "dry, spicy bourbon", "dry, crisp white wine". When the name clause is a bare
+/// [`vocab::COORDINATE_ADJECTIVES`] series, merge it (and at most a couple more
+/// such clauses) through the first noun clause. Anything else — a preparation
+/// tail, prose, a quantity, or a non-comma separator — ends the scan unmerged.
+fn coordinate_adjective_end(clauses: &[Clause<'_>], start: usize) -> Option<usize> {
+    const MAX_ADJECTIVE_CLAUSES: usize = 3;
+    for (index, clause) in clauses
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(MAX_ADJECTIVE_CLAUSES + 1)
+    {
+        if clause.kind != ClauseKind::HeadCandidate || (index > start && clause.sep != ", ") {
+            return None;
+        }
+        let words: Vec<String> = clause
+            .stripped
+            .split_whitespace()
+            .map(token::norm)
+            .collect();
+        if words.is_empty() {
+            return None;
+        }
+        if words
+            .iter()
+            .all(|w| vocab::COORDINATE_ADJECTIVES.contains(&w.as_str()))
+        {
+            continue;
+        }
+        let head = words.last().map_or("", String::as_str);
+        let noun_clause = index > start
+            && !token::is_prep_token(&words[0])
+            && !token::is_prep_token(head)
+            && !vocab::COORDINATE_ADJECTIVES.contains(&head)
+            && !clause.stripped.chars().any(|c| c.is_ascii_digit())
+            && !words
+                .iter()
+                .any(|w| vocab::MODIFIER_STOPWORDS.contains(&w.as_str()));
+        return noun_clause.then_some(index);
+    }
+    None
+}
+
 /// A dimension after a top-level delimiter belongs to that descriptive tail.
 /// Inside the ingredient clause, a preparation preposition also starts a tail.
 fn ingredient_dimension_limit(input: &str) -> usize {
@@ -1028,6 +1084,30 @@ mod tests {
             .map(|r| (r.start, r.end))
             .collect();
         assert_eq!(ranges, expected);
+    }
+
+    /// Comma-split pre-nominal adjectives name one food; a following
+    /// preparation clause and an uncoordinated name stay as they were.
+    #[rstest]
+    #[case("460ml dry, spicy bourbon", "dry, spicy bourbon", None)]
+    #[case("½ cup dry, crisp white wine", "dry, crisp white wine", None)]
+    #[case("1 cup dry white wine", "dry white wine", None)]
+    #[case(
+        "1 cup dry, crisp white wine (such as Sauvignon Blanc), chilled",
+        "dry, crisp white wine",
+        Some("such as Sauvignon Blanc, chilled")
+    )]
+    #[case("1 cup flour, sifted", "flour", Some("sifted"))]
+    #[case("1 cup dry, chilled", "dry", Some("chilled"))]
+    fn coordinate_adjectives_merge_into_name(
+        #[case] input: &str,
+        #[case] name: &str,
+        #[case] modifier: Option<&str>,
+    ) {
+        let ingredient = IngredientParser::new().from_str(input);
+        let names: Vec<&str> = ingredient.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, [name], "input: {input}");
+        assert_eq!(ingredient.modifier.as_deref(), modifier, "input: {input}");
     }
 
     #[test]
