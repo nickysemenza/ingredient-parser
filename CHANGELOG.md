@@ -117,6 +117,11 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Fixed
 
+- `classify_usage` classifies every line in a garnish section (`To garnish`,
+  `For garnish`, `Garnish:`, `To decorate`, `For decoration`) as
+  `IngredientUsage::Garnish`. The whole heading must match, and serving
+  sections (`To serve`, `For serving`) stay `Normal`, since they hold
+  accompaniments that are eaten in full.
 - Doubled parenthetical wrappers, as emitted by WP Recipe Maker when an
   authored note already has parens (`1 pound ground pork ((450g))`), are
   collapsed during normalization. The wrapped amount, `(optional)` marker, or
