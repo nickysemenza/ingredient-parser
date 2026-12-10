@@ -681,3 +681,11 @@
 {"input": "Overnight poolish (see page 58) (250 g) | 25%", "name": "Overnight poolish", "amounts": [{"unit": "g", "value": 250}]}
 {"input": "Whole-grain Kamut flour | BAKER’S %: 60%", "name": "Whole-grain Kamut flour"}
 {"input": "Kefir Butter (see page 245) or unsalted butter (160 g) | 45%", "name": "Kefir Butter or unsalted butter", "items": ["Kefir Butter","unsalted butter"], "items_relation": "alternate", "amounts": [{"unit": "g", "value": 160}]}
+// --- comma-split coordinate adjectives and paren-less hyphenated size ranges (Cubby catalog sweep, 2026-12-10) ---
+{"input": "460ml dry, spicy bourbon", "name": "dry, spicy bourbon", "amounts": [{"unit": "ml", "value": 460}]}
+{"input": "½ cup dry, crisp white wine", "name": "dry, crisp white wine", "amounts": [{"unit": "cup", "value": 0.5}]}
+{"input": "1 cup dry white wine", "name": "dry white wine", "amounts": [{"unit": "cup", "value": 1}]}
+{"input": "1 tsp dry mustard", "name": "dry mustard", "amounts": [{"unit": "tsp", "value": 1}]}
+{"input": "One 3- to 4-pound chicken", "name": "chicken", "amounts": [{"unit": "whole", "value": 1}, {"unit": "lb", "value": 3, "upper_value": 4}]}
+{"input": "One 1 1/2-pound chicken", "name": "chicken", "amounts": [{"unit": "whole", "value": 1}, {"unit": "lb", "value": 1.5}]}
+{"input": "1 4-to-5-pound chicken", "name": "chicken", "amounts": [{"unit": "whole", "value": 1}, {"unit": "lb", "value": 4, "upper_value": 5}]}

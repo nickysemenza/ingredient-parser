@@ -15,7 +15,7 @@ use nom_language::error::VerboseError;
 use crate::parser::Res;
 use crate::quantity::{AmountExpr, QuantityTerm};
 use crate::traced_parser;
-use crate::unit::Measure;
+use crate::unit::{Measure, Unit};
 
 use super::guards::find_matching_paren;
 use super::{DEFAULT_UNIT, MeasurementParser};
@@ -31,6 +31,16 @@ fn after_container(input: &str) -> &str {
     } else {
         input
     }
+}
+
+/// True when the last word of `consumed` is a hyphen-attached unit such as
+/// `"4-pound"`, `"1/2-pound"`, or `"8-oz."` (a trailing period is tolerated).
+fn ends_with_hyphenated_unit(consumed: &str) -> bool {
+    consumed
+        .split_whitespace()
+        .next_back()
+        .and_then(|word| word.trim_end_matches('.').rsplit_once('-'))
+        .is_some_and(|(_, unit)| !unit.is_empty() && unit.chars().all(char::is_alphabetic))
 }
 
 impl<'a> MeasurementParser<'a> {
@@ -145,7 +155,7 @@ impl<'a> MeasurementParser<'a> {
         // two equivalents with per_unit sizes `200 g` and `7 oz` on count `2 block`.
         if let Some(size) = rest.strip_prefix('×') {
             let (rest, primary) = self.parse_single_measurement(size.trim_start())?;
-            if matches!(primary.unit(), crate::unit::Unit::Whole) {
+            if matches!(primary.unit(), Unit::Whole) {
                 return Err(reject());
             }
             let mut sizes = vec![primary];
@@ -172,25 +182,19 @@ impl<'a> MeasurementParser<'a> {
             return Ok((after, exprs));
         }
 
-        // Extract the size string and the remainder after it, for either the
-        // parenthesized form "(…)" or the bare hyphenated adjective "10-ounce".
-        let (inner, after) = if rest.starts_with('(') {
+        // Extract the per-unit size(s) and the remainder after them, for either
+        // the parenthesized form "(…)" or the bare hyphenated adjective
+        // "10-ounce" / "1 1/2-pound" / "3- to 4-pound".
+        let (sizes, after) = if rest.starts_with('(') {
             let close = find_matching_paren(rest).ok_or_else(reject)?;
-            (&rest[1..close], rest[close + 1..].trim_start())
+            let inner_norm = rest[1..close].replace('-', " ");
+            let sizes = match self.parse_measurement_list(inner_norm.as_str()) {
+                Ok((r, m)) if r.trim().is_empty() && !m.is_empty() => m,
+                _ => return Err(reject()),
+            };
+            (sizes, rest[close + 1..].trim_start())
         } else {
-            let starts_size_adjective = rest
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_digit() || c == '-' || crate::fraction::is_vulgar(c));
-            if !starts_size_adjective {
-                return Err(reject());
-            }
-            let tok_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let size = &rest[..tok_end];
-            if !size.contains('-') {
-                return Err(reject());
-            }
-            (size, rest[tok_end..].trim_start())
+            self.hyphenated_size(rest).ok_or_else(reject)?
         };
 
         let first_end = after.find(char::is_whitespace).unwrap_or(after.len());
@@ -210,18 +214,52 @@ impl<'a> MeasurementParser<'a> {
             }
         };
 
-        let inner_norm = inner.replace('-', " ");
-        let inner_measures = match self.parse_measurement_list(inner_norm.as_str()) {
-            Ok((r, m)) if r.trim().is_empty() && !m.is_empty() => m,
-            _ => return Err(reject()),
-        };
-
         let count_measure = Measure::from_parts(container.as_str(), value.0, value.1);
-        let exprs = inner_measures
+        let exprs = sizes
             .into_iter()
             .map(|pu| AmountExpr::with_per_unit(count_measure.clone(), pu))
             .collect();
         Ok((after_rest, exprs))
+    }
+
+    /// A paren-less hyphenated size adjective at the start of `rest` and the
+    /// text after it: `"10-ounce"`, `"1 1/2-pound"`, `"3- to 4-pound"`,
+    /// `"4-to-5-pound"`. Every size must carry a real unit, so a unitless
+    /// value ("3-") or a plain following measure ("2-3 cups") is never a size.
+    fn hyphenated_size<'b>(&self, rest: &'b str) -> Option<(Vec<Measure>, &'b str)> {
+        if !rest
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
+        {
+            return None;
+        }
+        // The measurement grammar owns mixed numbers and spaced ranges; the span
+        // it consumes must end in a hyphen-attached unit.
+        if let Ok((after, size)) = self.parse_single_measurement(rest)
+            && !matches!(size.unit(), Unit::Whole)
+            && ends_with_hyphenated_unit(&rest[..rest.len() - after.len()])
+        {
+            // An abbreviation's period ("8-oz. packages") belongs to the size.
+            let after = after.strip_prefix('.').unwrap_or(after);
+            return Some((vec![size], after.trim_start()));
+        }
+        // A single fully hyphenated token ("4-to-5-pound") reads as its
+        // space-separated form.
+        let tok_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let token = &rest[..tok_end];
+        if !token.contains('-') {
+            return None;
+        }
+        let normalized = token.replace('-', " ");
+        let sizes = match self.parse_measurement_list(normalized.as_str()) {
+            Ok((r, m)) if r.trim().is_empty() && !m.is_empty() => m,
+            _ => return None,
+        };
+        sizes
+            .iter()
+            .all(|m| !matches!(m.unit(), Unit::Whole))
+            .then(|| (sizes, rest[tok_end..].trim_start()))
     }
 
     /// Parse additive expressions with `"plus"` or `"+"`, e.g.
@@ -346,6 +384,48 @@ mod tests {
         assert_eq!(eff.len(), 2, "input: {input}");
         assert_eq!(eff[0].unit_as_string(), "whole");
         assert_eq!(eff[1].unit_as_string(), "oz");
+    }
+
+    /// A paren-less size may be a mixed number or a range, but always carries
+    /// its own unit: `"One 3- to 4-pound chicken"` -> `1 whole` per `3–4 lb`.
+    #[rstest]
+    #[case::spaced_range("One 3- to 4-pound chicken", 3.0, Some(4.0))]
+    #[case::mixed_number("One 1 1/2-pound chicken", 1.5, None)]
+    #[case::hyphenated_range("1 4-to-5-pound chicken", 4.0, Some(5.0))]
+    #[case::abbreviation("One 8-oz. block", 8.0, None)]
+    fn test_hyphenated_size_shapes(
+        units_fx: HashSet<String>,
+        #[case] input: &str,
+        #[case] value: f64,
+        #[case] upper: Option<f64>,
+    ) {
+        let parser = MeasurementParser::new(&units_fx, MeasurementMode::IngredientList);
+        let (rest, exprs) = parser
+            .parse_count_with_parenthetical_size_expr(input)
+            .unwrap();
+        assert_eq!(exprs.len(), 1, "input: {input}");
+        let size = exprs[0].terms[0].per_unit.as_ref().unwrap();
+        assert_ne!(size.unit_as_string(), "whole", "input: {input}");
+        assert!((size.value() - value).abs() < 1e-6, "input: {input}");
+        assert_eq!(size.upper_value(), upper, "input: {input}");
+        assert!(
+            rest.trim_end().ends_with("chicken") || rest.is_empty(),
+            "input: {input}"
+        );
+    }
+
+    /// A unitless value or a plain following measure is never a per-unit size.
+    #[rstest]
+    #[case::plain_measure("1 2-3 cups water")]
+    #[case::unitless("1 3- to 4 apples")]
+    fn test_hyphenated_size_rejects_non_size(units_fx: HashSet<String>, #[case] input: &str) {
+        let parser = MeasurementParser::new(&units_fx, MeasurementMode::IngredientList);
+        assert!(
+            parser
+                .parse_count_with_parenthetical_size_expr(input)
+                .is_err(),
+            "input: {input}"
+        );
     }
 
     #[rstest]
