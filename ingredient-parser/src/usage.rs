@@ -19,8 +19,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::parser::vocab::{
-    DREDGING_PHRASES, FRYING_PHRASES, GARNISH_PHRASES, MARINADE_PHRASES, MARINADE_SECTION_WORDS,
-    PAN_GREASE_PHRASES, SEASONING_PHRASES,
+    DREDGING_PHRASES, FRYING_PHRASES, GARNISH_PHRASES, GARNISH_SECTION_HEADINGS, MARINADE_PHRASES,
+    MARINADE_SECTION_WORDS, PAN_GREASE_PHRASES, SEASONING_PHRASES,
 };
 
 /// The role an ingredient line plays in a recipe, as declared by its text.
@@ -48,7 +48,8 @@ pub enum IngredientUsage {
     Seasoning,
     /// Dry coating that only partially adheres ("flour, for dredging").
     Dredging,
-    /// Decorative finish ("parsley, for garnish").
+    /// Decorative finish ("parsley, for garnish"), or any line in a garnish
+    /// section ("To garnish", "For decoration").
     Garnish,
     /// Marinade/brine component, mostly discarded after use. Usually signaled
     /// by the *section* name ("For the marinade"), not the line.
@@ -73,7 +74,8 @@ const RULES: &[(&[&str], IngredientUsage)] = &[
 /// puts "for frying" etc.), then the raw line (covers phrases the extractor
 /// missed or rows that never went through the parser), then the name (covers
 /// fallback parses where the whole line became the name). `section_name` is
-/// consulted last, only for marinade/brine sections.
+/// consulted last, only for marinade/brine and garnish sections, so a line's
+/// own declared purpose ("oil, for frying" under "To garnish") still wins.
 ///
 /// ```
 /// use ingredient::usage::{classify_usage, IngredientUsage};
@@ -90,6 +92,15 @@ const RULES: &[(&[&str], IngredientUsage)] = &[
 /// assert_eq!(
 ///     classify_usage("soy sauce", None, None, Some("For the marinade")),
 ///     IngredientUsage::Marinade
+/// );
+/// assert_eq!(
+///     classify_usage("pomegranate seeds", None, None, Some("TO GARNISH")),
+///     IngredientUsage::Garnish
+/// );
+/// // Serving accompaniments are eaten in full, not garnish.
+/// assert_eq!(
+///     classify_usage("naan", None, None, Some("To serve")),
+///     IngredientUsage::Normal
 /// );
 /// ```
 pub fn classify_usage(
@@ -123,17 +134,30 @@ pub fn classify_usage(
         }
     }
 
-    if let Some(section) = section_name {
-        let section = section.to_lowercase();
-        if MARINADE_SECTION_WORDS
-            .iter()
-            .any(|w| find_phrase(&section, w).is_some())
-        {
-            return IngredientUsage::Marinade;
-        }
-    }
+    section_name
+        .and_then(section_usage)
+        .unwrap_or(IngredientUsage::Normal)
+}
 
-    IngredientUsage::Normal
+/// The role a section heading assigns to every line under it, if any.
+///
+/// Marinade/brine words match anywhere in the heading ("For the marinade");
+/// garnish headings must match the whole heading after lowercasing and
+/// trimming whitespace and trailing punctuation ("Garnish:" → "garnish").
+fn section_usage(section: &str) -> Option<IngredientUsage> {
+    let section = section.to_lowercase();
+    if MARINADE_SECTION_WORDS
+        .iter()
+        .any(|w| find_phrase(&section, w).is_some())
+    {
+        return Some(IngredientUsage::Marinade);
+    }
+    let heading = section
+        .trim()
+        .trim_end_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace());
+    GARNISH_SECTION_HEADINGS
+        .contains(&heading)
+        .then_some(IngredientUsage::Garnish)
 }
 
 /// Find `phrase` in `haystack` at word boundaries (both already lowercase).
@@ -263,6 +287,23 @@ mod tests {
     )]
     #[case("kosher salt", None, None, Some("Brine"), IngredientUsage::Marinade)]
     #[case("chicken thighs", None, None, Some("Chicken"), IngredientUsage::Normal)]
+    // Section-name garnish: whole-heading match only.
+    #[case(
+        "mint leaves",
+        None,
+        None,
+        Some("To garnish"),
+        IngredientUsage::Garnish
+    )]
+    #[case("naan", None, None, Some("To serve"), IngredientUsage::Normal)]
+    // The line's own declared purpose outranks the section.
+    #[case(
+        "oil",
+        Some("for frying"),
+        None,
+        Some("To garnish"),
+        IngredientUsage::FryingMedium
+    )]
     // raw_line-only signal (manual rows that never parsed a modifier).
     #[case(
         "oil",
@@ -374,6 +415,23 @@ mod tests {
             expected,
             "name={name:?} modifier={modifier:?} raw_line={raw_line:?} section={section:?}"
         );
+    }
+
+    #[rstest]
+    #[case("TO GARNISH", Some(IngredientUsage::Garnish))]
+    #[case("For garnish", Some(IngredientUsage::Garnish))]
+    #[case("Garnish:", Some(IngredientUsage::Garnish))]
+    #[case("  for garnishing.  ", Some(IngredientUsage::Garnish))]
+    #[case("To decorate", Some(IngredientUsage::Garnish))]
+    #[case("For decoration", Some(IngredientUsage::Garnish))]
+    #[case("To serve", None)]
+    #[case("For serving", None)]
+    #[case("To serve:", None)]
+    #[case("Garnish Salad", None)]
+    #[case("Chicken", None)]
+    #[case("For the marinade", Some(IngredientUsage::Marinade))]
+    fn section(#[case] heading: &str, #[case] expected: Option<IngredientUsage>) {
+        assert_eq!(section_usage(heading), expected, "heading={heading:?}");
     }
 
     #[test]

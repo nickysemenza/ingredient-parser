@@ -170,6 +170,22 @@ pub(crate) const MARINADE_PHRASES: &[&str] = &["for the marinade", "for marinati
 /// "For the marinade", "Brine").
 pub(crate) const MARINADE_SECTION_WORDS: &[&str] = &["marinade", "marinating", "brine"];
 
+/// Whole section headings that mark every ingredient in the section as garnish
+/// ("To garnish", "For decoration"). Matched against the entire normalized
+/// heading — not word-anchored like [`MARINADE_SECTION_WORDS`] — so a dish
+/// title such as "Garnish Salad" stays Normal. Serving sections ("To serve",
+/// "For serving") are deliberately absent: they hold substantial accompaniments
+/// such as rice, naan or chutney that are eaten in full.
+pub(crate) const GARNISH_SECTION_HEADINGS: &[&str] = &[
+    "garnish",
+    "garnishing",
+    "to garnish",
+    "for garnish",
+    "for garnishing",
+    "to decorate",
+    "for decoration",
+];
+
 /// Non-standard units that aren't really convertible, seeded into the parser's
 /// unit set. Note: "whole" is deliberately NOT included — it's the built-in
 /// `Unit::Whole`, and listing it here would parse "whole wheat flour" as having
@@ -636,6 +652,7 @@ mod tests {
             ("SEASONING_PHRASES", SEASONING_PHRASES),
             ("MARINADE_PHRASES", MARINADE_PHRASES),
             ("MARINADE_SECTION_WORDS", MARINADE_SECTION_WORDS),
+            ("GARNISH_SECTION_HEADINGS", GARNISH_SECTION_HEADINGS),
             ("NON_STANDARD_UNITS", NON_STANDARD_UNITS),
             ("VAGUE_UNITS", VAGUE_UNITS),
             ("SIZE_QUALIFIABLE_UNITS", SIZE_QUALIFIABLE_UNITS),
