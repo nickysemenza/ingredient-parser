@@ -13,7 +13,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::unit::{Measure, MeasureKind, Unit};
+use crate::unit::measure::TSP_TO_ML;
+use crate::unit::{Measure, MeasureKind, Unit, singular};
 
 /// A single term inside an additive [`AmountExpr`].
 #[derive(Clone, PartialEq, Eq, PartialOrd, Debug, Serialize, Deserialize)]
@@ -262,28 +263,54 @@ impl MeasuredQuantity {
         out
     }
 
-    /// Preferred canonical measure: first weight measure in [`Self::effective_measures`],
-    /// else first effective measure.
+    /// Preferred canonical measure among [`Self::effective_measures`], using
+    /// [`canonical_measure`]'s precedence (metric weight, then imperial weight,
+    /// then the first effective measure).
     pub fn canonical_amount(&self) -> Option<Measure> {
-        let measures = self.effective_measures();
-        measures
-            .iter()
-            .find(|m| matches!(m.kind(), MeasureKind::Weight))
-            .or_else(|| measures.first())
-            .cloned()
+        canonical_measure(&self.effective_measures()).cloned()
     }
 
-    /// First explicit or derived weight measure (including `count * per_unit`
-    /// totals like `2 * 14.5 oz = 29 oz`).
+    /// Preferred explicit or derived weight measure (including `count * per_unit`
+    /// totals like `2 * 14.5 oz = 29 oz`): first metric weight, else first
+    /// imperial weight.
     pub fn canonical_weight(&self) -> Option<Measure> {
-        self.effective_measures()
-            .into_iter()
-            .find(|m| matches!(m.kind(), MeasureKind::Weight))
+        canonical_weight_measure(&self.effective_measures()).cloned()
     }
 
     /// Total weight in grams if any effective measure has [`MeasureKind::Weight`].
     pub fn canonical_weight_grams(&self) -> Option<f64> {
         self.canonical_weight().map(|m| m.normalize().value())
+    }
+
+    /// Resolve [`Self::effective_measures`] together with a quantified
+    /// [`PlusExtra`].
+    ///
+    /// Compatible extras (same unit, weight + weight, volume + volume) are added
+    /// into every matching primary equivalent, preserving ranges. Extras that
+    /// need an ingredient's conversion graph (e.g. `"200 g flour, plus 2 tbsp"`)
+    /// land in [`ResolvedQuantity::extra`]. Unquantified extras (`"plus more for
+    /// dusting"`) leave `primary` unchanged.
+    ///
+    /// Persisted values from older parser versions are repaired from
+    /// [`PlusExtra::text`]: a bare `1 whole` stored for `"plus an extra sprig"`
+    /// reads as `1 sprig`, and a missing amount on `"plus another sprig"` reads
+    /// as `1 sprig`.
+    pub fn resolve_with_plus_extra(&self) -> ResolvedQuantity {
+        let mut primary = self.effective_measures();
+        let mut extra = Vec::new();
+        for measure in plus_extra_measures(self.plus_extra.as_ref(), &primary) {
+            let mut folded = false;
+            for base in &mut primary {
+                if let Some(summed) = add_compatible_measure(base, &measure) {
+                    *base = summed;
+                    folded = true;
+                }
+            }
+            if !folded {
+                extra.push(measure);
+            }
+        }
+        ResolvedQuantity { primary, extra }
     }
 
     /// Scale every equivalent (and any explicit `plus_extra` amount) by `factor`.
@@ -294,6 +321,176 @@ impl MeasuredQuantity {
             plus_extra: self.plus_extra.as_ref().map(|p| p.scale(factor)),
         }
     }
+}
+
+/// Primary equivalents with compatible quantified `plus_extra` folded in, plus
+/// any quantified extras that need an ingredient's conversion graph to combine.
+///
+/// Returned by [`MeasuredQuantity::resolve_with_plus_extra`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResolvedQuantity {
+    /// Effective equivalents, each including every compatible extra amount.
+    pub primary: Vec<Measure>,
+    /// Quantified extras incompatible with every primary equivalent
+    /// (e.g. `2 tbsp` for `"200 g flour, plus 2 tbsp"`).
+    pub extra: Vec<Measure>,
+}
+
+fn is_metric_weight(unit: &Unit) -> bool {
+    matches!(
+        unit.normalize(),
+        Unit::Milligram | Unit::Gram | Unit::Kilogram
+    )
+}
+
+fn canonical_weight_measure(measures: &[Measure]) -> Option<&Measure> {
+    measures
+        .iter()
+        .find(|m| is_metric_weight(m.unit()))
+        .or_else(|| {
+            measures
+                .iter()
+                .find(|m| matches!(m.kind(), MeasureKind::Weight))
+        })
+}
+
+/// Pick the canonical measure from a list of equivalents.
+///
+/// Precedence:
+/// 1. First metric weight (`mg`, `g`, `kg`), regardless of whether it was
+///    written before or after an imperial weight.
+/// 2. First imperial weight (`oz`, `lb`).
+/// 3. First measure as written.
+///
+/// ```
+/// use ingredient::canonical_measure;
+/// use ingredient::unit::Measure;
+///
+/// let amounts = [
+///     Measure::new("cup", 1.0),
+///     Measure::new("oz", 1.0),
+///     Measure::new("g", 25.0),
+/// ];
+/// assert_eq!(canonical_measure(&amounts), Some(&amounts[2]));
+/// ```
+pub fn canonical_measure(measures: &[Measure]) -> Option<&Measure> {
+    canonical_weight_measure(measures).or_else(|| measures.first())
+}
+
+/// Grams per unit for weights, milliliters per unit for volumes.
+fn fixed_base_factor(unit: &Unit) -> Option<(MeasureKind, f64)> {
+    let base = Measure::new(&unit.to_str(), 1.0).normalize();
+    match base.unit() {
+        Unit::Gram => Some((MeasureKind::Weight, base.value())),
+        Unit::Milliliter => Some((MeasureKind::Volume, base.value())),
+        Unit::Teaspoon => Some((MeasureKind::Volume, base.value() * TSP_TO_ML)),
+        _ => None,
+    }
+}
+
+/// Exact factor converting `from` into `to`, when no ingredient density is needed.
+fn fixed_conversion_factor(from: &Unit, to: &Unit) -> Option<f64> {
+    if from.normalize() == to.normalize() {
+        return Some(1.0);
+    }
+    let (from_kind, from_factor) = fixed_base_factor(from)?;
+    let (to_kind, to_factor) = fixed_base_factor(to)?;
+    (from_kind == to_kind && to_factor > 0.0).then(|| from_factor / to_factor)
+}
+
+/// Add `extra` into `base` in `base`'s unit when a fixed conversion exists,
+/// carrying ranges from either side.
+fn add_compatible_measure(base: &Measure, extra: &Measure) -> Option<Measure> {
+    let factor = fixed_conversion_factor(extra.unit(), base.unit())?;
+    let add_lo = extra.value() * factor;
+    let lo = base.value() + add_lo;
+    if !add_lo.is_finite() || add_lo <= 0.0 || !lo.is_finite() {
+        return None;
+    }
+    let add_hi = extra.upper_value().map_or(add_lo, |u| u * factor);
+    let hi = base.upper_value().unwrap_or(base.value()) + add_hi;
+    let unit = base.unit().to_str();
+    if hi.is_finite() && hi > lo {
+        Some(Measure::with_range(&unit, lo, hi))
+    } else {
+        Some(Measure::new(&unit, lo))
+    }
+}
+
+fn is_bare_whole(measure: &Measure) -> bool {
+    measure.unit().normalize() == Unit::Whole
+}
+
+fn names_unit(text: &str, unit: &str) -> bool {
+    let target = singular(unit.trim()).to_ascii_lowercase();
+    !target.is_empty()
+        && text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|tok| !tok.is_empty())
+            .any(|tok| singular(&tok.to_ascii_lowercase()) == target)
+}
+
+fn with_unit(measure: &Measure, unit: &str) -> Measure {
+    match measure.upper_value() {
+        Some(upper) if upper > measure.value() => Measure::with_range(unit, measure.value(), upper),
+        _ => Measure::new(unit, measure.value()),
+    }
+}
+
+/// Rebind a bare `whole` extra stored by an older parser to the unit its text
+/// names: first via the current clause parser, then via a primary unit named in
+/// the text (`"plus an extra wedge"` with `1 wedge`).
+fn repair_bare_whole(
+    measure: Measure,
+    reparsed: &[Measure],
+    text: &str,
+    primary: &[Measure],
+) -> Measure {
+    if !is_bare_whole(&measure) {
+        return measure;
+    }
+    if let Some(specific) = reparsed.iter().find(|m| !is_bare_whole(m)) {
+        return with_unit(&measure, &specific.unit().to_str());
+    }
+    primary
+        .iter()
+        .filter(|p| !is_bare_whole(p))
+        .map(|p| p.unit().to_str())
+        .find(|unit| names_unit(text, unit))
+        .map_or(measure.clone(), |unit| with_unit(&measure, &unit))
+}
+
+fn plus_extra_measures(plus_extra: Option<&PlusExtra>, primary: &[Measure]) -> Vec<Measure> {
+    let Some(pe) = plus_extra else {
+        return Vec::new();
+    };
+    let positive = |m: &Measure| m.value().is_finite() && m.value() > 0.0;
+    let stored: Vec<Measure> = pe
+        .amount
+        .as_ref()
+        .map(AmountExpr::effective_measures)
+        .unwrap_or_default();
+    if !stored.is_empty() && !stored.iter().any(is_bare_whole) {
+        return stored.into_iter().filter(positive).collect();
+    }
+
+    let (reparsed, _) =
+        crate::parser::ir::parse_plus_clause(&pe.text, crate::default_parser().units());
+    let reparsed: Vec<Measure> = reparsed
+        .as_ref()
+        .map(AmountExpr::effective_measures)
+        .unwrap_or_default();
+    // Stored values win over the text: `scale` updates `amount` but not `text`.
+    let source = if pe.amount.is_some() {
+        stored
+    } else {
+        reparsed.clone()
+    };
+    source
+        .into_iter()
+        .filter(positive)
+        .map(|m| repair_bare_whole(m, &reparsed, &pe.text, primary))
+        .collect()
 }
 
 /// Top-level quantity of an [`Ingredient`](crate::Ingredient).
@@ -362,13 +559,15 @@ impl Quantity {
         }
     }
 
-    /// Preferred canonical measure (first weight, else first effective measure).
+    /// Preferred canonical measure (metric weight, then imperial weight, then
+    /// first effective measure).
     pub fn canonical_amount(&self) -> Option<Measure> {
         self.as_measured()
             .and_then(MeasuredQuantity::canonical_amount)
     }
 
-    /// First weight measure (including multiplied `count * per_unit` weights).
+    /// Preferred weight measure, metric first (including multiplied
+    /// `count * per_unit` weights).
     pub fn canonical_weight(&self) -> Option<Measure> {
         self.as_measured()
             .and_then(MeasuredQuantity::canonical_weight)
@@ -378,6 +577,14 @@ impl Quantity {
     pub fn canonical_weight_grams(&self) -> Option<f64> {
         self.as_measured()
             .and_then(MeasuredQuantity::canonical_weight_grams)
+    }
+
+    /// Effective measures with any quantified `plus_extra` resolved; see
+    /// [`MeasuredQuantity::resolve_with_plus_extra`]. Empty for [`Quantity::None`].
+    pub fn resolve_with_plus_extra(&self) -> ResolvedQuantity {
+        self.as_measured()
+            .map(MeasuredQuantity::resolve_with_plus_extra)
+            .unwrap_or_default()
     }
 
     /// Whether `"divided"` was specified.

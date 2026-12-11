@@ -127,13 +127,12 @@ fn normalize_mapping_endpoint(m: &Measure) -> (Unit, f64, f64) {
 /// Pick the measure a multi-amount ingredient should resolve from.
 ///
 /// A stated weight is preferred over the written order because it is directly
-/// comparable across products. If no weight is present, retain the first amount
-/// as written. An amount-less ingredient has no canonical measure.
+/// comparable across products, metric weight first (see
+/// [`canonical_measure`](crate::canonical_measure)). If no weight is present,
+/// retain the first amount as written. An amount-less ingredient has no
+/// canonical measure.
 pub fn canonical_amount(amounts: &[Measure]) -> Option<&Measure> {
-    amounts
-        .iter()
-        .find(|measure| matches!(measure.kind(), MeasureKind::Weight))
-        .or_else(|| amounts.first())
+    crate::quantity::canonical_measure(amounts)
 }
 
 /// Convert written amounts to a target kind, preferring the canonical amount.

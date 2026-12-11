@@ -361,24 +361,106 @@ fn extract_plus_extra(
         .find_map(|p| find_plus_clause(&p.value))
         .or_else(|| modifier.and_then(find_plus_clause))?;
 
-    let after_plus = candidate.get(5..).map(str::trim).unwrap_or("");
-
-    let mp = MeasurementParser::new(units, MeasurementMode::IngredientList);
-    let (amount, tail) = if let Ok((rest, exprs)) = mp.parse_amount_expr_list(after_plus)
-        && !exprs.is_empty()
-    {
-        (Some(exprs[0].clone()), rest.trim())
-    } else {
-        (None, after_plus)
-    };
-
-    let purpose = extract_extra_purpose(tail);
+    let (amount, purpose) = parse_plus_clause(candidate, units);
 
     Some(PlusExtra {
         text: candidate.to_string(),
         amount,
         purpose,
     })
+}
+
+/// Adjective/filler words that can sit between a `plus_extra` clause's count and
+/// its unit (e.g. `"plus an extra sprig"`, `"plus 1 to 2 more tbsp"`).
+const EXTRA_FILLER_WORDS: &[&str] = &[
+    "extra",
+    "more",
+    "additional",
+    "spare",
+    "small",
+    "medium",
+    "large",
+    "fresh",
+    "heaping",
+    "scant",
+    "generous",
+];
+
+/// Parse the amount and purpose of a `"plus ..."` clause (the leading `"plus "`
+/// is optional).
+///
+/// Filler adjectives between the count and the unit are skipped, so
+/// `"plus an extra sprig to garnish"` reads as `1 sprig`, and `"plus another
+/// sprig"` reads as `1 sprig`. Clauses without an explicit count
+/// (`"plus more for dusting"`, `"plus extra to serve"`) have no amount.
+pub(crate) fn parse_plus_clause(
+    clause: &str,
+    units: &std::collections::HashSet<String>,
+) -> (Option<AmountExpr>, Option<String>) {
+    let trimmed = clause.trim();
+    let after_plus = match trimmed.get(..5) {
+        Some(head) if head.eq_ignore_ascii_case("plus ") => trimmed[5..].trim(),
+        _ => trimmed,
+    };
+
+    // `"another <unit>"` means one more; `"another 2 tbsp"` keeps its own count.
+    let another_rest = match after_plus.get(..8) {
+        Some(head) if head.eq_ignore_ascii_case("another ") => Some(after_plus[8..].trim_start()),
+        _ => None,
+    };
+    let normalized = match another_rest {
+        Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => rest.to_string(),
+        Some(rest) => format!("1 {rest}"),
+        None => after_plus.to_string(),
+    };
+
+    let mp = MeasurementParser::new(units, MeasurementMode::IngredientList);
+    let Ok((rest, exprs)) = mp.parse_amount_expr_list(&normalized) else {
+        return (None, extract_extra_purpose(&normalized));
+    };
+    let Some(first) = exprs.into_iter().next() else {
+        return (None, extract_extra_purpose(&normalized));
+    };
+
+    // A bare count followed by filler (`"an extra sprig"` -> `1 whole` +
+    // `"extra sprig"`): drop the filler and re-read so the unit is recovered.
+    let all_whole = first
+        .terms
+        .iter()
+        .all(|t| t.per_unit.is_none() && t.measure.unit().normalize() == Unit::Whole);
+    let stripped = strip_leading_fillers(rest.trim_start());
+    if all_whole && stripped.len() < rest.trim_start().len() && !stripped.is_empty() {
+        let count = normalized[..normalized.len() - rest.len()].trim_end();
+        let count = if count.eq_ignore_ascii_case("a") || count.eq_ignore_ascii_case("an") {
+            "1"
+        } else {
+            count
+        };
+        let retry = format!("{count} {stripped}");
+        if let Ok((retry_rest, retry_exprs)) = mp.parse_amount_expr_list(&retry)
+            && let Some(retry_first) = retry_exprs.into_iter().next()
+        {
+            return (Some(retry_first), extract_extra_purpose(retry_rest.trim()));
+        }
+    }
+
+    (Some(first), extract_extra_purpose(rest.trim()))
+}
+
+fn strip_leading_fillers(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    loop {
+        let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let word = rest[..word_end].trim_matches(|c: char| !c.is_alphanumeric());
+        if word.is_empty()
+            || !EXTRA_FILLER_WORDS
+                .iter()
+                .any(|f| f.eq_ignore_ascii_case(word))
+        {
+            return rest;
+        }
+        rest = rest[word_end..].trim_start();
+    }
 }
 
 fn find_plus_clause(text: &str) -> Option<&str> {

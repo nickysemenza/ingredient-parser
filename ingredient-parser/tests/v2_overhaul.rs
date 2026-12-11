@@ -8,9 +8,10 @@ use ingredient::unit::{
     convert_measure_with_qualifier, make_graph, parse_portion_label, singular,
 };
 use ingredient::{
-    DensityQualifier, DriftField, EdibleState, ItemsRelation, PARSER_VERSION, Quantity,
-    ServingsRange, SubRecipeHint, SubRecipeRefMethod, YieldAmount, YieldUnitKind,
-    canonicalize_ingredient_name, from_str, parse_drift, parse_yield,
+    AmountExpr, DensityQualifier, DriftField, EdibleState, ItemsRelation, PARSER_VERSION,
+    PlusExtra, Quantity, ServingsRange, SubRecipeHint, SubRecipeRefMethod, YieldAmount,
+    YieldUnitKind, canonical_measure, canonicalize_ingredient_name, from_str, parse_drift,
+    parse_yield,
 };
 
 #[test]
@@ -91,6 +92,197 @@ fn plus_extra_captures_surplus_specification() {
         extra_q.amount.as_ref().map(|a| a.effective_measures()),
         Some(vec![Measure::new("tsp", 4.0)])
     );
+}
+
+fn assert_measure(m: &Measure, unit: &str, value: f64, upper: Option<f64>) {
+    assert_eq!(m.unit().to_str(), unit, "{m:?}");
+    assert!((m.value() - value).abs() < 1e-6, "{m:?}");
+    match (m.upper_value(), upper) {
+        (Some(a), Some(b)) => assert!((a - b).abs() < 1e-6, "{m:?}"),
+        (a, b) => assert_eq!(a, b, "{m:?}"),
+    }
+}
+
+#[test]
+fn plus_extra_skips_filler_words_and_reads_another_as_one() {
+    let dill = from_str("1 small sprig of dill, plus an extra sprig to garnish");
+    let extra = dill.quantity.plus_extra().unwrap();
+    assert_eq!(
+        extra.amount.as_ref().map(|a| a.effective_measures()),
+        Some(vec![Measure::new("sprig", 1.0)])
+    );
+    assert_eq!(extra.purpose.as_deref(), Some("to garnish"));
+    let resolved = dill.resolve_with_plus_extra();
+    assert!(resolved.extra.is_empty());
+    assert_eq!(resolved.primary.len(), 1);
+    assert_measure(&resolved.primary[0], "sprig", 2.0, None);
+
+    let another = from_str("1 sprig dill, plus another sprig");
+    assert_eq!(
+        another
+            .quantity
+            .plus_extra()
+            .and_then(|e| e.amount.as_ref())
+            .map(|a| a.effective_measures()),
+        Some(vec![Measure::new("sprig", 1.0)])
+    );
+    assert_measure(
+        &another.resolve_with_plus_extra().primary[0],
+        "sprig",
+        2.0,
+        None,
+    );
+
+    let ranged = from_str("1 cup sugar, plus 1 to 2 more tbsp for sprinkling");
+    assert_eq!(
+        ranged
+            .quantity
+            .plus_extra()
+            .and_then(|e| e.amount.as_ref())
+            .map(|a| a.effective_measures()),
+        Some(vec![Measure::with_range("tbsp", 1.0, 2.0)])
+    );
+}
+
+#[test]
+fn plus_extra_unquantified_clauses_stay_unquantified() {
+    for line in [
+        "1 cup flour, plus more for dusting",
+        "1 cup flour, plus more to taste",
+        "1 cup flour, plus extra for serving",
+    ] {
+        let ing = from_str(line);
+        assert!(
+            ing.quantity.plus_extra().unwrap().amount.is_none(),
+            "{line}"
+        );
+        let resolved = ing.resolve_with_plus_extra();
+        assert!(resolved.extra.is_empty(), "{line}");
+        assert_eq!(resolved.primary, vec![Measure::new("cup", 1.0)], "{line}");
+    }
+}
+
+#[test]
+fn plus_extra_cross_dimension_lands_in_extra() {
+    let resolved = from_str("200 g flour, plus 2 tbsp").resolve_with_plus_extra();
+    assert_eq!(resolved.primary, vec![Measure::new("g", 200.0)]);
+    assert_eq!(resolved.extra, vec![Measure::new("tbsp", 2.0)]);
+}
+
+#[test]
+fn plus_extra_folds_into_every_compatible_equivalent() {
+    let resolved =
+        from_str("1 cup (240 ml) milk, plus 2 tbsp for brushing").resolve_with_plus_extra();
+    assert!(resolved.extra.is_empty());
+    assert_eq!(resolved.primary.len(), 2);
+    assert_measure(&resolved.primary[0], "cup", 1.125, None);
+    // 2 tbsp = 6 tsp at the crate's tsp -> ml bridge.
+    assert_measure(&resolved.primary[1], "ml", 240.0 + 6.0 * 4.92892, None);
+}
+
+#[test]
+fn plus_extra_addition_preserves_ranges() {
+    let both = Quantity::from_equivalents(
+        vec![AmountExpr::single(Measure::with_range("cup", 1.0, 2.0))],
+        false,
+        Some(PlusExtra {
+            text: "plus 1 to 2 tbsp".to_string(),
+            amount: Some(AmountExpr::single(Measure::with_range("tbsp", 1.0, 2.0))),
+            purpose: None,
+        }),
+    );
+    let resolved = both.resolve_with_plus_extra();
+    assert_measure(
+        &resolved.primary[0],
+        "cup",
+        1.0 + 1.0 / 16.0,
+        Some(2.0 + 2.0 / 16.0),
+    );
+
+    let extra_only = Quantity::from_equivalents(
+        vec![AmountExpr::single(Measure::new("g", 100.0))],
+        false,
+        Some(PlusExtra {
+            text: "plus 10-20 g".to_string(),
+            amount: Some(AmountExpr::single(Measure::with_range("g", 10.0, 20.0))),
+            purpose: None,
+        }),
+    );
+    assert_measure(
+        &extra_only.resolve_with_plus_extra().primary[0],
+        "g",
+        110.0,
+        Some(120.0),
+    );
+}
+
+#[test]
+fn plus_extra_repairs_legacy_persisted_bare_whole_and_missing_amount() {
+    // Shape stored by earlier parser versions for
+    // "1 small sprig of dill, plus an extra sprig to garnish".
+    let legacy_whole = Quantity::from_equivalents(
+        vec![AmountExpr::single(Measure::new("sprig", 1.0))],
+        false,
+        Some(PlusExtra {
+            text: "plus an extra sprig to garnish".to_string(),
+            amount: Some(AmountExpr::single(Measure::new("whole", 1.0))),
+            purpose: Some("to garnish".to_string()),
+        }),
+    );
+    let resolved = legacy_whole.resolve_with_plus_extra();
+    assert!(resolved.extra.is_empty());
+    assert_eq!(resolved.primary, vec![Measure::new("sprig", 2.0)]);
+
+    // Stored values win over the text, so a scaled legacy amount keeps its count.
+    let scaled = legacy_whole.scale(3.0).resolve_with_plus_extra();
+    assert_eq!(scaled.primary, vec![Measure::new("sprig", 6.0)]);
+
+    // Shape stored for "1 sprig dill, plus another sprig".
+    let legacy_none = Quantity::from_equivalents(
+        vec![AmountExpr::single(Measure::new("sprig", 1.0))],
+        false,
+        Some(PlusExtra {
+            text: "plus another sprig".to_string(),
+            amount: None,
+            purpose: None,
+        }),
+    );
+    assert_eq!(
+        legacy_none.resolve_with_plus_extra().primary,
+        vec![Measure::new("sprig", 2.0)]
+    );
+
+    // A genuine count stays a count.
+    let eggs = from_str("2 eggs, plus 1 large egg for brushing").resolve_with_plus_extra();
+    assert!(eggs.extra.is_empty());
+    assert_eq!(eggs.primary, vec![Measure::new("whole", 3.0)]);
+}
+
+#[test]
+fn canonical_amount_prefers_metric_weight_regardless_of_order() {
+    for line in ["1 cup / 1 oz / 25 g flour", "1 cup / 25 g / 1 oz flour"] {
+        let ing = from_str(line);
+        assert_eq!(
+            ing.canonical_amount(),
+            Some(Measure::new("g", 25.0)),
+            "{line}"
+        );
+        assert_eq!(
+            ing.canonical_weight(),
+            Some(Measure::new("g", 25.0)),
+            "{line}"
+        );
+        assert_eq!(
+            canonical_measure(&ing.effective_measures()),
+            Some(&Measure::new("g", 25.0)),
+            "{line}"
+        );
+    }
+    let imperial_only = [Measure::new("cup", 1.0), Measure::new("lb", 1.0)];
+    assert_eq!(canonical_measure(&imperial_only), Some(&imperial_only[1]));
+    let no_weight = [Measure::new("cup", 1.0), Measure::new("ml", 240.0)];
+    assert_eq!(canonical_measure(&no_weight), Some(&no_weight[0]));
+    assert_eq!(canonical_measure(&[]), None);
 }
 
 #[test]

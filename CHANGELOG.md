@@ -12,6 +12,14 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+- `canonical_measure`: the shared canonical-amount precedence over a list of
+  equivalents (metric weight, then imperial weight, then first as written).
+- `ResolvedQuantity` and `resolve_with_plus_extra` on `MeasuredQuantity`,
+  `Quantity` and `Ingredient`: fold a quantified `plus_extra` into every
+  compatible equivalent (same unit, weight + weight, volume + volume, ranges
+  kept) and keep cross-dimension extras (`"200 g flour, plus 2 tbsp"`) separate.
+  Values persisted by earlier parsers (`1 whole` for `"plus an extra sprig"`, no
+  amount for `"plus another sprig"`) are repaired from the clause text.
 - `parse_quantity` / `IngredientParser::parse_quantity`: the strict inverse of
   `util::format_quantity_ascii`, reading a bare number, fraction, mixed number,
   vulgar fraction, number word or range (and rejecting units or trailing text)
@@ -55,6 +63,9 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Changed
 
+- `canonical_amount` / `canonical_weight` (and `unit::canonical_amount`) prefer
+  a metric weight over an imperial one regardless of written order, so
+  `"1 cup / 1 oz / 25 g"` resolves to `25 g`.
 - `Measure` serializes `upper_value` only for ranges (`{"unit":"cup","value":2}`);
   the TypeScript declarations say `upper_value?: number`. `null` still
   deserializes as absent.
@@ -117,6 +128,10 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Fixed
 
+- `plus_extra` skips filler words between the count and the unit
+  (`"plus an extra sprig to garnish"` is `1 sprig`, not `1 whole`;
+  `"plus 1 to 2 more tbsp"` is `1-2 tbsp`) and reads `"plus another sprig"` as
+  `1 sprig`. Unquantified clauses (`"plus more for dusting"`) still have no amount.
 - A comma-split series of pre-nominal adjectives before a food now names that
   food: `"460ml dry, spicy bourbon"` parses as `"dry, spicy bourbon"` and
   `"½ cup dry, crisp white wine"` as `"dry, crisp white wine"`, instead of

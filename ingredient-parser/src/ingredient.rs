@@ -280,14 +280,22 @@ impl Ingredient {
         self.quantity.effective_measures()
     }
 
-    /// Preferred canonical measure (first weight measure, else first effective measure).
+    /// Preferred canonical measure (metric weight, then imperial weight, then
+    /// first effective measure).
     pub fn canonical_amount(&self) -> Option<Measure> {
         self.quantity.canonical_amount()
     }
 
-    /// First explicit or derived weight measure (including multiplied container weights).
+    /// Preferred explicit or derived weight measure, metric first (including
+    /// multiplied container weights).
     pub fn canonical_weight(&self) -> Option<Measure> {
         self.quantity.canonical_weight()
+    }
+
+    /// Effective measures with any quantified `plus_extra` resolved; see
+    /// [`MeasuredQuantity::resolve_with_plus_extra`](crate::MeasuredQuantity::resolve_with_plus_extra).
+    pub fn resolve_with_plus_extra(&self) -> crate::ResolvedQuantity {
+        self.quantity.resolve_with_plus_extra()
     }
 
     /// Effective quantity for `self.items[index]`, falling back to the line's
