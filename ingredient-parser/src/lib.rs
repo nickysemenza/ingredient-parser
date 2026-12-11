@@ -104,7 +104,10 @@ pub use crate::canonical::{
 pub use crate::drift::{DriftField, ParseDrift, parse_drift};
 pub use crate::error::{IngredientError, IngredientResult};
 pub use crate::ingredient::Ingredient;
-pub use crate::quantity::{AmountExpr, MeasuredQuantity, PlusExtra, Quantity, QuantityTerm};
+pub use crate::quantity::{
+    AmountExpr, MeasuredQuantity, PlusExtra, Quantity, QuantityTerm, ResolvedQuantity,
+    canonical_measure,
+};
 pub use crate::recipe_yield::{
     FULL_RECIPE_UNIT, ParsedRecipeYield, ServingsRange, YieldAmount, YieldUnitKind, parse_yield,
     yield_mappings, yield_ratio,
