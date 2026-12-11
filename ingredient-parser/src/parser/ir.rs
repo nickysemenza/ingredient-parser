@@ -403,18 +403,26 @@ pub(crate) fn parse_plus_clause(
         _ => trimmed,
     };
 
-    // `"another <unit>"` means one more; `"another 2 tbsp"` keeps its own count.
+    let mp = MeasurementParser::new(units, MeasurementMode::IngredientList);
+
+    // `"another <unit>"` means one more; `"another ½ cup"` / `"another 2 tbsp"`
+    // keeps its own explicit count.
     let another_rest = match after_plus.get(..8) {
         Some(head) if head.eq_ignore_ascii_case("another ") => Some(after_plus[8..].trim_start()),
         _ => None,
     };
     let normalized = match another_rest {
-        Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => rest.to_string(),
+        Some(rest)
+            if mp
+                .parse_amount_expr_list(rest)
+                .is_ok_and(|(_, exprs)| !exprs.is_empty()) =>
+        {
+            rest.to_string()
+        }
         Some(rest) => format!("1 {rest}"),
         None => after_plus.to_string(),
     };
 
-    let mp = MeasurementParser::new(units, MeasurementMode::IngredientList);
     let Ok((rest, exprs)) = mp.parse_amount_expr_list(&normalized) else {
         return (None, extract_extra_purpose(&normalized));
     };
@@ -424,12 +432,22 @@ pub(crate) fn parse_plus_clause(
 
     // A bare count followed by filler (`"an extra sprig"` -> `1 whole` +
     // `"extra sprig"`): drop the filler and re-read so the unit is recovered.
+    // If the remainder after fillers already starts with its own quantity
+    // (`"an extra 2 tbsp"`), use that quantity directly instead of prefixing.
     let all_whole = first
         .terms
         .iter()
         .all(|t| t.per_unit.is_none() && t.measure.unit().normalize() == Unit::Whole);
     let stripped = strip_leading_fillers(rest.trim_start());
     if all_whole && stripped.len() < rest.trim_start().len() && !stripped.is_empty() {
+        if let Ok((direct_rest, direct_exprs)) = mp.parse_amount_expr_list(stripped)
+            && let Some(direct_first) = direct_exprs.into_iter().next()
+        {
+            return (
+                Some(direct_first),
+                extract_extra_purpose(direct_rest.trim()),
+            );
+        }
         let count = normalized[..normalized.len() - rest.len()].trim_end();
         let count = if count.eq_ignore_ascii_case("a") || count.eq_ignore_ascii_case("an") {
             "1"

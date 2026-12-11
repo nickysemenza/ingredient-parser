@@ -403,11 +403,16 @@ fn fixed_conversion_factor(from: &Unit, to: &Unit) -> Option<f64> {
 fn add_compatible_measure(base: &Measure, extra: &Measure) -> Option<Measure> {
     let factor = fixed_conversion_factor(extra.unit(), base.unit())?;
     let add_lo = extra.value() * factor;
+    let add_hi = extra.upper_value().map_or(add_lo, |u| u * factor);
     let lo = base.value() + add_lo;
-    if !add_lo.is_finite() || add_lo <= 0.0 || !lo.is_finite() {
+    if !add_lo.is_finite()
+        || add_lo < 0.0
+        || !add_hi.is_finite()
+        || (add_lo == 0.0 && add_hi <= 0.0)
+        || !lo.is_finite()
+    {
         return None;
     }
-    let add_hi = extra.upper_value().map_or(add_lo, |u| u * factor);
     let hi = base.upper_value().unwrap_or(base.value()) + add_hi;
     let unit = base.unit().to_str();
     if hi.is_finite() && hi > lo {
@@ -464,7 +469,10 @@ fn plus_extra_measures(plus_extra: Option<&PlusExtra>, primary: &[Measure]) -> V
     let Some(pe) = plus_extra else {
         return Vec::new();
     };
-    let positive = |m: &Measure| m.value().is_finite() && m.value() > 0.0;
+    let positive = |m: &Measure| {
+        (m.value().is_finite() && m.value() > 0.0)
+            || (m.value() >= 0.0 && m.upper_value().is_some_and(|u| u.is_finite() && u > 0.0))
+    };
     let stored: Vec<Measure> = pe
         .amount
         .as_ref()

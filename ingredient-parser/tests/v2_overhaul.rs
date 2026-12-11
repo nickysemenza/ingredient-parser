@@ -259,6 +259,38 @@ fn plus_extra_repairs_legacy_persisted_bare_whole_and_missing_amount() {
 }
 
 #[test]
+fn plus_extra_handles_vulgar_fraction_another_measured_extra_and_upper_bound_only() {
+    // "plus another ½ cup" keeps the explicit fraction instead of prefixing "1 ".
+    let half_more = from_str("1 cup broth, plus another ½ cup if needed");
+    let resolved_half = half_more.resolve_with_plus_extra();
+    assert!(resolved_half.extra.is_empty());
+    assert_eq!(resolved_half.primary, vec![Measure::new("cup", 1.5)]);
+
+    // "plus an extra 2 tbsp" uses the stated 2 tbsp instead of prefixing "1 ".
+    let extra_measured = from_str("1 tbsp oil, plus an extra 2 tbsp for frying");
+    let resolved_oil = extra_measured.resolve_with_plus_extra();
+    assert!(resolved_oil.extra.is_empty());
+    assert_eq!(resolved_oil.primary, vec![Measure::new("tbsp", 3.0)]);
+
+    // Upper-bound-only extra ("0..2 tbsp") widens the upper bound rather than dropping.
+    let up_to_extra = Quantity::from_equivalents(
+        vec![AmountExpr::single(Measure::new("tbsp", 2.0))],
+        false,
+        Some(PlusExtra {
+            text: "plus up to 2 tbsp".to_string(),
+            amount: Some(AmountExpr::single(Measure::with_range("tbsp", 0.0, 2.0))),
+            purpose: None,
+        }),
+    );
+    let resolved_up_to = up_to_extra.resolve_with_plus_extra();
+    assert!(resolved_up_to.extra.is_empty());
+    assert_eq!(
+        resolved_up_to.primary,
+        vec![Measure::with_range("tbsp", 2.0, 4.0)]
+    );
+}
+
+#[test]
 fn canonical_amount_prefers_metric_weight_regardless_of_order() {
     for line in ["1 cup / 1 oz / 25 g flour", "1 cup / 25 g / 1 oz flour"] {
         let ing = from_str(line);
