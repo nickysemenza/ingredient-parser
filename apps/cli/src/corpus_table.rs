@@ -62,7 +62,7 @@ fn cells(entry: &Entry<CorpusRow>) -> Cells<'_> {
 /// per section. No JS. Returns `(html, row_count)`. `maud` auto-escapes every
 /// interpolated value, so no manual escaping is needed.
 pub fn render_html(corpus: &Corpus<CorpusRow>) -> (String, usize) {
-    use maud::{DOCTYPE, PreEscaped, html};
+    use maud::{DOCTYPE, Html, html};
 
     let total = corpus.entries.len();
     let xfail = corpus.rows().filter(|r| r.xfail.is_some()).count();
@@ -74,7 +74,7 @@ pub fn render_html(corpus: &Corpus<CorpusRow>) -> (String, usize) {
             head {
                 meta charset="utf-8";
                 title { "Ingredient parser corpus" }
-                style { (PreEscaped(CORPUS_STYLE)) }
+                style { (Html::from_already_escaped_const(CORPUS_STYLE)) }
             }
             body {
                 h1 { "Ingredient parser corpus" }

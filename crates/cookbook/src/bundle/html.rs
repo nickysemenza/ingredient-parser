@@ -1,7 +1,7 @@
 //! Plain, offline review of the exact tree exported as JSON.
 use super::BundleManifest;
 use crate::{Extraction, ImageRef, Item, RecipeRef, Step};
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 use std::collections::BTreeMap;
 
 const CSS: &str = "body{max-width:76rem;margin:auto;padding:2rem;font:18px/1.6 system-ui;color:#28251f;background:#fffdf8}a{color:#365f47}h1,h2,h3{line-height:1.2}h1{font-size:2.5rem}h2{margin-top:3rem}article{border-top:1px solid #d6d0c4;padding:1.5rem 0;scroll-margin-top:1rem}figure{display:inline-block;vertical-align:top;margin:1rem 1rem 1rem 0;max-width:100%}img{display:block;max-width:100%;max-height:32rem;height:auto}figcaption,.source{font-size:.85rem;color:#655f54}.notice{padding:1rem;background:#fff1ce;border-left:4px solid #916323}nav ul{columns:2;column-width:20rem}li{break-inside:avoid}p,li{white-space:pre-wrap}pre{white-space:pre-wrap;overflow-wrap:anywhere}details{margin:1rem 0}section{margin-bottom:2rem}@media print{body{background:white;padding:0}nav{display:none}article{break-before:page}img{max-height:20rem}}";
@@ -33,7 +33,7 @@ pub(super) fn render(extraction: &Extraction, manifest: &BundleManifest) -> Stri
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
                 title { (book.source.title) " — cookbook review" }
-                style { (PreEscaped(CSS)) }
+                style { (Html::from_already_escaped_const(CSS)) }
             }
             body {
                 header id="top" {
@@ -129,7 +129,7 @@ pub(super) fn render(extraction: &Extraction, manifest: &BundleManifest) -> Stri
     }.into_string()
 }
 
-fn photos(photos: &[ImageRef], paths: &BTreeMap<&str, &str>) -> Markup {
+fn photos(photos: &[ImageRef], paths: &BTreeMap<&str, &str>) -> Html {
     html! { @for photo in photos {
         @if let Some(path) = paths.get(photo.path.as_str()) {
             figure {
@@ -139,13 +139,13 @@ fn photos(photos: &[ImageRef], paths: &BTreeMap<&str, &str>) -> Markup {
         }
     } }
 }
-fn references(refs: &[RecipeRef], anchors: &BTreeMap<&str, String>) -> Markup {
+fn references(refs: &[RecipeRef], anchors: &BTreeMap<&str, String>) -> Html {
     html! { @for reference in refs {
         @if let Some(anchor) = anchors.get(reference.target_id.as_str()) {
             a href=(format!("#{anchor}")) { (reference.text) } " "
         }
     } }
 }
-fn steps(steps: &[Step], anchors: &BTreeMap<&str, String>) -> Markup {
+fn steps(steps: &[Step], anchors: &BTreeMap<&str, String>) -> Html {
     html! { ol { @for step in steps { li { (step.text) " " (references(&step.refs, anchors)) } } } }
 }
