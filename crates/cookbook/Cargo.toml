@@ -71,7 +71,7 @@ regex = { version = "1.10", default-features = false, features = ["std", "unicod
 llm_models_spider = { git = "https://github.com/spider-rs/llm_models", branch = "main" }
 
 # native
-maud = { version = "0.27", optional = true }
+maud = { version = "0.28", optional = true }
 tempfile = { version = "3", optional = true }
 reqwest = { version = "0.13", features = ["json"], optional = true }
 tokio = { workspace = true, features = ["time", "process", "io-util"], optional = true }
