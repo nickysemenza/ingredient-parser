@@ -830,7 +830,7 @@ dependencies = [
  "mime_guess",
  "petgraph",
  "rayon",
- "recipe-types",
+ "recipe",
  "regex",
  "reqwest",
  "roxmltree",
@@ -1508,10 +1508,8 @@ dependencies = [
  "food-core",
  "ingredient-corpus",
  "recipe-scraper",
- "recipe-scraper-fetcher",
  "serde",
  "serde_json",
- "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
@@ -1522,7 +1520,6 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "ts-rs",
- "zip",
 ]
 
 [[package]]
@@ -1544,7 +1541,7 @@ dependencies = [
  "open",
  "rand",
  "rayon",
- "recipe-scraper-fetcher",
+ "recipe-scraper",
  "rstest",
  "serde_json",
  "tabled",
@@ -1563,9 +1560,8 @@ dependencies = [
  "ingredient",
  "ingredient-corpus",
  "proptest",
- "recipe-parsing",
+ "recipe",
  "recipe-scraper",
- "recipe-types",
  "serde",
  "serde_json",
  "ts-rs",
@@ -2978,12 +2974,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "matchit"
-version = "0.8.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f926ade0c4e170215ae43342bf13b9310a437609c81f29f86c5df6657582ef9"
-
-[[package]]
 name = "maud"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4070,12 +4060,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "recipe-parsing"
+name = "recipe"
 version = "0.1.0"
 dependencies = [
  "ingredient",
- "recipe-types",
  "serde",
+ "serde_json",
+ "ts-rs",
+ "tsify-next",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -4084,38 +4077,16 @@ version = "0.1.0"
 dependencies = [
  "html-escape",
  "pretty_assertions",
- "recipe-parsing",
- "recipe-types",
+ "recipe",
+ "reqwest",
  "rstest",
  "scraper",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "recipe-scraper-fetcher"
-version = "0.1.0"
-dependencies = [
- "http",
- "recipe-scraper",
- "reqwest",
- "reqwest-middleware",
- "reqwest-tracing",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "recipe-types"
-version = "0.1.0"
-dependencies = [
- "serde",
- "ts-rs",
- "tsify-next",
- "wasm-bindgen",
+ "url",
 ]
 
 [[package]]
@@ -4233,36 +4204,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
-]
-
-[[package]]
-name = "reqwest-middleware"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07bc3f1384cffa4f274dad2d4ddd73aed32fed8f786d96c6be8aa4e5fd3c3b58"
-dependencies = [
- "anyhow",
- "async-trait",
- "http",
- "reqwest",
- "thiserror 2.0.21",
- "tower-service",
-]
-
-[[package]]
-name = "reqwest-tracing"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5e5af0cd6fc3d3c8f703d597af70b6e4e62432c63157b49419fa1ffaf481702"
-dependencies = [
- "anyhow",
- "async-trait",
- "getrandom 0.2.17",
- "http",
- "matchit",
- "reqwest",
- "reqwest-middleware",
- "tracing",
 ]
 
 [[package]]

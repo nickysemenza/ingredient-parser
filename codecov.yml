@@ -16,9 +16,9 @@ coverage:
 # root wins over .github/codecov.yml in its lookup order, so the ignore list
 # lives here now instead of being split across two files.)
 ignore:
-  - "food-app/"
-  - "food-cli/"
-  - "food-wasm/"
-  - "ingredient-parser/benches/"
-  - "ingredient-parser/tests/"
-  - "recipe-scraper/tests/"
+  - "apps/workbench/src-tauri/"
+  - "apps/cli/"
+  - "apps/workbench/wasm/"
+  - "crates/ingredient/benches/"
+  - "crates/ingredient/tests/"
+  - "crates/recipe-scraper/tests/"
