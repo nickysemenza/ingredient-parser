@@ -8,11 +8,11 @@ test_tool = "nextest"
 
 # Focus default runs on the recipe-scaling, rich-text, and unit-formatting paths.
 examine_globs = [
-    "food-core/src/recipes.rs",
-    "ingredient-parser/src/rich_text.rs",
-    "ingredient-parser/src/unit/core.rs",
-    "ingredient-parser/src/unit/measure.rs",
-    "ingredient-parser/src/parser/measurement/single.rs",
+    "apps/workbench/core/src/recipes.rs",
+    "crates/ingredient/src/rich_text.rs",
+    "crates/ingredient/src/unit/core.rs",
+    "crates/ingredient/src/unit/measure.rs",
+    "crates/ingredient/src/parser/measurement/single.rs",
 ]
 
 # Skip formatting-only/debug helpers that aren't behavioral contracts.

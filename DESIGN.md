@@ -54,17 +54,17 @@ rounded:
 
 ## One frontend, two hosts
 
-`ui/` is the only frontend. The same build is the public website (with a landing
+`apps/workbench/` is the only frontend. The same build is the public website (with a landing
 page) and the Tauri window (workbench only). The parser and cookbook reader run
 in Rust on both: natively through one `core` Tauri command on the desktop,
 compiled to WebAssembly in a worker on the web (`food-core::dispatch` in both
 cases). Desktop-only abilities — the Calibre library, the run store, model
-calls, bundle export, Finder — are gated by `can` in `ui/src/api`, never by a
+calls, bundle export, Finder — are gated by `can` in `apps/workbench/src/api`, never by a
 second component tree.
 
 ## Tokens
 
-`ui/src/styles.css` is the implementation authority. Every color is a semantic
+`apps/workbench/src/styles.css` is the implementation authority. Every color is a semantic
 CSS variable with a light and a dark value, exposed to Tailwind through
 `@theme inline` (`bg-base`, `text-muted`, `border-line`, …). Appearance is
 System/Light/Dark, stored under `v2:appearance` and applied before first paint
@@ -84,7 +84,7 @@ Do not add hex colors or a second set of variables. Translucent tints of a token
 
 ## Primitives
 
-Base UI supplies behavior and accessibility; `ui/src/components/ui.tsx` owns the
+Base UI supplies behavior and accessibility; `apps/workbench/src/components/ui.tsx` owns the
 look: `Button` (primary / secondary / ghost / danger), `IconButton` (always with
 a tooltip label), `Tabs` (underlined, animated indicator), `Segmented` (pill
 switch), `ActionMenu`, `Badge` tones, `Kbd`, `EmptyState` (title, one line of

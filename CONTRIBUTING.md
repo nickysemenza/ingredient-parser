@@ -3,7 +3,7 @@
 Thanks for helping improve the ingredient parser! This guide covers the
 day-to-day workflow. The crate's parsing philosophy (how size words, modifiers,
 multiple units, etc. are handled) lives in the **"Design Decisions"** section of
-[`ingredient-parser/src/lib.rs`](ingredient-parser/src/lib.rs) — read that first
+[`crates/ingredient/src/lib.rs`](crates/ingredient/src/lib.rs) — read that first
 when deciding what a line *should* parse to.
 
 ## Backlog and issue workflow
@@ -46,31 +46,22 @@ Done aligned.
 
 ## Workspace layout
 
-| Crate | Purpose |
+| Directory | Responsibility |
 | --- | --- |
-| `ingredient-parser` | Core parser library (published to crates.io as `ingredient`) |
-| `food-core` | The app service layer: one command table shared by the desktop and the website |
-| `food-wasm` | `food-core` compiled to WebAssembly for the website's worker |
-| `ingredient-corpus` | Accuracy-corpus schema, loader, and scoring (test infrastructure) |
-| `recipe-types` | Plain recipe data shapes shared across crates |
-| `recipe-parsing` | Configured recipe execution shared by ingestion and presentation |
-| `recipe-scraper` / `recipe-scraper-fetcher` | Extract recipes from web pages |
-| `cookbook` | EPUB cookbook extraction via Cloudflare AI Gateway |
-| `cookbook-fixtures` | Deterministic EPUB fixtures for cookbook tests |
-| `food-cli` | Command-line tool for parsing/scraping |
-| `food-app` | macOS Tauri + React maintainer toolkit ([setup](food-app/README.md)) |
-| `ui` | The one React frontend: website and desktop window ([design](DESIGN.md)) |
+| `crates/ingredient` | Published parser, quantities and yield types |
+| `crates/recipe` | Recipe sections, metadata and parsing for any input source |
+| `crates/recipe-scraper` | HTML extraction and optional native HTTP fetching |
+| `crates/cookbook` | Cookbook extraction and saved runs |
+| `apps/cli` | The `food-cli` binary |
+| `apps/workbench` | React frontend, shared Rust commands in `core`, browser worker bindings in `wasm` and [desktop app](apps/workbench/src-tauri/README.md) in `src-tauri` |
+| `support/ingredient-corpus` | Corpus loader and scoring for tests, CLI and workbench |
+| `support/cookbook-fixtures` | Synthetic EPUBs for offline tests |
 
 ## Downstream consumers
 
-Only `ingredient-parser` is published (as `ingredient`). The library crates
-`recipe-scraper`, `cookbook` and `recipe-types` also have external git consumers.
-Treat their public APIs as compatibility contracts even when no workspace caller
-uses them. Prefer additive changes; coordinate breaking changes with consumers.
-
-`ingredient-corpus`, `food-cli` and `food-app` have no external consumers.
-`recipe-parsing` supplies the types reexported by `recipe-scraper`; preserve those
-existing paths and serialized shapes when changing it.
+Cubby pins `ingredient`, `recipe`, `recipe-scraper` and `cookbook` to one Git revision.
+Coordinate breaking API changes with a Cubby PR. Only `ingredient` is published
+to crates.io. Keep native HTTP fetching out of browser builds.
 
 ## Quick commands
 
@@ -90,20 +81,20 @@ cargo run -p food-cli --quiet -- ingredient parse "1 cup flour, sifted"
 
 # Benchmarks (need the `bench` feature) and fuzzing (need nightly)
 cargo bench -p ingredient --features bench
-cd ingredient-parser/fuzz && cargo +nightly fuzz run from_str
+cd crates/ingredient/fuzz && cargo +nightly fuzz run from_str
 
 # Dependency audit; unmaintained-crate advisories are informational (deny.toml)
 cargo deny check -A unmaintained
 
-# Frontend (ui/): build the WASM package, then serve or build the site
-pnpm install --frozen-lockfile
-pnpm dev
-pnpm build
+# Frontend (apps/workbench/): build the WASM package, then serve or build the site
+pnpm --dir apps/workbench install --frozen-lockfile
+pnpm --dir apps/workbench dev
+pnpm --dir apps/workbench build
 ```
 
 ## The accuracy corpus (most important)
 
-[`ingredient-parser/tests/corpus/corpus.jsonl`](ingredient-parser/tests/corpus/corpus.jsonl)
+[`crates/ingredient/tests/corpus/corpus.jsonl`](crates/ingredient/tests/corpus/corpus.jsonl)
 is the north-star quality metric and the home for parse-accuracy cases. It is
 JSON-lines; `//` and blank lines are ignored. Each row is an input plus its
 expected `name`, `amounts`, `modifier`, and `optional`.
@@ -111,7 +102,7 @@ expected `name`, `amounts`, `modifier`, and `optional`.
 There are two kinds of rows:
 
 - **Committed rows** (no `xfail`): MUST parse exactly as labeled. A mismatch
-  fails [`tests/accuracy.rs`](ingredient-parser/tests/accuracy.rs). This is a
+  fails [`tests/accuracy.rs`](crates/ingredient/tests/accuracy.rs). This is a
   per-row ratchet — no committed row can ever silently regress.
 - **Known gaps** (`"xfail": "reason"`): the label is the *desired* parse the
   parser does not yet produce. A mismatch is reported but tolerated. An `xfail`

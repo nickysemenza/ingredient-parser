@@ -2,18 +2,16 @@
 resolver = "2"
 
 members = [
-    "food-wasm",
-    "ingredient-parser",
-    "ingredient-corpus",
-    "food-core",
-    "recipe-types",
-    "recipe-parsing",
-    "recipe-scraper",
-    "recipe-scraper-fetcher",
-    "cookbook",
-    "cookbook-fixtures",
-    "food-cli",
-    "food-app",
+    "crates/ingredient",
+    "crates/recipe",
+    "crates/recipe-scraper",
+    "crates/cookbook",
+    "apps/cli",
+    "apps/workbench/core",
+    "apps/workbench/wasm",
+    "apps/workbench/src-tauri",
+    "support/ingredient-corpus",
+    "support/cookbook-fixtures",
 ]
 
 # Shared package metadata, inherited via `edition.workspace = true` /
@@ -39,18 +37,16 @@ futures = "0.3.32"
 dotenvy = "0.15"
 miette = { version = "7", features = ["fancy"] }
 tabled = "0.22"
-ingredient = { path = "ingredient-parser" }
+ingredient = { path = "crates/ingredient" }
 # Path-only on purpose: a dev-dependency with no `version` key is stripped when
 # `ingredient` is packaged, so this internal crate never reaches crates.io.
 # Adding a version here would publish a dependency on an unpublished crate.
-ingredient-corpus = { path = "ingredient-corpus" }
-recipe-types = { path = "recipe-types" }
-recipe-parsing = { path = "recipe-parsing" }
-recipe-scraper = { path = "recipe-scraper" }
-recipe-scraper-fetcher = { path = "recipe-scraper-fetcher" }
-cookbook = { path = "cookbook" }
-food-core = { path = "food-core" }
-cookbook-fixtures = { path = "cookbook-fixtures" }
+ingredient-corpus = { path = "support/ingredient-corpus" }
+recipe = { path = "crates/recipe" }
+recipe-scraper = { path = "crates/recipe-scraper" }
+cookbook = { path = "crates/cookbook" }
+food-core = { path = "apps/workbench/core" }
+cookbook-fixtures = { path = "support/cookbook-fixtures" }
 # TypeScript type generation, shared so every crate emits one declaration per
 # type: ts-rs for the Tauri app (`typescript` features), tsify for the wasm-pack
 # `.d.ts` (`wasm` features).

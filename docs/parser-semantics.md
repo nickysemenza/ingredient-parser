@@ -83,7 +83,7 @@ not infer a food ontology or expose its private structural representation.
 [corpus-semantic-corrections.json](corpus-semantic-corrections.json) records each
 changed regression row with its old and new expectation and the applicable rule.
 The independent cookbook labels are separate evidence; see their
-[sampling and labeling protocol](../ingredient-parser/tests/corpus/cookbooks/README.md).
+[sampling and labeling protocol](../crates/ingredient/tests/corpus/cookbooks/README.md).
 
 Some presentation differences are intentional: extracted text no longer gains
 lowercase characters solely because matching was case-insensitive, and leading

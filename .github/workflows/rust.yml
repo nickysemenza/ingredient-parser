@@ -41,19 +41,19 @@ jobs:
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-nextest
-      - name: Build
-        run: cargo build --verbose
       - name: Run tests
         env:
           # Run deeper property suites in CI while keeping local `cargo test` fast (default 256).
           PROPTEST_CASES: "1000"
         run: cargo nextest run --workspace --profile ci
+      - name: Verify the published crate
+        run: cargo package -p ingredient --locked
       - name: Run doctests
         run: cargo test -p ingredient --doc
       # Browser callers build cookbook with `default-features = false`
       # and supply browser transport to the shared driver. Keep the complete
       # runtime-independent interface buildable for that downstream.
-      - name: Check cookbook's pure (non-native) half still compiles
+      - name: Test cookbook without native features
         run: |
           cargo check -p cookbook --no-default-features
           cargo test -p cookbook --no-default-features --lib
@@ -80,7 +80,7 @@ jobs:
       # The browser build's command boundary: the same dispatch table the
       # desktop calls natively, compiled to wasm32 and run under Node.
       - name: Run food-wasm boundary tests
-        run: wasm-pack test --node food-wasm
+        run: wasm-pack test --node apps/workbench/wasm
       - name: Check the cookbook crate's wasm boundary
         run: >-
           cargo check -p cookbook --target wasm32-unknown-unknown
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          toolchain: "1.100"
+          toolchain: "1.88"
       - name: Check the published crate builds on its declared MSRV
         # 1.88 is the workspace floor: edition 2024 + let-chains (from clippy's
         # collapsible_if) stabilized there. Default features only.
@@ -139,16 +139,13 @@ jobs:
           tool: cargo-fuzz
       - name: Smoke-fuzz each ingredient-parser target (30s each)
         # Short run to catch crashes/panics on PRs; deep runs are manual/scheduled.
-        working-directory: ingredient-parser
+        working-directory: crates/ingredient
         run: |
           for target in from_str parse_amount rich_text; do
             cargo +nightly fuzz run "$target" --target x86_64-unknown-linux-gnu -- -max_total_time=30 -rss_limit_mb=4096
           done
       - name: Smoke-fuzz each recipe-scraper target (30s each)
-        # Skipped if the fuzz crate doesn't exist yet, so this step stays green
-        # regardless of landing order with the PR that adds it.
-        if: hashFiles('recipe-scraper/fuzz/Cargo.toml') != ''
-        working-directory: recipe-scraper
+        working-directory: crates/recipe-scraper
         run: |
           for target in scrape; do
             cargo +nightly fuzz run "$target" --target x86_64-unknown-linux-gnu -- -max_total_time=30 -rss_limit_mb=4096
@@ -170,17 +167,14 @@ jobs:
         with:
           target: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # pnpm version comes from `packageManager` in package.json
-      # (Renovate keeps it bumped); a floating spec here would chase brand-new
-      # pnpm releases and can break CI on all branches at once.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: package.json
+          package_json_file: apps/workbench/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          cache-dependency-path: apps/workbench/pnpm-lock.yaml
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: wasm-pack
@@ -189,31 +183,31 @@ jobs:
       # `tsc` (inside the build) typechecks the app against the freshly
       # generated wasm `.d.ts` and the ts-rs contract.
       - name: Build site
+        working-directory: apps/workbench
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-      - run: pnpm --filter @ingredient-parser/ui lint
-      - run: pnpm --filter @ingredient-parser/ui test
-      - run: pnpm --filter @ingredient-parser/ui exec playwright install --with-deps chromium webkit
+      - run: pnpm --dir apps/workbench lint
+      - run: pnpm --dir apps/workbench test
+      - run: pnpm --dir apps/workbench exec playwright install --with-deps chromium webkit
       - run: cargo run -p food-app --example create_run_fixture -- /tmp/food-app-qa
       - name: E2E (web against WASM, desktop shell against the fixture)
-        run: pnpm --filter @ingredient-parser/ui test:e2e
-      - name: Seal and verify E2E evidence
-        if: always()
-        run: |
-          if [ -f /tmp/food-app-qa/frontend-fixture.json ] && [ -f ui/test-results/results.json ]; then
-            cargo run -p food-app --example e2e_artifact -- seal /tmp/food-app-qa ui/test-results
-          fi
-      - name: Upload E2E evidence
+        run: pnpm --dir apps/workbench test:e2e
+      - name: Upload Playwright screenshots and failure traces
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ui-e2e-evidence
-          path: /tmp/food-app-qa/e2e-artifact
-          include-hidden-files: true
-          if-no-files-found: warn
+          name: workbench-tests
+          path: apps/workbench/test-results
           retention-days: 14
-  # The website is a Worker serving static assets (ui/wrangler.jsonc).
+      - name: Upload tested website
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website
+          path: apps/workbench/dist
+          if-no-files-found: error
+          retention-days: 14
+  # The website is a Worker serving static assets (apps/workbench/wrangler.jsonc).
   # Wrangler is pinned in the lockfile. Pushes to main deploy production.
   deploy:
     needs: [build, ui]
@@ -228,34 +222,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # pnpm version comes from `packageManager` in package.json
-      # (Renovate keeps it bumped); a floating spec here would chase brand-new
-      # pnpm releases and can break CI on all branches at once.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: package.json
+          package_json_file: apps/workbench/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      # jetli/wasm-pack-action targets Node 20, which the runner now forces
-      # onto Node 24, where its "search the latest version" HTTPS call
-      # intermittently dies with a self-signed-certificate error. This repo
-      # already installs its other Rust tools with install-action, which
-      # fetches a pinned release and needs no version lookup.
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+          cache-dependency-path: apps/workbench/pnpm-lock.yaml
+      - run: pnpm --dir apps/workbench install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tool: wasm-pack
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          target: wasm32-unknown-unknown
-      - name: Build site
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
+          name: website
+          path: apps/workbench/dist
       - name: Deploy
-        working-directory: ui
+        working-directory: apps/workbench
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 9f10f078d35d86c78dedece2300a6b88
@@ -276,35 +257,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # pnpm version comes from `packageManager` in package.json
-      # (Renovate keeps it bumped); a floating spec here would chase brand-new
-      # pnpm releases and can break CI on all branches at once.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: package.json
+          package_json_file: apps/workbench/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      # jetli/wasm-pack-action targets Node 20, which the runner now forces
-      # onto Node 24, where its "search the latest version" HTTPS call
-      # intermittently dies with a self-signed-certificate error. This repo
-      # already installs its other Rust tools with install-action, which
-      # fetches a pinned release and needs no version lookup.
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+          cache-dependency-path: apps/workbench/pnpm-lock.yaml
+      - run: pnpm --dir apps/workbench install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tool: wasm-pack
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          target: wasm32-unknown-unknown
-      - name: Build site
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
+          name: website
+          path: apps/workbench/dist
       - name: Upload preview
         id: preview
-        working-directory: ui
+        working-directory: apps/workbench
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 9f10f078d35d86c78dedece2300a6b88
@@ -326,17 +294,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: package.json
+          package_json_file: apps/workbench/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          cache-dependency-path: apps/workbench/pnpm-lock.yaml
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: wasm-pack
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @ingredient-parser/ui wasm
+      - run: pnpm --dir apps/workbench install --frozen-lockfile
       - run: cargo test -p food-app
       - run: cargo clippy -p food-app --all-targets -- -D warnings
-      - run: pnpm --filter @ingredient-parser/ui desktop:build --debug
+      - run: pnpm --dir apps/workbench desktop:build --debug
