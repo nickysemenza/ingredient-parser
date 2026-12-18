@@ -1,7 +1,5 @@
 //! Tests for parse tracing functionality
 
-#![allow(clippy::unwrap_used)]
-
 use ingredient::trace::{GrammarOutcome, ParseTrace, TraceNode, TraceOutcome};
 use ingredient::{IngredientParser, ParseOptions, TraceDetail};
 use rstest::{fixture, rstest};
@@ -82,7 +80,7 @@ fn test_format_tree_colored() {
 #[test]
 fn test_trace_incomplete_outcome() {
     let node = TraceNode::new("incomplete", "input");
-    assert!(matches!(node.outcome, TraceOutcome::Incomplete));
+    std::assert_matches!(node.outcome, TraceOutcome::Incomplete);
 
     let trace = ParseTrace {
         input: "input".to_string(),
@@ -335,7 +333,7 @@ fn stages_mode_records_direct_events_without_a_trace_tree() {
         report.normalize
     );
     assert!(!report.recognizers.is_empty(), "no recognizer attempts");
-    assert!(matches!(report.grammar, Some(GrammarOutcome::Parsed(_))));
+    std::assert_matches!(report.grammar, Some(GrammarOutcome::Parsed(_)));
     assert!(
         !report.refine.is_empty(),
         "refine bucket: {:?}",

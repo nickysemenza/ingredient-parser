@@ -278,7 +278,7 @@ fn equivalent_slash_precedes(before: &str) -> bool {
     };
     let word_start = head
         .rfind(|c: char| !c.is_ascii_alphabetic())
-        .map_or(0, |i| i + 1);
+        .map_or_default(|i| i + 1);
     EQUIVALENT_UNITS.contains(&head[word_start..].to_ascii_lowercase().as_str())
 }
 
@@ -298,7 +298,7 @@ fn quantity_starts(before: &str) -> bool {
     }
     let word_start = head
         .rfind(|c: char| !c.is_ascii_alphabetic())
-        .map_or(0, |i| i + 1);
+        .map_or_default(|i| i + 1);
     QUANTITY_JOINERS.contains(&head[word_start..].to_ascii_lowercase().as_str())
 }
 
@@ -338,7 +338,10 @@ pub(super) fn glued_fraction_edits(input: &str) -> Vec<Edit> {
             let corroborated =
                 unit_follows(after) || equivalent_slash_precedes(before) || quantity_starts(before);
             corroborated.then(|| Edit {
-                range: found.start()..found.start() + 1,
+                range: core::range::Range {
+                    start: found.start(),
+                    end: found.start() + 1,
+                },
                 replacement: format!("{} ", char::from(whole)),
             })
         })

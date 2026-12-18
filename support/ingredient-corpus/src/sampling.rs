@@ -190,7 +190,6 @@ pub fn verify(library: &Path, corpus: &Path) -> Result<Value, Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use std::io::Write;
 
@@ -227,7 +226,7 @@ mod tests {
         if legacy_name {
             // Patch both ZIP headers to a CP437 filename, without changing its length.
             let offsets: Vec<_> = bytes
-                .windows(b"a-cafe.xhtml".len())
+                .array_windows()
                 .enumerate()
                 .filter_map(|(i, name)| (name == b"a-cafe.xhtml").then_some(i))
                 .collect();

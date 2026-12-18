@@ -34,8 +34,7 @@ impl Host for FsHost {
             .modified()
             .ok()
             .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or_default();
+            .map_or_default(|d| d.as_nanos());
         Ok(format!("{}:{modified}", metadata.len()))
     }
     fn runs_for(&self, sha256: &str) -> AppResult<Vec<RunSummary>> {
@@ -91,8 +90,7 @@ pub struct GatewayStatus {
 }
 
 fn default_library() -> AppResult<PathBuf> {
-    Ok(std::env::var_os("HOME")
-        .map(PathBuf::from)
+    Ok(std::env::home_dir()
         .ok_or("Home directory is unavailable")?
         .join("Library/Mobile Documents/com~apple~CloudDocs/Calibre"))
 }
@@ -155,8 +153,7 @@ pub fn scan_library(directory: String) -> AppResult<Vec<LibraryBook>> {
 
 fn file_stem(path: &Path) -> String {
     path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|s| s.to_string_lossy().into_owned())
 }
 
 fn chunk_cache() -> AppResult<FsChunkCache> {
@@ -364,7 +361,6 @@ pub fn bindings_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     /// Every type a declaration references is itself declared.

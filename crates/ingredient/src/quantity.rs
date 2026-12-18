@@ -476,8 +476,7 @@ fn plus_extra_measures(plus_extra: Option<&PlusExtra>, primary: &[Measure]) -> V
     let stored: Vec<Measure> = pe
         .amount
         .as_ref()
-        .map(AmountExpr::effective_measures)
-        .unwrap_or_default();
+        .map_or_default(AmountExpr::effective_measures);
     if !stored.is_empty() && !stored.iter().any(is_bare_whole) {
         return stored.into_iter().filter(positive).collect();
     }
@@ -486,8 +485,7 @@ fn plus_extra_measures(plus_extra: Option<&PlusExtra>, primary: &[Measure]) -> V
         crate::parser::ir::parse_plus_clause(&pe.text, crate::default_parser().units());
     let reparsed: Vec<Measure> = reparsed
         .as_ref()
-        .map(AmountExpr::effective_measures)
-        .unwrap_or_default();
+        .map_or_default(AmountExpr::effective_measures);
     // Stored values win over the text: `scale` updates `amount` but not `text`.
     let source = if pe.amount.is_some() {
         stored
@@ -591,8 +589,7 @@ impl Quantity {
     /// [`MeasuredQuantity::resolve_with_plus_extra`]. Empty for [`Quantity::None`].
     pub fn resolve_with_plus_extra(&self) -> ResolvedQuantity {
         self.as_measured()
-            .map(MeasuredQuantity::resolve_with_plus_extra)
-            .unwrap_or_default()
+            .map_or_default(MeasuredQuantity::resolve_with_plus_extra)
     }
 
     /// Whether `"divided"` was specified.

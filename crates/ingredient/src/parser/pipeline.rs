@@ -1,3 +1,5 @@
+use core::range::Range;
+
 use super::ir::ParsedIngredient;
 use super::normalize::{NormalizedSource, normalize_input, normalize_source};
 use crate::parser::Res;
@@ -116,7 +118,13 @@ impl IngredientParser {
             fallback_ingredient(input),
             true,
             Ownership {
-                spans: vec![(0..input.len(), Field::Name)],
+                spans: vec![(
+                    Range {
+                        start: 0,
+                        end: input.len(),
+                    },
+                    Field::Name,
+                )],
                 unresolved_quantity: false,
                 has_alternative_modifier: false,
             },
@@ -185,7 +193,7 @@ impl IngredientParser {
 struct Ownership {
     unresolved_quantity: bool,
     has_alternative_modifier: bool,
-    spans: Vec<(std::ops::Range<usize>, Field)>,
+    spans: Vec<(Range<usize>, Field)>,
 }
 
 /// Project the parser's owned regions back through text normalization. Tokens
@@ -196,9 +204,9 @@ fn final_decomposition(
     ownership: &Ownership,
 ) -> Decomposition {
     let mut byte_fields = vec![None; raw.len()];
-    for (range, field) in &ownership.spans {
-        for origin in source.project(range.clone()) {
-            byte_fields[origin].fill(Some(*field));
+    for &(range, field) in &ownership.spans {
+        for origin in source.project(range) {
+            byte_fields[origin].fill(Some(field));
         }
     }
     // Character granularity also handles adjacent fields with no delimiter,
@@ -207,7 +215,10 @@ fn final_decomposition(
         .char_indices()
         .filter_map(|(start, ch)| {
             (ch.is_alphanumeric() || crate::fraction::is_vulgar(ch)).then_some(SourceToken {
-                range: start..start + ch.len_utf8(),
+                range: Range {
+                    start,
+                    end: start + ch.len_utf8(),
+                },
             })
         })
         .collect();
@@ -222,7 +233,7 @@ fn final_decomposition(
 }
 
 struct SourceToken {
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
 }
 
 fn spans_from_labels(
@@ -245,8 +256,8 @@ fn spans_from_labels(
         }
         spans.push(FieldSpan {
             field,
-            range: token.range.clone(),
-            text: source[token.range.clone()].to_string(),
+            range: token.range.into(),
+            text: source[token.range].to_string(),
         });
     }
     spans

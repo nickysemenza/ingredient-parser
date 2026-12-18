@@ -63,7 +63,6 @@ pub fn cost_for_usage(model: &crate::models::Model, usage: &Usage) -> Option<f64
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]

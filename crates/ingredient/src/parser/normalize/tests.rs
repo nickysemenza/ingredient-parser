@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use super::*;
 use rstest::rstest;
 
@@ -106,8 +104,20 @@ fn mapped_repeated_words_keep_occurrence_identity() {
     assert_eq!(mapped.text, "flour flour");
     let first = input.find("flour").unwrap();
     let last = input.rfind("flour").unwrap();
-    assert_eq!(mapped.project(0..5), vec![first..first + 5]);
-    assert_eq!(mapped.project(6..11), vec![last..last + 5]);
+    assert_eq!(
+        mapped.project(0..5),
+        vec![Range {
+            start: first,
+            end: first + 5
+        }]
+    );
+    assert_eq!(
+        mapped.project(6..11),
+        vec![Range {
+            start: last,
+            end: last + 5
+        }]
+    );
 }
 
 #[test]

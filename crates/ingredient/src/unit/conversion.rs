@@ -1261,7 +1261,6 @@ pub(crate) fn convert_measure_via_mappings(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

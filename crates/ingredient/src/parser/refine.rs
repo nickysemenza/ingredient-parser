@@ -61,56 +61,51 @@ impl IngredientParser {
 type Pass = fn(&IngredientParser, &mut ParsedIngredient);
 
 crate::define_stage_pipeline! {
-    // Every pass is an `Extract*` step (the lone non-`Extract` variant,
-    // `CollapseName`, was removed as dead), so the shared prefix is intrinsic to
-    // the pipeline rather than a naming smell.
-    #[allow(clippy::enum_variant_names)]
     pub(super) enum PassId,
     pub(super) struct RefinePass,
     pub(super) const REFINE_PIPELINE: &[RefinePass],
     type Pass = Pass,
     trace: pub(crate) REFINE_TRACE_NAMES,
     (
-        ExtractPostfixProduceUnit,
+        PostfixProduceUnit,
         "extract_postfix_produce_unit",
         IngredientParser::extract_postfix_produce_unit
     ),
     (
-        ExtractSizeQualifiedUnit,
+        SizeQualifiedUnit,
         "extract_size_qualified_unit",
         IngredientParser::extract_size_qualified_unit
     ),
     (
-        ExtractSizeUnitFromName,
+        SizeUnitFromName,
         "extract_size_unit_from_name",
         IngredientParser::extract_size_unit_from_name
     ),
     (
-        ExtractLeadingPrepAlternative,
+        LeadingPrepAlternative,
         "extract_leading_prep_alternative",
         IngredientParser::extract_leading_prep_alternative
     ),
     (
-        ExtractTrailingPrepClause,
+        TrailingPrepClause,
         "extract_trailing_prep_clause",
         IngredientParser::extract_trailing_prep_clause
     ),
     (
-        ExtractPurposeGerund,
+        PurposeGerund,
         "extract_purpose_gerund",
         IngredientParser::extract_purpose_gerund
     ),
     (
-        ExtractAdjectivesFromName,
+        AdjectivesFromName,
         "extract_adjectives_from_name",
         IngredientParser::extract_adjectives_from_name
     ),
     (
-        ExtractDerivedSourceFromName,
+        DerivedSourceFromName,
         "extract_derived_source_from_name",
         IngredientParser::extract_derived_source_from_name
     ),
-
 }
 
 /// Strip a single pair of parentheses that wraps the *entire* modifier, e.g.
@@ -119,7 +114,7 @@ crate::define_stage_pipeline! {
 pub(super) fn strip_wrapping_parens(modifier: Option<String>) -> Option<String> {
     let modifier = modifier?;
     let trimmed = modifier.trim();
-    if let Some(inner) = trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
+    if let Some(inner) = trimmed.strip_circumfix('(', ')')
         && !inner.contains('(')
         && !inner.contains(')')
     {

@@ -173,8 +173,7 @@ pub fn assemble(
         .map(|m| {
             book.lines
                 .get(m.item.title_lines.first().copied().unwrap_or(m.item.first))
-                .map(|l| l.id())
-                .unwrap_or_default()
+                .map_or_default(|l| l.id())
         })
         .collect();
     let photos = bind_photos(book, &spans, &title_lines, &merged);
@@ -667,15 +666,11 @@ fn continues_into(last: &ChunkItem, continuation: &ChunkItem) -> bool {
 fn merge_into(target: &mut ChunkItem, continuation: ChunkItem) {
     for section in continuation.sections {
         match section.name {
-            None => {
-                if let Some(main) = target.sections.iter_mut().find(|s| s.name.is_none()) {
-                    main.ingredients.extend(section.ingredients);
-                    main.steps.extend(section.steps);
-                } else {
-                    target.sections.push(section);
-                }
+            None if let Some(main) = target.sections.iter_mut().find(|s| s.name.is_none()) => {
+                main.ingredients.extend(section.ingredients);
+                main.steps.extend(section.steps);
             }
-            Some(_) => target.sections.push(section),
+            _ => target.sections.push(section),
         }
     }
     target.description.extend(continuation.description);
@@ -899,7 +894,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used)]
     fn table_header_rows_are_not_ingredients() {
         use crate::chunk::{Boundary, Chunk};
         use crate::epub::open::SpineDoc;

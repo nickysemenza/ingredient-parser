@@ -159,7 +159,7 @@ pub fn fraction_number(input: &str) -> Res<&str, f64> {
         .parse(input)
         .map(|(next_input, res)| {
             let (whole_number, fractional_part) = res;
-            let whole_value = whole_number.map_or(0.0, |(num, _)| num);
+            let whole_value = whole_number.map_or_default(|(num, _)| num);
             (next_input, whole_value + fractional_part)
         }),
         |v: &f64| format!("{v}"),
@@ -168,7 +168,6 @@ pub fn fraction_number(input: &str) -> Res<&str, f64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use nom::Err as NomErr;
     use nom::error::ErrorKind;

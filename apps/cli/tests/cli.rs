@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::process::Command;
 
 fn food_cli() -> Command {
@@ -370,6 +368,7 @@ fn corpus_table_write_failure_is_operational() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("failed to write"));
 }
 
+#[cfg(test)]
 fn fixture_epub(name: &str, bytes: Vec<u8>) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("food-cli-cookbook-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

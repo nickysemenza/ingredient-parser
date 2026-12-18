@@ -21,15 +21,12 @@
 //! shapes live in `parsing.rs` (`parse_amount`, `RichParser`, `Display`,
 //! custom-parser config) — the row schema below cannot express those.
 
-#![allow(clippy::unwrap_used)]
-// Test-harness code: a malformed corpus line should fail the test loudly.
-#![allow(clippy::panic)]
-
 use ingredient::{IngredientParser, ParseOptions, TraceDetail, from_str};
 use ingredient_corpus::{CorpusRow, Status, Tally};
 
 /// Every well-formed row; a malformed line fails the suite loudly. The strict
 /// policy is shared (`into_rows_strict`) so the two ratchets cannot drift.
+#[cfg(test)]
 fn load() -> Vec<CorpusRow> {
     match ingredient_corpus::parse(ingredient_corpus::embedded()).into_rows_strict() {
         Ok(rows) => rows,

@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 use pretty_assertions::assert_eq;
 use recipe_scraper::ld_json;
 use recipe_scraper::{ParsedRecipe, ScrapeError, ScrapedRecipe, scrape};
@@ -9,6 +8,7 @@ macro_rules! include_testdata {
     };
 }
 
+#[cfg(test)]
 fn scrape_url(url: &str) -> Result<ScrapedRecipe, ScrapeError> {
     let binding = get_testdata();
     let html = binding.get(url);
@@ -156,15 +156,15 @@ fn json() {
 }
 #[test]
 fn handle_no_ldjson() {
-    assert!(matches!(
+    std::assert_matches!(
         scrape(include_testdata!("missing.html"), "https://missing.com",).unwrap_err(),
         ScrapeError::Parse(_)
-    ));
+    );
 
-    assert!(matches!(
+    std::assert_matches!(
         scrape(include_testdata!("malformed.html"), "https://malformed.com",).unwrap_err(),
         ScrapeError::Parse(_)
-    ));
+    );
 }
 
 /// Malformed LD+JSON should gracefully fall back to HTML scraping rather than

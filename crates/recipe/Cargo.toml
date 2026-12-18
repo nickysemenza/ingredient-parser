@@ -24,7 +24,3 @@ wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
-
-# the tsify derive expands to `::wasm_bindgen` paths.
-[package.metadata.cargo-machete]
-ignored = ["wasm-bindgen"]

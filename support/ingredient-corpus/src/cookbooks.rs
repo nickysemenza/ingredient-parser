@@ -123,7 +123,6 @@ pub fn compare(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     fn row(id: &str, bad: Option<&str>) -> Value {
         let fields: BTreeMap<_, _> = FIELDS.iter().map(|f| (*f, Some(*f) != bad)).collect();

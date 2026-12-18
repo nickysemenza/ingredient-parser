@@ -4,7 +4,6 @@
 //! - `StructuredModelTransport` direct structured execution
 
 #![cfg(not(target_arch = "wasm32"))]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,6 +28,7 @@ struct ScriptedDecision {
     seen_qa: Mutex<Vec<String>>,
 }
 
+#[cfg(test)]
 impl DecisionTransport for ScriptedDecision {
     async fn classify_section(
         &self,
@@ -69,6 +69,7 @@ struct ScriptedStructured {
     calls: Mutex<Vec<(String, String)>>,
 }
 
+#[cfg(test)]
 impl StructuredModelTransport for ScriptedStructured {
     async fn call_structured(
         &self,
@@ -569,9 +570,11 @@ async fn filter_chapter_images_runs_concurrently_preserves_order_and_emits_progr
         &mut chapters,
         &decision,
         3,
-        cookbook::Timestamp::now(),
-        2,
-        0.15,
+        cookbook::decision::ImageFilterProgress {
+            started: cookbook::Timestamp::now(),
+            recipes_so_far: 2,
+            cost_so_far_usd: 0.15,
+        },
         &cancel,
         &mut |p| events.push(p),
     )
@@ -619,9 +622,11 @@ async fn filter_chapter_images_cancel_stops_pending_work_and_keeps_unclassified_
         &mut chapters,
         &decision,
         3,
-        cookbook::Timestamp::now(),
-        2,
-        0.15,
+        cookbook::decision::ImageFilterProgress {
+            started: cookbook::Timestamp::now(),
+            recipes_so_far: 2,
+            cost_so_far_usd: 0.15,
+        },
         &cancel,
         &mut |_| {},
     )

@@ -379,8 +379,7 @@ impl EpubBuilder {
         ));
         let mut open: Vec<u8> = Vec::new();
         for (index, entry) in self.nav_entries.iter().enumerate() {
-            while open.last().is_some_and(|depth| *depth >= entry.depth) {
-                open.pop();
+            while open.pop_if(|depth| *depth >= entry.depth).is_some() {
                 out.push_str("</navPoint>\n");
             }
             let order = index + 1;
@@ -431,13 +430,11 @@ impl EpubBuilder {
         let mut out = String::from("<ol>\n");
         let mut open: Vec<Open> = Vec::new();
         for entry in &self.nav_entries {
-            while open.last().is_some_and(|item| item.depth >= entry.depth) {
-                if let Some(item) = open.pop() {
-                    if item.child_list {
-                        out.push_str("</ol>\n");
-                    }
-                    out.push_str("</li>\n");
+            while let Some(item) = open.pop_if(|item| item.depth >= entry.depth) {
+                if item.child_list {
+                    out.push_str("</ol>\n");
                 }
+                out.push_str("</li>\n");
             }
             if let Some(parent) = open.last_mut()
                 && !parent.child_list

@@ -877,23 +877,21 @@ impl fmt::Display for Measure {
         } else {
             format!(" {unit}")
         };
-        if let Some(u) = measure.upper_value() {
-            if u != 0.0 {
-                if value == 0.0 {
-                    // "up to X" case - just show the upper bound
-                    write!(f, "{}{}", format_quantity(u), suffix)
-                } else {
-                    // Normal range "X - Y"
-                    write!(
-                        f,
-                        "{} - {}{}",
-                        format_quantity(value),
-                        format_quantity(u),
-                        suffix
-                    )
-                }
+        if let Some(u) = measure.upper_value()
+            && u != 0.0
+        {
+            if value == 0.0 {
+                // "up to X" case - just show the upper bound
+                write!(f, "{}{}", format_quantity(u), suffix)
             } else {
-                write!(f, "{}{}", format_quantity(value), suffix)
+                // Normal range "X - Y"
+                write!(
+                    f,
+                    "{} - {}{}",
+                    format_quantity(value),
+                    format_quantity(u),
+                    suffix
+                )
             }
         } else {
             write!(f, "{}{}", format_quantity(value), suffix)
@@ -902,7 +900,6 @@ impl fmt::Display for Measure {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use rstest::rstest;
@@ -1225,7 +1222,7 @@ mod tests {
     #[test]
     fn test_measure_kind_other_units() {
         let m_whole = Measure::new("whole", 1.0);
-        assert!(matches!(m_whole.kind(), MeasureKind::Other(_)));
+        std::assert_matches!(m_whole.kind(), MeasureKind::Other(_));
 
         let m_slice = Measure::new("slice", 2.0);
         assert_eq!(m_slice.kind(), MeasureKind::Other("slice".to_string()));
@@ -1273,7 +1270,7 @@ mod tests {
     fn test_measure_deserialization_unknown_unit() {
         let json = r#"{"unit":"weird_unit","value":1.0,"upper_value":null}"#;
         let measure: Measure = serde_json::from_str(json).unwrap();
-        assert!(matches!(measure.unit(), Unit::Other(_)));
+        std::assert_matches!(measure.unit(), Unit::Other(_));
     }
 
     // ============================================================================

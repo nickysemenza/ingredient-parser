@@ -1,6 +1,6 @@
 //! Private source-bearing parse representation. Text origins are carried through
 //! explicit slices/edits; no output-text search reconstructs field provenance.
-use std::ops::Range;
+use core::range::Range;
 
 use crate::canonical::{
     ItemsRelation, SubRecipeHint, SubRecipeRefMethod, build_items_and_relation, build_single_item,
@@ -86,20 +86,23 @@ impl SourceText {
         self.text = self.text[start..end].to_string();
         self.map = self.map[start..end].to_vec();
     }
-    pub(crate) fn origins(&self, range: Range<usize>) -> Vec<Range<usize>> {
-        ranges(&self.map[range])
+    pub(crate) fn origins(&self, range: impl Into<Range<usize>>) -> Vec<Range<usize>> {
+        ranges(&self.map[range.into()])
     }
 }
 
 fn ranges(map: &[Option<usize>]) -> Vec<Range<usize>> {
     let mut out: Vec<Range<usize>> = Vec::new();
-    for offset in map.iter().flatten() {
+    for &offset in map.iter().flatten() {
         if let Some(last) = out.last_mut()
-            && last.end == *offset
+            && last.end == offset
         {
             last.end += 1;
         } else {
-            out.push(*offset..offset + 1);
+            out.push(Range {
+                start: offset,
+                end: offset + 1,
+            });
         }
     }
     out
@@ -127,12 +130,13 @@ impl ParsedIngredient {
         self.name_map = text.map;
     }
     pub(crate) fn name_origins(&self, range: Range<usize>) -> Vec<Range<usize>> {
-        self.name_map.get(range).map(ranges).unwrap_or_default()
+        self.name_map.get(range).map_or_default(ranges)
     }
     /// Remove exactly the selected name bytes, preserving the origins of both
     /// surviving slices. This is the only primitive name-local extraction needs.
-    pub(crate) fn remove_name(&mut self, range: Range<usize>) -> Vec<Range<usize>> {
-        let origins = self.name_origins(range.clone());
+    pub(crate) fn remove_name(&mut self, range: impl Into<Range<usize>>) -> Vec<Range<usize>> {
+        let range = range.into();
+        let origins = self.name_origins(range);
         let left = self.name[..range.start].trim_end();
         let right_raw = &self.name[range.end..];
         let right = right_raw.trim_start();
@@ -149,8 +153,9 @@ impl ParsedIngredient {
         self.name_map = map;
         origins
     }
-    pub(crate) fn extract_name(&mut self, range: Range<usize>, kind: ModifierKind) {
-        let value = self.name[range.clone()].trim().to_string();
+    pub(crate) fn extract_name(&mut self, range: impl Into<Range<usize>>, kind: ModifierKind) {
+        let range = range.into();
+        let value = self.name[range].trim().to_string();
         let origins = self.remove_name(range);
         self.push_modifier(ModifierPart {
             kind,
@@ -179,14 +184,13 @@ impl ParsedIngredient {
         let mut spans: Vec<_> = self
             .measure_spans
             .iter()
-            .cloned()
-            .map(|r| (r, Field::Amount))
+            .map(|&r| (r, Field::Amount))
             .collect();
         spans.extend(ranges(&self.name_map).into_iter().map(|r| (r, Field::Name)));
         spans.extend(
             self.modifier
                 .iter()
-                .flat_map(|p| p.origins.iter().cloned().map(|r| (r, Field::Modifier))),
+                .flat_map(|p| p.origins.iter().map(|&r| (r, Field::Modifier))),
         );
         for alt in &self.alternatives {
             spans.extend(alt.ownership());
@@ -297,12 +301,12 @@ impl ParsedIngredient {
         let sub_recipe_hint = build_sub_recipe_hint(
             self.sub_recipe_ref,
             has_batch_unit,
-            items.first().map_or("", |i| i.name.as_str()),
+            items.first().map_or_default(|i| i.name.as_str()),
         );
 
         let quantity = Quantity::from_equivalents(self.equivalents, divided, plus_extra);
         let density_qualifier = infer_density_qualifier(
-            items.first().map_or(&[], |i| i.prep.as_slice()),
+            items.first().map_or_default(|i| i.prep.as_slice()),
             modifier.as_deref(),
         );
 

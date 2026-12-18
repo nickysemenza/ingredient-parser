@@ -1,5 +1,4 @@
 //! Source integrity and field-level ratchet for independently labeled samples.
-#![allow(clippy::unwrap_used, clippy::panic)]
 use ingredient_corpus::{CorpusRow, score};
 use serde_json::Value;
 use std::{

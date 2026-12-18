@@ -768,11 +768,9 @@ fn clean_stranded_connectors(s: &str) -> String {
         words.remove(0);
     }
     while words
-        .last()
-        .is_some_and(|w| matches!(*w, "and" | "&" | "," | "or"))
-    {
-        words.pop();
-    }
+        .pop_if(|w| matches!(*w, "and" | "&" | "," | "or"))
+        .is_some()
+    {}
     words.join(" ")
 }
 

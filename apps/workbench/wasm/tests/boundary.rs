@@ -2,11 +2,11 @@
 //! Native tests cannot catch these: APIs that panic only on wasm32 (clocks),
 //! and JSON crossing the JavaScript string boundary.
 #![cfg(target_arch = "wasm32")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::{Value, json};
 use wasm_bindgen_test::*;
 
+#[cfg(test)]
 fn call(command: &str, args: Value) -> Value {
     serde_json::from_str(&food_wasm::dispatch(command, &args.to_string()).unwrap()).unwrap()
 }

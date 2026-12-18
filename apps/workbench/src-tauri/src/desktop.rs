@@ -156,11 +156,15 @@ async fn extract_book(
         }
         *active = Some(cancel.clone());
     }
+    let _reset = std::mem::DropGuard::new(state.inner(), |state| {
+        if let Ok(mut active) = state.0.lock() {
+            *active = None;
+        }
+    });
     // The run drives many borrowed per-chunk futures, which rustc cannot
     // prove `Send` across an executor boundary; a dedicated runtime on a
     // blocking thread keeps them on one thread. Everything captured is owned.
-    let worker = cancel.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -168,7 +172,7 @@ async fn extract_book(
         runtime.block_on(service::extract_book(
             path,
             options.unwrap_or_default(),
-            worker,
+            cancel,
             move |progress| {
                 let _ = on_progress.send(progress);
             },
@@ -176,9 +180,7 @@ async fn extract_book(
     })
     .await
     .map_err(|error| format!("The extraction stopped unexpectedly: {error}"))
-    .and_then(|r| r);
-    *state.0.lock().map_err(|_| "Extraction state unavailable")? = None;
-    result
+    .flatten()
 }
 
 #[tauri::command]
@@ -204,7 +206,12 @@ async fn catalog_books(
         }
         *active = Some(cancel.clone());
     }
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let _reset = std::mem::DropGuard::new(state.inner(), |state| {
+        if let Ok(mut active) = state.0.lock() {
+            *active = None;
+        }
+    });
+    tauri::async_runtime::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -220,9 +227,7 @@ async fn catalog_books(
     })
     .await
     .map_err(|e| e.to_string())
-    .and_then(|r| r);
-    *state.0.lock().map_err(|_| "Job state unavailable")? = None;
-    result
+    .flatten()
 }
 
 pub fn run() -> tauri::Result<()> {

@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 
 members = [
     "crates/ingredient",
@@ -15,15 +15,13 @@ members = [
 ]
 
 # Shared package metadata, inherited via `edition.workspace = true` /
-# `rust-version.workspace = true`. Workspace MSRV is 1.88: edition 2024 plus
-# clippy's `collapsible_if` (under CI's `-D warnings`) collapses nested `if let`
-# into let-chains, which stabilized in 1.88, so that's the real floor for every
-# crate including the published `ingredient` (food-app overrides it: Tauri needs
-# 1.90). (`version` stays per-crate: `ingredient` is published at its own
-# cadence, the rest are 0.1.0 internal.)
+# `rust-version.workspace = true`. Workspace MSRV tracks the latest stable
+# toolchain (1.100), unlocking Rust 1.89–1.100 language, stdlib, and Cargo
+# features across every crate. (`version` stays per-crate: `ingredient` is
+# published at its own cadence, the rest are 0.1.0 internal.)
 [workspace.package]
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.100"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -58,10 +56,11 @@ wasm-bindgen = "0.2.100"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
-# One stable, already-clean quality lint. NOTE: CI runs clippy with `-D warnings`,
-# so a "warn" here is effectively enforced. Deliberately NOT enabling nursery
-# lints (e.g. `redundant_clone`) — a future clippy false positive would break CI —
-# nor `missing_docs`, which would require full pub-item doc coverage to stay green.
+# One stable, already-clean quality lint. NOTE: CI enforces warnings via
+# `CARGO_BUILD_WARNINGS=deny`, so a "warn" here is effectively enforced.
+# Deliberately NOT enabling nursery lints (e.g. `redundant_clone`) — a future
+# clippy false positive would break CI — nor `missing_docs`, which would
+# require full pub-item doc coverage to stay green.
 uninlined_format_args = "warn"
 
 # Release profile tuned for the wasm consumer: LTO + a single codegen unit let the

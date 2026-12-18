@@ -455,9 +455,7 @@ impl Ctx<'_, '_> {
             {
                 push(
                     target,
-                    cap.get(0)
-                        .map(|m| m.as_str().to_string())
-                        .unwrap_or_default(),
+                    cap.get(0).map_or_default(|m| m.as_str().to_string()),
                     RefMethod::Page,
                     &mut refs,
                     self.edges,
@@ -654,7 +652,6 @@ pub fn dependency_order(cookbook: &Cookbook) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::model::{BookSource, Recipe, RecipeMeta, Span};
 

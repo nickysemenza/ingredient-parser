@@ -591,13 +591,13 @@ pub fn validate(chunk: &Chunk, book: &BookLines, lowered: &Lowered) -> Validatio
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::chunk::Boundary;
     use crate::contract::lower;
     use crate::epub::nav::Nav;
     use crate::epub::open::SpineDoc;
     use serde_json::{Value, json};
+    use std::assert_matches;
 
     fn book_and_chunk(html: &str) -> (BookLines, Chunk) {
         let doc = SpineDoc {
@@ -862,10 +862,7 @@ mod tests {
             html,
             json!({"items":[{"kind":"recipe","title":[0],"sections":[{"steps":[1]}]}]}),
         );
-        assert!(matches!(
-            recipe.hard[0],
-            HardFault::RecipeWithoutIngredients { .. }
-        ));
+        assert_matches!(recipe.hard[0], HardFault::RecipeWithoutIngredients { .. });
         // No quantity anywhere: lowering already made it a technique.
         let html = "<p>Tempering Chocolate</p><p>Melt two thirds of the chocolate gently over a water bath until smooth.</p>";
         let (book, chunk) = book_and_chunk(html);
@@ -906,10 +903,7 @@ mod tests {
             json!({"items":[{"title":[0],"sections":[{"ingredients":[1,2,3,4,5,6],"steps":[7]}]}],"ignored":[8,9,10,11]}),
         );
         assert!(v.is_ok());
-        assert!(matches!(
-            v.soft[0],
-            Flag::LowAmountParseRate { lines: 6, .. }
-        ));
+        assert_matches!(v.soft[0], Flag::LowAmountParseRate { lines: 6, .. });
         assert_eq!(v.soft[1], Flag::IngredientLikeIgnored { count: 4 });
     }
 

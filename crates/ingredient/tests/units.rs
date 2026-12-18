@@ -1,7 +1,5 @@
 //! Tests for unit types (Unit, Measure, MeasureKind) and utilities
 
-#![allow(clippy::unwrap_used)]
-
 use std::collections::HashSet;
 use std::str::FromStr;
 

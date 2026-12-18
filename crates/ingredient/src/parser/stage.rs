@@ -3,20 +3,13 @@
 //! [`define_stage_pipeline!`](crate::define_stage_pipeline) generates an Id enum,
 //! Entry struct, and ordered TABLE const from a single row list.
 
-/// Declare a lazy-compiled regex. Pass a string literal pattern, or a block
-/// expression that evaluates to a `regex::Regex` (for patterns built with `format!`).
+/// Declare a lazy-compiled regex from a string literal pattern.
 #[macro_export]
 macro_rules! lazy_regex {
-    ($name:ident, $pat:literal) => {
-        static $name: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            #[allow(clippy::expect_used)]
+    ($(#[$meta:meta])* $vis:vis $name:ident, $pat:literal) => {
+        $(#[$meta])*
+        $vis static $name: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
             regex::Regex::new($pat).expect(concat!("invalid regex: ", $pat))
-        });
-    };
-    ($name:ident, { $($body:tt)* }) => {
-        static $name: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            #[allow(clippy::expect_used)]
-            { $($body)* }
         });
     };
 }

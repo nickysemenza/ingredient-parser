@@ -51,13 +51,24 @@ pub enum Kind {
     Essay,
 }
 
-/// Schema helper emitting a 2-element `[start, end]` non-negative integer array
-/// without Draft 2020-12 `prefixItems` or tuple `items` arrays, so every
-/// provider (OpenAI, Anthropic, Gemini) accepts it verbatim.
-#[derive(JsonSchema)]
-#[schemars(transparent)]
-#[allow(dead_code)]
-struct SchemaSpan(#[schemars(length(min = 2, max = 2))] Vec<usize>);
+/// Schema helper emitting an array of 2-element `[start, end]` non-negative
+/// integer arrays without Draft 2020-12 `prefixItems` or tuple `items` arrays,
+/// so every provider (OpenAI, Anthropic, Gemini) accepts it verbatim.
+fn schema_line_spans(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "array",
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+        }
+    })
+}
 
 /// An inclusive range `[start, end]` of chunk-local zero-based line numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -107,7 +118,7 @@ impl Serialize for LineSpan {
 /// integer indices (`3`, `[3, 4]`, `[0, [2, 5]]`) or `null` for robustness.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(transparent)]
-#[schemars(with = "Vec<SchemaSpan>")]
+#[schemars(schema_with = "schema_line_spans")]
 pub struct LineSelection(pub Vec<LineSpan>);
 
 impl LineSelection {
@@ -1256,7 +1267,6 @@ fn fill_time_minutes(times: &mut RecipeTimes) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::chunk::Boundary;
     use crate::epub::nav::Nav;

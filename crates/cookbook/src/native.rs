@@ -411,7 +411,7 @@ pub mod runs {
         }
         std::fs::write(&path, serde_json::to_string_pretty(extraction)?)?;
         if indexed && let Some(root) = root() {
-            let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let _lock = lock_index(&root)?;
             let mut index = read_index(&root).unwrap_or_default();
             let summary = summarize(&path, extraction);
             index.entries.retain(|e| e.path != summary.path);
@@ -429,8 +429,21 @@ pub mod runs {
     /// `<root>/index.json`: one `RunSummary` per run file, so listing the
     /// store does not parse every run (a Zuni run is 3 MB).
     const INDEX_FILE: &str = "index.json";
+    const INDEX_LOCK_FILE: &str = ".index.lock";
     const INDEX_VERSION: u32 = 1;
-    static INDEX_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Cross-process (and cross-thread, via per-open-file-description OS locks)
+    /// exclusive lock for reading and updating `index.json`.
+    pub(super) fn lock_index(root: &Path) -> Result<std::fs::File> {
+        std::fs::create_dir_all(root)?;
+        let file = std::fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(root.join(INDEX_LOCK_FILE))?;
+        file.lock()?;
+        Ok(file)
+    }
 
     #[derive(Debug, Default, Serialize, Deserialize)]
     struct Index {
@@ -460,6 +473,10 @@ pub mod runs {
         let Some(root) = root() else {
             return Ok(Vec::new());
         };
+        if !root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let _lock = lock_index(&root)?;
         let Ok(entries) = std::fs::read_dir(&root) else {
             return Ok(Vec::new());
         };
@@ -470,7 +487,6 @@ pub mod runs {
             .filter(|p| p.file_name().is_some_and(|n| n != INDEX_FILE))
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut index = read_index(&root).unwrap_or_default();
         let before = index.entries.len();
         index.entries.retain(|e| on_disk.contains(&e.path));
@@ -519,7 +535,6 @@ pub mod runs {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::cost::Usage;
 
@@ -598,5 +613,25 @@ mod tests {
         let t =
             ReqwestTransport::new(value("CLOUDFLARE_AI_GATEWAY_BASE_URL").unwrap(), "k").unwrap();
         assert_eq!(t.base(), "https://g/v1/a/b");
+    }
+
+    #[test]
+    fn index_lockfile_serializes_concurrent_openers() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("runs");
+        let first = runs::lock_index(&nested).unwrap();
+        assert!(nested.join(".index.lock").is_file());
+        let second = std::fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(nested.join(".index.lock"))
+            .unwrap();
+        assert!(
+            second.try_lock().is_err(),
+            "second handle should block while first holds exclusive lock"
+        );
+        drop(first);
+        second.try_lock().unwrap();
     }
 }

@@ -18,15 +18,12 @@
 //! Seeded by hand. Saved cookbook runs retain instruction prose that can be
 //! reviewed into independently labeled candidate rows here.
 
-#![allow(clippy::unwrap_used)]
-// Test-harness code: a malformed corpus line should fail the test loudly.
-#![allow(clippy::panic)]
-
 use ingredient::rich_text::{Chunk, RichParser};
 use ingredient_corpus::rich::RichRow;
 
 /// Every well-formed row; a malformed line fails the suite loudly. The strict
 /// policy is shared (`into_rows_strict`) so the two ratchets cannot drift.
+#[cfg(test)]
 fn load() -> Vec<RichRow> {
     match ingredient_corpus::rich::parse(ingredient_corpus::embedded_rich()).into_rows_strict() {
         Ok(rows) => rows,

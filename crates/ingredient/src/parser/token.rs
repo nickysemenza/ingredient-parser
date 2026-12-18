@@ -16,11 +16,9 @@ pub(crate) fn norm(word: &str) -> String {
 }
 
 /// Iterate whitespace-split words paired with their byte offset within `s`.
-/// The words are subslices of `s`, so pointer arithmetic recovers each start.
 pub(crate) fn offsets(s: &str) -> impl Iterator<Item = (usize, &str)> {
-    let base = s.as_ptr() as usize;
     s.split_whitespace()
-        .map(move |w| (w.as_ptr() as usize - base, w))
+        .filter_map(move |w| s.substr_range(w).map(|r| (r.start, w)))
 }
 
 /// Whether an already-lowercased word looks like a participle: it ends in "ed"

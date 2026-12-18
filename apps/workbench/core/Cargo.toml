@@ -12,9 +12,9 @@ ingredient = { workspace = true, features = ["typescript"] }
 ingredient-corpus.workspace = true
 recipe-scraper.workspace = true
 recipe = { workspace = true, features = ["typescript"] }
-# Path dependency so the browser build can turn the native default off; the
-# desktop app re-enables it through feature unification.
-cookbook = { path = "../../../crates/cookbook", default-features = false, features = ["typescript"] }
+# Turn the native default off for the browser build (Cargo 1.99, RFC 3945);
+# the desktop app re-enables it through feature unification.
+cookbook = { workspace = true, default-features = false, features = ["typescript"] }
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true

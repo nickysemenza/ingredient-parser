@@ -741,11 +741,9 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
         refusals: Mutex::new(HashMap::new()),
         exhausted: Mutex::new(HashSet::new()),
     };
-    let shared = &shared;
     let ladder: Vec<(usize, &'static Model)> = input.ladder.iter().copied().enumerate().collect();
     let initial: Vec<(usize, &'static Model)> =
         ladder.iter().copied().take(MODELS_PER_CHUNK).collect();
-    let initial = &initial;
     let concurrency = input.options.concurrency.max(1);
     let mut results: Vec<Option<ChunkResult>> = vec![None; input.chunks.len()];
     let mut eta_trace = Vec::new();
@@ -754,11 +752,11 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
     // Phase 1: every chunk through the first models of the ladder.
     {
         let mut stream = stream::iter(input.chunks.iter())
-            .map(move |chunk| async move {
+            .map(async |chunk| {
                 (
                     chunk,
                     shared
-                        .settle(chunk, initial, CallPurpose::Extract, None)
+                        .settle(chunk, &initial, CallPurpose::Extract, None)
                         .await,
                 )
             })
@@ -823,7 +821,7 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
     if cancelled {
         return RunOutput {
             chunks: settled_results,
-            calls: take_calls(shared),
+            calls: take_calls(&shared),
             crosscheck: CrossCheck {
                 nav_titles: 0,
                 matched: 0,
@@ -872,13 +870,12 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
             .collect();
         if !jobs.is_empty() {
             progress(shared.progress(Phase::SecondOpinion, &results, jobs.len()));
-            let chunks = input.chunks;
             let decisions: Vec<(usize, (usize, &'static Model), Settled)> = {
                 let mut stream = stream::iter(jobs)
-                    .map(move |(index, next, feedback)| async move {
+                    .map(async |(index, next, feedback)| {
                         let settled = shared
                             .settle(
-                                &chunks[index],
+                                &input.chunks[index],
                                 &[next],
                                 CallPurpose::SecondOpinion,
                                 Some(&feedback),
@@ -1024,8 +1021,7 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
                 .unwrap_or(0);
             let from = ladder
                 .get(from_tier)
-                .map(|(_, m)| m.id.to_string())
-                .unwrap_or_default();
+                .map_or_default(|(_, m)| m.id.to_string());
             let reason = if any_qa_escalated && !(fraction > ESCALATION_FLAG_FRACTION || low_recall)
             {
                 "QA gate flagged chunk(s) for escalation".to_string()
@@ -1063,18 +1059,16 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
                     .iter()
                     .map(|(_, (t, m), _)| (*t, m.id))
                     .max_by_key(|(t, _)| *t)
-                    .map(|(_, id)| id.to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|(_, id)| id.to_string());
                 progress(shared.progress(Phase::Escalation, &results, jobs.len()));
-                let chunks = input.chunks;
                 let rerun: Vec<(usize, Settled)> = {
                     let mut stream = stream::iter(jobs)
-                        .map(move |(index, next, feedback)| async move {
+                        .map(async |(index, next, feedback)| {
                             (
                                 index,
                                 shared
                                     .settle(
-                                        &chunks[index],
+                                        &input.chunks[index],
                                         &[next],
                                         CallPurpose::Escalation,
                                         feedback.as_deref(),
@@ -1134,7 +1128,7 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
     let failed = settled_results.iter().any(|r| r.lowered.is_none());
     RunOutput {
         chunks: settled_results,
-        calls: take_calls(shared),
+        calls: take_calls(&shared),
         crosscheck: check,
         escalation,
         eta_trace,
@@ -1143,9 +1137,9 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::cache::{MemoryCache, NoCache};
     use crate::chunk::{ChunkOptions, chunk as make_chunks};
@@ -1156,6 +1150,7 @@ mod tests {
         Oracle, RoleMap, ScriptedTransport, error_response, request_meta, tool_response,
     };
     use serde_json::json;
+    use std::assert_matches;
     use std::sync::Arc;
 
     fn roles() -> RoleMap {
@@ -1370,7 +1365,7 @@ mod tests {
                 ("claude-haiku-4-5", CallPurpose::Extract, 1),
             ]
         );
-        assert!(matches!(k1_calls[0].outcome, CallOutcome::Invalid { .. }));
+        assert_matches!(k1_calls[0].outcome, CallOutcome::Invalid { .. });
         assert_eq!(k1_calls[2].outcome, CallOutcome::Ok);
         assert_eq!(transport.calls(), 6);
     }

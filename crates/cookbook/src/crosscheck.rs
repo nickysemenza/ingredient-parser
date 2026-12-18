@@ -347,7 +347,6 @@ pub fn crosscheck(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::chunk::{Boundary, ChunkOptions, chunk as make_chunks};
     use crate::epub::nav::NavEntry;

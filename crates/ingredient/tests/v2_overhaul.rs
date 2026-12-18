@@ -1,8 +1,6 @@
 //! Comprehensive v2 AST, quantity, canonicalization, yield, drift, and
 //! qualifier-aware MeasureGraph integration tests.
 
-#![allow(clippy::unwrap_used)]
-
 use ingredient::unit::{
     ConversionTarget, Measure, MeasureConversions, MeasureKind, Unit, convert_measure_with_graph,
     convert_measure_with_qualifier, make_graph, parse_portion_label, singular,

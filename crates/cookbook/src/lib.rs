@@ -335,7 +335,6 @@ impl Book {
 
         let mut results: Vec<Option<(usize, SectionClass)>> = vec![None; total];
         let in_flight_counter = AtomicUsize::new(0);
-        let in_flight_ref = &in_flight_counter;
         let mut done = 0usize;
         let mut failed = 0usize;
 
@@ -343,11 +342,14 @@ impl Book {
 
         {
             let mut stream = stream::iter(summaries.into_iter().enumerate())
-                .map(move |(pos, summary)| async move {
+                .map(async |(pos, summary)| {
                     if cancel.is_cancelled() {
                         return None;
                     }
-                    let _guard = decision::InFlightGuard::enter(in_flight_ref);
+                    in_flight_counter.fetch_add(1, Ordering::Relaxed);
+                    let _guard = std::mem::DropGuard::new(&in_flight_counter, |counter| {
+                        counter.fetch_sub(1, Ordering::Relaxed);
+                    });
                     let (raw_class, is_failed) =
                         match decision.classify_section(&summary, cancel).await {
                             Ok(c) => (c, false),
@@ -430,23 +432,26 @@ impl Book {
     }
 
     fn catalog_hints(&self) -> BTreeMap<String, String> {
-        #[allow(unused_mut)]
-        let mut hints = BTreeMap::new();
-        #[cfg(feature = "native")]
-        for chunk in &self.chunks {
-            let entries: Vec<_> = self
-                .catalog_entries
-                .iter()
-                .filter(|e| e.start < chunk.end && e.end > chunk.start)
-                .collect();
-            if !entries.is_empty() {
-                hints.insert(
-                    chunk.id.clone(),
-                    serde_json::to_string(&entries).unwrap_or_default(),
-                );
-            }
+        cfg_select! {
+            feature = "native" => {{
+                let mut hints = BTreeMap::new();
+                for chunk in &self.chunks {
+                    let entries: Vec<_> = self
+                        .catalog_entries
+                        .iter()
+                        .filter(|e| e.start < chunk.end && e.end > chunk.start)
+                        .collect();
+                    if !entries.is_empty() {
+                        hints.insert(
+                            chunk.id.clone(),
+                            serde_json::to_string(&entries).unwrap_or_default(),
+                        );
+                    }
+                }
+                hints
+            }}
+            _ => BTreeMap::new(),
         }
-        hints
     }
 
     /// Chunks the cache already answers for the ladder's first model.
@@ -683,14 +688,17 @@ impl Book {
                 .filter(|item| matches!(item, Item::Recipe(_)))
                 .count();
             let cost_so_far_usd: f64 = output.calls.iter().filter_map(|c| c.cost_usd).sum();
+            let progress_ctx = decision::ImageFilterProgress {
+                started,
+                recipes_so_far,
+                cost_so_far_usd,
+            };
             if let Some(dec) = decision {
                 image_triage_cancelled = decision::filter_chapter_images_with_progress(
                     &mut chapters,
                     dec,
                     triage_concurrency,
-                    started,
-                    recipes_so_far,
-                    cost_so_far_usd,
+                    progress_ctx,
                     cancel,
                     &mut progress,
                 )
@@ -700,9 +708,7 @@ impl Book {
                     &mut chapters,
                     &HeuristicDecisionTransport,
                     triage_concurrency,
-                    started,
-                    recipes_so_far,
-                    cost_so_far_usd,
+                    progress_ctx,
                     cancel,
                     &mut progress,
                 )
@@ -729,26 +735,30 @@ impl Book {
             edges,
         };
 
-        #[allow(unused_mut)]
-        let mut catalog_missing = Vec::new();
-        #[cfg(feature = "native")]
-        for entry in &self.catalog_entries {
-            if matches!(
-                entry.kind,
-                contract::Kind::Recipe | contract::Kind::Variation
-            ) && !entry.uncertain
-            {
-                let title = self.lines.text(entry.title_line);
-                if !cookbook
-                    .chapters
-                    .iter()
-                    .flat_map(|c| &c.items)
-                    .any(|item| crosscheck::titles_match(item.title(), title))
-                {
-                    catalog_missing.push(title.to_string());
+        let catalog_missing = cfg_select! {
+            feature = "native" => {{
+                let mut missing = Vec::new();
+                for entry in &self.catalog_entries {
+                    if matches!(
+                        entry.kind,
+                        contract::Kind::Recipe | contract::Kind::Variation
+                    ) && !entry.uncertain
+                    {
+                        let title = self.lines.text(entry.title_line);
+                        if !cookbook
+                            .chapters
+                            .iter()
+                            .flat_map(|c| &c.items)
+                            .any(|item| crosscheck::titles_match(item.title(), title))
+                        {
+                            missing.push(title.to_string());
+                        }
+                    }
                 }
-            }
-        }
+                missing
+            }}
+            _ => Vec::new(),
+        };
         let mut by_model: BTreeMap<String, ModelUsage> = BTreeMap::new();
         let mut cost_complete = true;
         for call in &output.calls {

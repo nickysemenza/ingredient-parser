@@ -5,12 +5,11 @@
 //! (`parse-ingredient` → `ingredient parse`); this turns that drift into a
 //! test failure that names the file and line.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(test)]
 fn help(path: &[String], cache: &mut HashMap<Vec<String>, Option<String>>) -> Option<String> {
     cache
         .entry(path.to_vec())
@@ -22,7 +21,7 @@ fn help(path: &[String], cache: &mut HashMap<Vec<String>, Option<String>>) -> Op
                 .unwrap();
             out.status
                 .success()
-                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+                .then(|| String::from_utf8_lossy_owned(out.stdout))
         })
         .clone()
 }
@@ -39,6 +38,7 @@ fn subcommands(help: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(test)]
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();

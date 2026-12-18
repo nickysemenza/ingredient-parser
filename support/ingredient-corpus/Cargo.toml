@@ -21,7 +21,3 @@ unicode-casefold = "0.2"
 
 [lints]
 workspace = true
-
-# used as `xml::`, which cargo-machete does not follow.
-[package.metadata.cargo-machete]
-ignored = ["xml-rs"]

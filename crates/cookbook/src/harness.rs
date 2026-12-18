@@ -63,8 +63,8 @@ fn executable(name: &str) -> Result<PathBuf, String> {
     let mut dirs: Vec<PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     // Finder-launched apps do not inherit the terminal's PATH.
-    if let Some(base) = directories::BaseDirs::new() {
-        dirs.push(base.home_dir().join(".local/bin"));
+    if let Some(home) = std::env::home_dir() {
+        dirs.push(home.join(".local/bin"));
     }
     dirs.extend([
         PathBuf::from("/opt/homebrew/bin"),
@@ -667,16 +667,16 @@ impl ModelExecutor for Replay {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use rstest::rstest;
+    use std::assert_matches;
     #[rstest]
     #[case("You've hit your usage limit")]
     #[case("rate_limit_error")]
     #[case("Insufficient credits")]
     #[case("quota exceeded; resets tomorrow")]
     fn quota_errors_are_terminal(#[case] message: &str) {
-        assert!(matches!(error(message), TransportError::Allowance(_)));
+        assert_matches!(error(message), TransportError::Allowance(_));
     }
     #[test]
     fn claude_output_uses_structured_payload_and_rejects_fallback() {
@@ -728,7 +728,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(matches!(result, Err(TransportError::Allowance(_))));
+        assert_matches!(result, Err(TransportError::Allowance(_)));
         assert!(cancel.failure().is_some());
     }
     #[tokio::test]
@@ -769,7 +769,7 @@ mod tests {
         let events = "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"entries\\\":[]}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10}}";
         assert!(decode_output(false, "gpt-5.6-sol", true, events.as_bytes(), b"").is_ok());
         assert!(decode_output(false, "gpt-5.6-sol", true, b"not json", b"").is_err());
-        assert!(matches!(
+        assert_matches!(
             decode_output(
                 false,
                 "gpt-5.6-sol",
@@ -778,7 +778,7 @@ mod tests {
                 b""
             ),
             Err(TransportError::Allowance(_))
-        ));
+        );
     }
     #[test]
     fn subscription_configuration_has_no_ladder_or_dollar_fallback() {
@@ -832,6 +832,6 @@ mod tests {
             cancel.cancel();
         };
         let (result, _) = tokio::join!(invoke(&script, call, &token), task);
-        assert!(matches!(result, Err(TransportError::Cancelled)));
+        assert_matches!(result, Err(TransportError::Cancelled));
     }
 }

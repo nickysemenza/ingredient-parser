@@ -258,7 +258,6 @@ pub async fn classify_with_executor<T: ModelExecutor, C: ChunkCache>(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::cache::MemoryCache;
     use crate::models::model;

@@ -277,7 +277,6 @@ impl Default for EtaTracker {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::chunk::Boundary;
     use crate::models::model;

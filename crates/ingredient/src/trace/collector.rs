@@ -234,7 +234,7 @@ mod tests {
 
         let trace = disable_tracing("bad input");
         assert_eq!(trace.root.name, "failing_parser");
-        assert!(matches!(trace.root.outcome, TraceOutcome::Failure { .. }));
+        std::assert_matches!(trace.root.outcome, TraceOutcome::Failure { .. });
         if let TraceOutcome::Failure { error } = &trace.root.outcome {
             assert_eq!(error, "expected digit");
         }

@@ -1,7 +1,6 @@
 //! Durable application-command contracts exercised without a webview or a
 //! model: the fixture oracle answers every chunk, and the run store lives in
 //! a temporary directory.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use cookbook::cache::NoCache;
 use cookbook::test_support::{Oracle, epub3_roles, oracle_transport};

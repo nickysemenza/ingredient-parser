@@ -264,8 +264,7 @@ impl RunFlags {
         let mut options = ExtractOptions {
             label: self.label.clone().unwrap_or_else(|| {
                 book.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                    .map_or_default(|s| s.to_string_lossy().into_owned())
             }),
             concurrency: self.concurrency.unwrap_or(default.concurrency),
             ladder: self.ladder.clone(),
@@ -350,8 +349,7 @@ fn cache(no_cache: bool) -> anyhow::Result<Box<dyn ChunkCache>> {
 
 fn label_for(path: &Path) -> String {
     path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|s| s.to_string_lossy().into_owned())
 }
 
 /// The report over the run store, joined to `library` when given.
@@ -535,7 +533,7 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
                             "{} · {} · {} mapped items · catalog {}",
                             result["title"].as_str().unwrap_or("Book"),
                             result["status"].as_str().unwrap_or("saved"),
-                            result["entries"].as_array().map_or(0, Vec::len),
+                            result["entries"].as_array().map_or_default(Vec::len),
                             result["id"].as_str().unwrap_or("")
                         );
                     }
@@ -647,17 +645,17 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
             no_cache,
             flags,
         } => {
-            evaluate(
-                expectations.as_deref(),
-                &book,
-                library.as_deref(),
-                replay.as_deref(),
-                dump.as_deref(),
-                out.as_deref(),
+            evaluate(EvaluateArgs {
+                expectations: expectations.as_deref(),
+                only: &book,
+                library: library.as_deref(),
+                replay: replay.as_deref(),
+                dump: dump.as_deref(),
+                out: out.as_deref(),
                 no_cache,
-                &flags,
+                flags: &flags,
                 json,
-            )
+            })
             .await
         }
         Command::Expect {
@@ -996,8 +994,7 @@ fn inspect(path: &Path, flags: InspectFlags<'_>, json: bool) -> anyhow::Result<i
                 c.boundary,
                 c.title_hint
                     .as_ref()
-                    .map(|h| format!(" · continues {h:?}"))
-                    .unwrap_or_default()
+                    .map_or_default(|h| format!(" · continues {h:?}"))
             );
             println!("{}", c.text(book.lines()));
         }
@@ -1308,8 +1305,7 @@ fn print_summary(extraction: &Extraction, path: &Path) {
         cc.nav_titles,
         cc.matched,
         cc.recall
-            .map(|r| format!(" ({:.0}% recall)", r * 100.0))
-            .unwrap_or_default(),
+            .map_or_default(|r| format!(" ({:.0}% recall)", r * 100.0)),
         cc.missing.len(),
         cc.phantom.len()
     );
@@ -1440,16 +1436,14 @@ fn explain(
         .chunks
         .iter()
         .find(|c| c.start <= span.start && span.start < c.end);
-    let calls: Vec<&cookbook::CallRecord> = chunk
-        .map(|c| {
-            extraction
-                .report
-                .calls
-                .iter()
-                .filter(|k| k.chunk_id == c.id)
-                .collect()
-        })
-        .unwrap_or_default();
+    let calls: Vec<&cookbook::CallRecord> = chunk.map_or_default(|c| {
+        extraction
+            .report
+            .calls
+            .iter()
+            .filter(|k| k.chunk_id == c.id)
+            .collect()
+    });
     let refs: Vec<Value> = match item {
         Item::Recipe(r) => r
             .sections
@@ -1522,13 +1516,10 @@ fn explain(
             c.attempts,
             c.final_model.clone().unwrap_or_default(),
             c.flags,
-            c.second_opinion
-                .as_ref()
-                .map(|s| format!(
-                    " · second opinion {} chose {:?}: {}",
-                    s.model, s.chosen, s.reason
-                ))
-                .unwrap_or_default()
+            c.second_opinion.as_ref().map_or_default(|s| format!(
+                " · second opinion {} chose {:?}: {}",
+                s.model, s.chosen, s.reason
+            ))
         );
     }
     for k in &calls {
@@ -1540,7 +1531,7 @@ fn explain(
             k.attempt,
             k.latency_ms,
             if k.cached { "cached " } else { "" },
-            k.cost_usd.map(|c| format!("${c:.4}")).unwrap_or_default(),
+            k.cost_usd.map_or_default(|c| format!("${c:.4}")),
             k.outcome
         );
     }
@@ -1723,8 +1714,7 @@ fn resolve_book(spec: &str, base: &Path, library: Option<&Path>) -> anyhow::Resu
     if let Some(lib) = library {
         let name = direct
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         if let Some(found) = cookbook::library::find_epubs(lib)
             .into_iter()
             .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name))
@@ -1738,18 +1728,30 @@ fn resolve_book(spec: &str, base: &Path, library: Option<&Path>) -> anyhow::Resu
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn evaluate(
-    expectations: Option<&Path>,
-    only: &[String],
-    library: Option<&Path>,
-    replay: Option<&Path>,
-    dump: Option<&Path>,
-    out: Option<&Path>,
+struct EvaluateArgs<'a> {
+    expectations: Option<&'a Path>,
+    only: &'a [String],
+    library: Option<&'a Path>,
+    replay: Option<&'a Path>,
+    dump: Option<&'a Path>,
+    out: Option<&'a Path>,
     no_cache: bool,
-    flags: &RunFlags,
+    flags: &'a RunFlags,
     json: bool,
-) -> anyhow::Result<i32> {
+}
+
+async fn evaluate(args: EvaluateArgs<'_>) -> anyhow::Result<i32> {
+    let EvaluateArgs {
+        expectations,
+        only,
+        library,
+        replay,
+        dump,
+        out,
+        no_cache,
+        flags,
+        json,
+    } = args;
     let dir = match expectations {
         Some(d) => d.to_path_buf(),
         None => runs::expectations_dir().context("no data directory for this platform")?,
@@ -1762,8 +1764,7 @@ async fn evaluate(
         .map(|p| {
             (
                 p.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|s| s.to_string_lossy().into_owned()),
                 p,
             )
         })

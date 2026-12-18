@@ -121,7 +121,6 @@ fn try_parse_price_per(input: &str) -> Option<IngredientResult<(Measure, Measure
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use rstest::rstest;
@@ -223,12 +222,10 @@ mod tests {
     #[case::bad_price_per_amount("$5/notlb", "notlb")]
     fn test_amount_parse_errors(#[case] input: &str, #[case] bad_part: &str) {
         let err = parse_unit_mapping(input).unwrap_err();
-        assert!(
-            matches!(
-                err,
-                crate::IngredientError::AmountParseError { ref input, .. } if input == bad_part
-            ),
-            "expected AmountParseError for {bad_part:?}, got {err:?}"
+        std::assert_matches!(
+            err,
+            crate::IngredientError::AmountParseError { input, .. } if input == bad_part,
+            "expected AmountParseError for {bad_part:?}"
         );
     }
 

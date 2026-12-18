@@ -485,23 +485,14 @@ fn collect_recipe_candidates<'a>(
                 collect_recipe_candidates(item, index, depth + 1, visited_ids, typed, untyped);
             }
         }
-        Value::Object(obj) => {
-            if let Some(id) = is_pure_id_ref(obj) {
-                if visited_ids.insert(id)
-                    && let Some(target) = index.get(id)
-                {
-                    collect_recipe_candidates(
-                        target,
-                        index,
-                        depth + 1,
-                        visited_ids,
-                        typed,
-                        untyped,
-                    );
-                }
-                return;
+        Value::Object(obj) if let Some(id) = is_pure_id_ref(obj) => {
+            if visited_ids.insert(id)
+                && let Some(target) = index.get(id)
+            {
+                collect_recipe_candidates(target, index, depth + 1, visited_ids, typed, untyped);
             }
-
+        }
+        Value::Object(obj) => {
             match obj
                 .get("@type")
                 .or_else(|| obj.get("type"))
@@ -637,10 +628,10 @@ fn extract_author(
             let trimmed = s.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
         }
+        Value::Object(obj) if let Some(name) = obj.get("name").and_then(extract_first_string) => {
+            Some(name)
+        }
         Value::Object(obj) => {
-            if let Some(name) = obj.get("name").and_then(extract_first_string) {
-                return Some(name);
-            }
             if let Some(id) = obj.get("@id").and_then(Value::as_str)
                 && visited.insert(id.to_string())
                 && let Some(target) = index.get(id)
@@ -704,14 +695,13 @@ fn extract_ingredients(value: &Value, depth: usize) -> Vec<String> {
                         }
                     }
                     Value::Array(_) => out.extend(extract_ingredients(item, depth + 1)),
-                    Value::Object(obj) => {
+                    Value::Object(obj)
                         if let Some(text) = obj
                             .get("text")
                             .or_else(|| obj.get("name"))
-                            .and_then(extract_first_string)
-                        {
-                            out.push(text);
-                        }
+                            .and_then(extract_first_string) =>
+                    {
+                        out.push(text);
                     }
                     _ => {}
                 }
@@ -885,13 +875,12 @@ fn collect_flat_steps(value: &Value, index: &IdIndex<'_>, out: &mut Vec<String>,
                 collect_flat_steps(item, index, out, depth + 1);
             }
         }
-        Value::Object(obj) => {
-            if let Some(id) = is_pure_id_ref(obj) {
-                if let Some(target) = index.get(id) {
-                    collect_flat_steps(target, index, out, depth + 1);
-                }
-                return;
+        Value::Object(obj) if let Some(id) = is_pure_id_ref(obj) => {
+            if let Some(target) = index.get(id) {
+                collect_flat_steps(target, index, out, depth + 1);
             }
+        }
+        Value::Object(obj) => {
             if let Some(text_val) = obj
                 .get("text")
                 .or_else(|| obj.get("description"))
@@ -940,14 +929,12 @@ fn walk_instructions(
                 walk_instructions(item, index, groups, notes, depth + 1);
             }
         }
-        Value::Object(obj) => {
-            if let Some(id) = is_pure_id_ref(obj) {
-                if let Some(target) = index.get(id) {
-                    walk_instructions(target, index, groups, notes, depth + 1);
-                }
-                return;
+        Value::Object(obj) if let Some(id) = is_pure_id_ref(obj) => {
+            if let Some(target) = index.get(id) {
+                walk_instructions(target, index, groups, notes, depth + 1);
             }
-
+        }
+        Value::Object(obj) => {
             let is_howto_section = obj
                 .get("@type")
                 .or_else(|| obj.get("type"))
@@ -1013,8 +1000,7 @@ pub(crate) fn normalize_recipe_object(
 
     let (recipe_yield, servings) = obj
         .get("recipeYield")
-        .map(extract_yield_from_value)
-        .unwrap_or((None, None));
+        .map_or_default(extract_yield_from_value);
 
     let total_raw = obj.get("totalTime").and_then(extract_first_string);
     let prep_raw = obj.get("prepTime").and_then(extract_first_string);
@@ -1039,10 +1025,7 @@ pub(crate) fn normalize_recipe_object(
 
     let category = obj.get("recipeCategory").and_then(extract_first_string);
     let cuisine = obj.get("recipeCuisine").and_then(extract_first_string);
-    let keywords = obj
-        .get("keywords")
-        .map(extract_keywords)
-        .unwrap_or_default();
+    let keywords = obj.get("keywords").map_or_default(extract_keywords);
     let mut author_visited = HashSet::new();
     let author = obj
         .get("author")
@@ -1050,14 +1033,12 @@ pub(crate) fn normalize_recipe_object(
 
     let equipment = obj
         .get("tool")
-        .map(|v| extract_tool_names(v, index, 0))
-        .unwrap_or_default();
+        .map_or_default(|v| extract_tool_names(v, index, 0));
 
     let ingredients = obj
         .get("recipeIngredient")
         .or_else(|| obj.get("ingredients"))
-        .map(|v| extract_ingredients(v, 0))
-        .unwrap_or_default();
+        .map_or_default(|v| extract_ingredients(v, 0));
 
     let mut inst_groups = Vec::new();
     let mut notes = Vec::new();
@@ -1166,16 +1147,12 @@ pub(crate) fn extract_ld(dom: &Html) -> Result<Vec<String>, ScrapeError> {
 fn strip_json_wrappers(raw: &str) -> &str {
     let mut s = raw.trim().trim_start_matches('\u{feff}').trim();
     if let Some(inner) = s.strip_prefix("<!--") {
-        s = inner.trim_end().strip_suffix("-->").unwrap_or(inner).trim();
+        s = inner.trim_end().trim_suffix("-->").trim();
     }
     if let Some(inner) = s.strip_prefix("/*<![CDATA[*/") {
-        s = inner
-            .trim_end()
-            .strip_suffix("/*]]>*/")
-            .unwrap_or(inner)
-            .trim();
+        s = inner.trim_end().trim_suffix("/*]]>*/").trim();
     } else if let Some(inner) = s.strip_prefix("<![CDATA[") {
-        s = inner.trim_end().strip_suffix("]]>").unwrap_or(inner).trim();
+        s = inner.trim_end().trim_suffix("]]>").trim();
     }
     s
 }
@@ -1290,7 +1267,6 @@ pub fn scrape_from_ld_json(json: &str, url: &str) -> Result<ScrapedRecipe, Scrap
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use rstest::rstest;
@@ -1309,10 +1285,7 @@ mod tests {
     #[test]
     fn test_empty_list_returns_missing_recipe() {
         let result = scrape_from_ld_json("[]", "https://example.com");
-        assert!(matches!(
-            result,
-            Err(ScrapeError::LDJSONMissingRecipe(_, _))
-        ));
+        std::assert_matches!(result, Err(ScrapeError::LDJSONMissingRecipe(_, _)));
     }
 
     #[test]
@@ -1518,7 +1491,7 @@ mod tests {
             "description": "Just a blog post"
         }"#;
         let res = scrape_from_ld_json(json, "https://example.com/blog");
-        assert!(matches!(res, Err(ScrapeError::LDJSONMissingRecipe(_, _))));
+        std::assert_matches!(res, Err(ScrapeError::LDJSONMissingRecipe(_, _)));
     }
 
     #[rstest]

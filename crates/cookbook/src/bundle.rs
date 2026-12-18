@@ -115,10 +115,7 @@ fn filename_part(value: &str) -> String {
         .collect::<Vec<_>>()
         .join("-");
     // Keep default names below common filesystem limits, including Unicode bytes.
-    let mut end = value.len().min(80);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = value.floor_char_boundary(80);
     if end == 0 {
         "book".into()
     } else {
