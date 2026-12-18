@@ -86,7 +86,6 @@ pub fn score(host: &dyn Host, path: Option<String>) -> AppResult<CorpusResult> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::test_host::MemoryHost;
 

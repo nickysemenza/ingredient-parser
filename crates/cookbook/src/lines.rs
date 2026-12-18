@@ -419,7 +419,6 @@ pub fn looks_like_quantity_text(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::epub::nav::{NavEntry, PageEntry};
     use rstest::rstest;

@@ -245,12 +245,14 @@ impl Ingredient {
 
     /// Surface name of the primary item (or `""` if somehow empty).
     pub fn primary_name(&self) -> &str {
-        self.items.first().map_or("", |i| i.name.as_str())
+        self.items.first().map_or_default(|i| i.name.as_str())
     }
 
     /// Canonical normalized lookup noun of the primary item.
     pub fn primary_canonical_name(&self) -> &str {
-        self.items.first().map_or("", |i| i.canonical_name.as_str())
+        self.items
+            .first()
+            .map_or_default(|i| i.canonical_name.as_str())
     }
 
     /// Human-readable combined name across [`Self::items`], joining with

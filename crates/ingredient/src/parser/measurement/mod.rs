@@ -222,7 +222,6 @@ impl<'a> MeasurementParser<'a> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::test_support::units;
     use super::*;
@@ -279,13 +278,13 @@ mod tests {
     #[case::upper_line("Add 2 TO 3 TABLESPOONS WATER.")]
     fn test_rich_range_connectors_ignore_case(#[case] input: &str) {
         let chunks = RichParser::default().parse(input).unwrap();
-        assert!(matches!(
+        std::assert_matches!(
             chunks.as_slice(),
             [Chunk::Text(before), Chunk::Measure(measures), Chunk::Text(after)]
                 if before == "Add "
                     && measures == &vec![Measure::with_range("tablespoons", 2.0, 3.0)]
                     && (after == " water." || after == " WATER.")
-        ));
+        );
     }
 
     #[rstest]

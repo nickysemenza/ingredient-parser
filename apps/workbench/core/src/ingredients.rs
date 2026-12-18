@@ -280,11 +280,10 @@ pub fn inspect(input: &str) -> Inspection {
         stages_text: execution
             .stages
             .as_ref()
-            .map(|s| s.format(false))
-            .unwrap_or_default(),
+            .map_or_default(|s| s.format(false)),
         trace: trace.map(|t| trace_node(&t.root)),
-        trace_text: trace.map(|t| t.format_tree(false)).unwrap_or_default(),
-        jaeger_json: trace.map(|t| t.to_jaeger_json()).unwrap_or_default(),
+        trace_text: trace.map_or_default(|t| t.format_tree(false)),
+        jaeger_json: trace.map_or_default(|t| t.to_jaeger_json()),
         row: row(
             input,
             1,
@@ -296,7 +295,6 @@ pub fn inspect(input: &str) -> Inspection {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]

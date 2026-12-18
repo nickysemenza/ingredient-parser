@@ -3,13 +3,13 @@
 //! is rebuilt. Also the answer-key skeleton a run seeds.
 
 #![cfg(not(target_arch = "wasm32"))]
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use cookbook::cache::NoCache;
 use cookbook::native::runs;
 use cookbook::test_support::{Oracle, epub3_roles, oracle_transport};
 use cookbook::{Book, CancelToken, ExtractOptions, Extraction};
 
+#[cfg(test)]
 async fn extraction(label: &str) -> Extraction {
     let bytes = cookbook_fixtures::epub3_nav_pagebreaks().unwrap();
     let book = Book::open(bytes, label).unwrap();

@@ -199,7 +199,6 @@ pub fn scale(source: Value, factor: f64) -> AppResult<RecipeView> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use ingredient::unit::{MeasureKind, Unit};
 

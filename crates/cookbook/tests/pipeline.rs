@@ -3,7 +3,6 @@
 //! ground truth.
 
 #![cfg(not(target_arch = "wasm32"))]
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use cookbook::cache::NoCache;
 use cookbook::chunk::ChunkOptions;
@@ -22,6 +21,7 @@ fn options() -> ExtractOptions {
     }
 }
 
+#[cfg(test)]
 async fn extract(
     bytes: Vec<u8>,
     roles: RoleMap,
@@ -51,6 +51,7 @@ fn recipes(extraction: &Extraction) -> Vec<&Recipe> {
     extraction.cookbook.recipes().collect()
 }
 
+#[cfg(test)]
 fn find<'a>(extraction: &'a Extraction, title: &str) -> &'a Recipe {
     recipes(extraction)
         .into_iter()

@@ -6,7 +6,7 @@
 //! tokens are masked in place so the measurement grammar sees only ingredient
 //! measures while all attribution retains its original byte coordinates.
 
-use std::ops::Range;
+use core::range::Range;
 
 use nom::Parser as _;
 use nom::character::complete::space0;
@@ -99,7 +99,7 @@ pub(crate) struct Clause<'a> {
 impl<'a> Clause<'a> {
     /// The raw clause slice (parens included) out of `source`.
     pub(crate) fn text(&self, source: &'a str) -> &'a str {
-        &source[self.range.clone()]
+        &source[self.range]
     }
 }
 
@@ -283,18 +283,25 @@ impl Segmenter<'_> {
         let mut start = 0usize;
         let mut sep: &str = "";
         for (off, len) in separator_offsets(source) {
-            clauses.push(self.build_clause(source, start..off, sep));
+            clauses.push(self.build_clause(source, Range { start, end: off }, sep));
             sep = &source[off..off + len];
             start = off + len;
         }
-        clauses.push(self.build_clause(source, start..source.len(), sep));
+        clauses.push(self.build_clause(
+            source,
+            Range {
+                start,
+                end: source.len(),
+            },
+            sep,
+        ));
         clauses
     }
 
     /// Build one clause: attach its top-level parens, strip them from the
     /// classified text, and classify.
     fn build_clause<'a>(&self, source: &'a str, range: Range<usize>, sep: &'a str) -> Clause<'a> {
-        let text = &source[range.clone()];
+        let text = &source[range];
         let parens: Vec<ParenClause<'a>> = paren::spans(text)
             .map(|span| {
                 let mut kind = paren::classify(span.inner, None);
@@ -307,7 +314,10 @@ impl Segmenter<'_> {
                     kind = ParenKind::Amount;
                 }
                 ParenClause {
-                    range: range.start + span.range.start..range.start + span.range.end,
+                    range: Range {
+                        start: range.start + span.range.start,
+                        end: range.start + span.range.end,
+                    },
                     inner: span.inner,
                     kind,
                     equivalents,
@@ -391,24 +401,24 @@ impl IngredientParser {
         let optional_word = optional_suffix(authored);
         let mut ignored: Vec<_> = dimensions
             .iter()
-            .cloned()
-            .chain(semantic_parens.iter().map(|(r, _, _)| r.clone()))
-            .chain(optional_word.iter().cloned())
-            .chain(container_descriptor.iter().cloned())
+            .copied()
+            .chain(semantic_parens.iter().map(|&(r, _, _)| r))
+            .chain(optional_word)
+            .chain(container_descriptor)
             .collect();
         ignored.sort_by_key(|r| r.start);
         ignored.dedup();
         let mut syntax = input.to_string();
-        for range in &ignored {
+        for &range in &ignored {
             if range.end > syntax.len() {
                 continue;
             }
-            syntax.replace_range(range.clone(), &" ".repeat(range.len()));
+            syntax.replace_range(range, &" ".repeat(range.end - range.start));
         }
         let terminal_name = terminal_count_name(&syntax, &mp, &self.segmenter());
         let measure_input = terminal_name.map_or(syntax.as_str(), |start| &syntax[..start]);
         let view = leading_measure_view(measure_input.trim_start());
-        let measure_start = view.as_ptr() as usize - syntax.as_ptr() as usize;
+        let measure_start = syntax.substr_range(view).map_or(0, |r| r.start);
         let Ok((mut rest, (primary, _, bracketed, _))) = (
             opt(|a| mp.parse_amount_expr_list(a)),
             space0,
@@ -456,16 +466,12 @@ impl IngredientParser {
             ..Default::default()
         };
         if let Some(span) = container_descriptor {
-            parsed.push_modifier(ModifierPart::raw(input[span.clone()].to_string()).at_range(span));
+            parsed.push_modifier(ModifierPart::raw(input[span].to_string()).at_range(span));
         }
         // A counted trailing container can leave a middle slice ("halibut"
         // in "4 (6-ounce) halibut fillets"). Length subtraction would then
         // attribute the food to the container's source occurrence.
-        let base = if rest.is_empty() {
-            syntax.len()
-        } else {
-            rest.as_ptr() as usize - syntax.as_ptr() as usize
-        };
+        let base = syntax.substr_range(rest).map_or(syntax.len(), |r| r.start);
         // If the measurement consumed a trailing connector " of" after a batch
         // unit ("batch"/"batches"/"quantity"/"quantities"), exclude the connector
         // from measure_spans so `decompose("1 batch of X")` labels only "1 batch"
@@ -479,11 +485,17 @@ impl IngredientParser {
         {
             let of_end = measure_start + consumed_trimmed.len();
             let of_start = of_end - 2;
-            ignored.push(of_start..of_end);
+            ignored.push(Range {
+                start: of_start,
+                end: of_end,
+            });
         }
         let rest_end = base + rest.len();
         if rest_end < syntax.len() {
-            parsed.measure_spans.push(rest_end..syntax.len());
+            parsed.measure_spans.push(Range {
+                start: rest_end,
+                end: syntax.len(),
+            });
         }
         ignored.sort_by_key(|r| r.start);
         let mut cursor = measure_start;
@@ -493,48 +505,45 @@ impl IngredientParser {
             }
             let start = range.start.max(measure_start);
             if cursor < start {
-                parsed.measure_spans.push(cursor..start);
+                parsed.measure_spans.push(Range {
+                    start: cursor,
+                    end: start,
+                });
             }
             cursor = cursor.max(range.end.min(base));
         }
         if cursor < base {
-            parsed.measure_spans.push(cursor..base);
+            parsed.measure_spans.push(Range {
+                start: cursor,
+                end: base,
+            });
         }
-        for range in &dimensions {
+        for &range in &dimensions {
             parsed.push_modifier(
-                ModifierPart::raw(
-                    input[range.clone()]
-                        .trim_matches(['(', ')'])
-                        .trim()
-                        .to_string(),
-                )
-                .at(vec![range.clone()]),
+                ModifierPart::raw(input[range].trim_matches(['(', ')']).trim().to_string())
+                    .at_range(range),
             );
         }
         let primary_limit = alternative.map_or(authored.len(), |(start, _)| start);
-        for (range, kind, inner) in &semantic_parens {
+        for &(range, kind, inner) in &semantic_parens {
             if parsed.sub_recipe_ref.is_none()
                 && range.start < primary_limit
                 && let Some(sub_ref) = paren::extract_sub_recipe_ref(inner)
             {
                 parsed.sub_recipe_ref = Some(sub_ref);
             }
-            if *kind == ParenKind::Optional
+            if kind == ParenKind::Optional
                 && range.start < primary_limit
                 && let Some(note) = paren::optional_note(inner)
                 && !paren::is_cross_reference(note)
                 && !paren::is_note_reference(note)
+                && let Some(note_range) = authored.substr_range(note)
             {
-                let start = note.as_ptr() as usize - authored.as_ptr() as usize;
-                parsed.push_modifier(
-                    ModifierPart::raw(note.to_string()).at_range(start..start + note.len()),
-                );
+                parsed.push_modifier(ModifierPart::raw(note.to_string()).at_range(note_range));
             }
-            if *kind == ParenKind::MinusEquivalence && parsed.equivalents.is_empty() {
+            if kind == ParenKind::MinusEquivalence && parsed.equivalents.is_empty() {
                 parsed.unresolved_quantity = true;
-                parsed.push_modifier(
-                    ModifierPart::raw(inner.trim().to_string()).at(vec![range.clone()]),
-                );
+                parsed.push_modifier(ModifierPart::raw(inner.trim().to_string()).at_range(range));
             }
         }
         let clauses = self.segmenter().segment(rest);
@@ -563,7 +572,10 @@ impl IngredientParser {
             let mut cursor = clause.range.start;
             for p in &clause.parens {
                 text.append(&rest[cursor..p.range.start], base + cursor);
-                let origin = base + p.range.start..base + p.range.end;
+                let origin = Range {
+                    start: base + p.range.start,
+                    end: base + p.range.end,
+                };
                 if parsed.sub_recipe_ref.is_none()
                     && let Some(sub_ref) = paren::extract_sub_recipe_ref(p.inner)
                 {
@@ -577,14 +589,14 @@ impl IngredientParser {
                         parsed.measure_spans.push(origin);
                     }
                     ParenKind::Alias if coordinated_name => {
-                        text.append(&rest[p.range.clone()], base + p.range.start);
+                        text.append(&rest[p.range], base + p.range.start);
                     }
                     ParenKind::Descriptive | ParenKind::Alias | ParenKind::Other
                         if descriptive_tail =>
                     {
                         // Parenthetical details in a descriptive tail stay in
                         // their host phrase: "cut into (1-inch) pieces".
-                        text.append(&rest[p.range.clone()], base + p.range.start);
+                        text.append(&rest[p.range], base + p.range.start);
                     }
                     ParenKind::Alias
                         if !found_name
@@ -598,10 +610,10 @@ impl IngredientParser {
                                 .next()
                                 .is_some_and(char::is_alphabetic) =>
                     {
-                        text.append(&rest[p.range.clone()], base + p.range.start);
+                        text.append(&rest[p.range], base + p.range.start);
                     }
                     _ => parsed.push_modifier(
-                        ModifierPart::raw(p.inner.trim().to_string()).at(vec![origin]),
+                        ModifierPart::raw(p.inner.trim().to_string()).at_range(origin),
                     ),
                 }
                 // Preserve a separator between words surrounding an omitted aside.
@@ -654,7 +666,7 @@ impl IngredientParser {
             coordination_end = candidate_coordination_end;
             opaque_coordination = candidate_opaque;
             if clause.kind == ClauseKind::MinusMeasure {
-                let prefix = parsed.name.split_once(' ').map(|(_, r)| r).unwrap_or("");
+                let prefix = parsed.name.split_once(' ').map_or_default(|(_, r)| r);
                 if let Ok((remaining, _)) = mp.parse_measurement_list(prefix)
                     && !remaining.trim().is_empty()
                 {
@@ -664,8 +676,7 @@ impl IngredientParser {
             } else if leading_prep {
                 let head = token::offsets(&parsed.name)
                     .find(|(_, w)| !token::is_prep_token(w) && !is_connector(w))
-                    .map(|(i, _)| i)
-                    .unwrap_or(0);
+                    .map_or_default(|(i, _)| i);
                 if head > 0 {
                     parsed.extract_name(0..head, ModifierKind::Prep);
                 }
@@ -735,7 +746,10 @@ fn container_descriptor(input: &str, mp: &MeasurementParser<'_>) -> Option<Range
     let word = after.split_whitespace().next()?.to_lowercase();
     (mp.is_container_unit(&word)
         && !paren::amounts(&paren.inner.replace('-', " "), mp.units).is_empty())
-    .then_some(start..before.len())
+    .then_some(Range {
+        start,
+        end: before.len(),
+    })
 }
 
 /// With no following food, an authored count noun is the ingredient's name:
@@ -765,7 +779,7 @@ fn terminal_count_name(
     {
         return None;
     }
-    let start = word.as_ptr() as usize - input.as_ptr() as usize;
+    let start = input.substr_range(word)?.start;
     let prefix = input[..start].trim();
     let (remaining, measures) = mp.parse_measurement_list(prefix).ok()?;
     (remaining.is_empty()
@@ -826,7 +840,7 @@ pub(super) fn dimensional_spans(input: &str) -> Vec<Range<usize>> {
             .iter()
             .any(|r| r.start <= m.start() && r.end >= m.end())
         {
-            spans.push(m.range());
+            spans.push(m.range().into());
         }
     }
     spans.sort_by_key(|r| r.start);
@@ -878,7 +892,7 @@ fn quantified_alternative(
             .parse_measurement_list(tail)
             .is_ok_and(|(remaining, amounts)| !amounts.is_empty() && !remaining.trim().is_empty())
         {
-            let branch_start = tail.as_ptr() as usize - input.as_ptr() as usize;
+            let branch_start = input.substr_range(tail)?.start;
             return Some((start, branch_start));
         }
     }
@@ -965,8 +979,7 @@ fn opaque_coordination_end(
                 let rest = clause
                     .stripped
                     .split_once(' ')
-                    .map(|(_, tail)| tail)
-                    .unwrap_or("");
+                    .map_or_default(|(_, tail)| tail);
                 let quantified = parser
                     .parse_measurement_list(rest)
                     .is_ok_and(|(_, measures)| !measures.is_empty());
@@ -1008,7 +1021,7 @@ fn coordinate_adjective_end(clauses: &[Clause<'_>], start: usize) -> Option<usiz
         {
             continue;
         }
-        let head = words.last().map_or("", String::as_str);
+        let head = words.last().map_or_default(String::as_str);
         let noun_clause = index > start
             && !token::is_prep_token(&words[0])
             && !token::is_prep_token(head)
@@ -1062,7 +1075,10 @@ fn optional_suffix(input: &str) -> Option<Range<usize>> {
     (start > 0
         && trimmed[start..].eq_ignore_ascii_case("optional")
         && trimmed[..start].chars().any(char::is_alphanumeric))
-    .then_some(start..trimmed.len())
+    .then_some(Range {
+        start,
+        end: trimmed.len(),
+    })
 }
 
 #[cfg(test)]
@@ -1120,6 +1136,6 @@ mod tests {
             p.equivalents,
             vec![AmountExpr::single(crate::unit::Measure::new("cup", 2.0))]
         );
-        assert_eq!(p.range, 9..23);
+        assert_eq!(p.range, Range { start: 9, end: 23 });
     }
 }

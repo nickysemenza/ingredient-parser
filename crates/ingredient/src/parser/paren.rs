@@ -49,40 +49,32 @@ pub(crate) enum ParenKind {
 
 // Parenthetical syntax shared by the classifiers below.
 
-/// Matches a cross-reference parenthetical whose content is entirely page
-/// references and their connectors. See [`ParenKind::CrossReference`].
-pub(crate) static CROSS_REF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    #[allow(clippy::expect_used)]
-    regex::Regex::new(
-        r"(?i)\s*\(\s*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below))(?:[\s,;]*(?:to|or|and)?[\s,;]*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below)))*\s*\)",
-    )
-    .expect("invalid cross-ref regex")
-});
-
-/// Matches a mixed cross-reference + "optional" parenthetical, reduced to
-/// "(optional)" by `split_crossref_optional`.
-pub(crate) static CROSS_REF_OPTIONAL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(
-    || {
-        #[allow(clippy::expect_used)]
-        regex::Regex::new(
-            r"(?i)\(\s*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below))(?:[\s,;]*(?:to|or|and)?[\s,;]*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below)))*[\s,;]+optional\s*\)",
-        )
-        .expect("invalid cross-ref-optional regex")
-    },
+crate::lazy_regex!(
+    /// Matches a cross-reference parenthetical whose content is entirely page
+    /// references and their connectors. See [`ParenKind::CrossReference`].
+    pub(crate) CROSS_REF,
+    r"(?i)\s*\(\s*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below))(?:[\s,;]*(?:to|or|and)?[\s,;]*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below)))*\s*\)"
 );
 
-/// Matches a "(see note)" / "(notes)" reference. See [`ParenKind::NoteReference`].
-pub(crate) static NOTE_REF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    #[allow(clippy::expect_used)]
-    regex::Regex::new(r"(?i)\s*\(\s*(?:see\s+)?notes?\s*\)").expect("invalid note-ref regex")
-});
+crate::lazy_regex!(
+    /// Matches a mixed cross-reference + "optional" parenthetical, reduced to
+    /// "(optional)" by `split_crossref_optional`.
+    pub(crate) CROSS_REF_OPTIONAL,
+    r"(?i)\(\s*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below))(?:[\s,;]*(?:to|or|and)?[\s,;]*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below)))*[\s,;]+optional\s*\)"
+);
 
-/// Matches an arithmetic-equivalence parenthetical containing "minus". See
-/// [`ParenKind::MinusEquivalence`].
-pub(crate) static MINUS_PAREN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    #[allow(clippy::expect_used)]
-    regex::Regex::new(r"\s*\([^)]*\bminus\b[^)]*\)").expect("invalid minus-paren regex")
-});
+crate::lazy_regex!(
+    /// Matches a "(see note)" / "(notes)" reference. See [`ParenKind::NoteReference`].
+    pub(crate) NOTE_REF,
+    r"(?i)\s*\(\s*(?:see\s+)?notes?\s*\)"
+);
+
+crate::lazy_regex!(
+    /// Matches an arithmetic-equivalence parenthetical containing "minus". See
+    /// [`ParenKind::MinusEquivalence`].
+    pub(crate) MINUS_PAREN,
+    r"\s*\([^)]*\bminus\b[^)]*\)"
+);
 
 // --- Inner-content predicates ------------------------------------------------
 
@@ -335,7 +327,7 @@ pub(crate) fn classify(inner: &str, units: Option<&HashSet<String>>) -> ParenKin
 /// A single top-level parenthetical span within `s`.
 pub(crate) struct ParenSpan<'a> {
     /// Byte range of the whole `(...)` (inclusive of both parens) within `s`.
-    pub range: std::ops::Range<usize>,
+    pub range: core::range::Range<usize>,
     /// The inner text between the parens (not trimmed).
     pub inner: &'a str,
 }
@@ -357,7 +349,10 @@ pub(crate) fn spans(s: &str) -> impl Iterator<Item = ParenSpan<'_>> {
         let inner = &s[open + 1..close];
         cursor = close + 1;
         Some(ParenSpan {
-            range: open..close + 1,
+            range: core::range::Range {
+                start: open,
+                end: close + 1,
+            },
             inner,
         })
     })

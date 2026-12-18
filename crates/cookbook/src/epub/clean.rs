@@ -104,10 +104,8 @@ pub fn extract_document_images(xhtml: &str, doc_path: &str) -> Vec<ImageRef> {
                     "picture" => {
                         picture = Some(PictureState::default());
                     }
-                    "source" if picture.is_some() => {
-                        if let Some(pic) = &mut picture
-                            && let Some(img) = image_from_source(e, doc_path)
-                        {
+                    "source" if let Some(pic) = &mut picture => {
+                        if let Some(img) = image_from_source(e, doc_path) {
                             pic.sources.push(img);
                         }
                     }
@@ -125,10 +123,8 @@ pub fn extract_document_images(xhtml: &str, doc_path: &str) -> Vec<ImageRef> {
                             out.push(img);
                         }
                     }
-                    "image" => {
-                        if let Some(img) = image_from_svg_image(e, doc_path) {
-                            out.push(img);
-                        }
+                    "image" if let Some(img) = image_from_svg_image(e, doc_path) => {
+                        out.push(img);
                     }
                     _ => {}
                 }
@@ -268,10 +264,11 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                             table_depth += 1;
                             table_stack.push(TableState::default());
                         }
-                        "thead" if table_depth > 0 => {
-                            if let Some(table) = table_stack.last_mut() {
-                                table.in_thead = true;
-                            }
+                        "thead"
+                            if table_depth > 0
+                                && let Some(table) = table_stack.last_mut() =>
+                        {
+                            table.in_thead = true;
                         }
                         "tr" if table_depth > 0 => {
                             row_cells.clear();
@@ -282,12 +279,11 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                             row_cells.push((String::new(), name == "th"));
                             in_cell = true;
                         }
-                        "a" if table_depth > 0 => {
-                            if let Some(href) = e.attr("href")
-                                && is_internal_href(href)
-                            {
-                                row_open_anchor = Some((href.trim().to_string(), String::new()));
-                            }
+                        "a" if table_depth > 0
+                            && let Some(href) = e.attr("href")
+                            && is_internal_href(href) =>
+                        {
+                            row_open_anchor = Some((href.trim().to_string(), String::new()));
                         }
                         "picture" => {
                             picture = Some(PictureState {
@@ -295,10 +291,8 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                                 ..PictureState::default()
                             });
                         }
-                        "source" if picture.is_some() => {
-                            if let Some(pic) = &mut picture
-                                && let Some(img) = image_from_source(e, doc_path)
-                            {
+                        "source" if let Some(pic) = &mut picture => {
+                            if let Some(img) = image_from_source(e, doc_path) {
                                 pic.sources.push(img);
                             }
                         }
@@ -316,10 +310,11 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                                 row_images.push(img);
                             }
                         }
-                        "image" if table_depth > 0 => {
-                            if let Some(img) = image_from_svg_image(e, doc_path) {
-                                row_images.push(img);
-                            }
+                        "image"
+                            if table_depth > 0
+                                && let Some(img) = image_from_svg_image(e, doc_path) =>
+                        {
+                            row_images.push(img);
                         }
                         "caption" if table_depth > 0 => {
                             buf.push(SEP);
@@ -420,15 +415,14 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                     }
                 }
                 match name {
-                    "picture" => {
+                    "picture"
                         if let Some(pic) = picture.take()
-                            && let Some((offset, img)) = pic.finish()
-                        {
-                            if table_depth > 0 {
-                                row_images.push(img);
-                            } else {
-                                images.push((offset, img));
-                            }
+                            && let Some((offset, img)) = pic.finish() =>
+                    {
+                        if table_depth > 0 {
+                            row_images.push(img);
+                        } else {
+                            images.push((offset, img));
                         }
                     }
                     "table" if table_depth > 0 => {
@@ -436,16 +430,17 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                         table_stack.pop();
                         buf.push(SEP);
                     }
-                    "thead" if table_depth > 0 => {
-                        if let Some(table) = table_stack.last_mut() {
-                            table.in_thead = false;
-                        }
+                    "thead"
+                        if table_depth > 0
+                            && let Some(table) = table_stack.last_mut() =>
+                    {
+                        table.in_thead = false;
                     }
                     "td" | "th" if table_depth > 0 => in_cell = false,
-                    "a" if table_depth > 0 => {
-                        if let Some((href, text)) = row_open_anchor.take() {
-                            row_links.push((href, text));
-                        }
+                    "a" if table_depth > 0
+                        && let Some((href, text)) = row_open_anchor.take() =>
+                    {
+                        row_links.push((href, text));
                     }
                     "tr" if table_depth > 0 => {
                         let rendered = render_table_row(&row_cells, table_stack.last_mut());
@@ -658,8 +653,7 @@ pub fn clean_to_text(xhtml: &str) -> String {
 
 fn classes_of(e: &scraper::node::Element) -> Vec<String> {
     e.attr("class")
-        .map(|c| c.split_whitespace().map(str::to_string).collect())
-        .unwrap_or_default()
+        .map_or_default(|c| c.split_whitespace().map(str::to_string).collect())
 }
 
 fn heading_level(tag: &str) -> Option<u8> {
@@ -1679,7 +1673,6 @@ pub fn normalize_ws(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use rstest::rstest;
 

@@ -20,8 +20,7 @@ fn random_hex(len: usize) -> String {
     std::process::id().hash(&mut hasher);
     web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default()
+        .map_or_default(|d| d.as_nanos())
         .hash(&mut hasher);
     count.hash(&mut hasher);
     let hash = hasher.finish();

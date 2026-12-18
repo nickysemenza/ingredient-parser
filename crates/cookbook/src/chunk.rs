@@ -269,7 +269,6 @@ pub fn chunk_range(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::epub::nav::{Nav, NavEntry};
     use crate::epub::open::SpineDoc;
@@ -301,8 +300,8 @@ mod tests {
     fn covers_every_line(chunks: &[Chunk], n: usize) {
         assert_eq!(chunks[0].start, 0);
         assert_eq!(chunks.last().unwrap().end, n);
-        for pair in chunks.windows(2) {
-            assert_eq!(pair[0].end, pair[1].start);
+        for [a, b] in chunks.array_windows() {
+            assert_eq!(a.end, b.start);
         }
         for (i, c) in chunks.iter().enumerate() {
             assert_eq!(c.index, i);

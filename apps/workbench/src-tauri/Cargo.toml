@@ -2,8 +2,7 @@
 name = "food-app"
 version = "0.1.0"
 edition.workspace = true
-# Tauri 2.12 requires 1.90, above the workspace floor.
-rust-version = "1.90"
+rust-version.workspace = true
 license = "MIT"
 publish = false
 default-run = "food-app"

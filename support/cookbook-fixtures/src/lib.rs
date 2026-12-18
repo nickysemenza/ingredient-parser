@@ -299,7 +299,7 @@ mod tests {
     fn doc_text(docs: &[(&str, &'static str)], path: &str) -> &'static str {
         docs.iter()
             .find(|(candidate, _)| *candidate == path)
-            .map_or("", |(_, xhtml)| *xhtml)
+            .map_or_default(|(_, xhtml)| *xhtml)
     }
 
     /// Cross-references listed in `Expected` must really be in the markup.

@@ -241,7 +241,7 @@ impl<'a> MeasurementParser<'a> {
             && ends_with_hyphenated_unit(&rest[..rest.len() - after.len()])
         {
             // An abbreviation's period ("8-oz. packages") belongs to the size.
-            let after = after.strip_prefix('.').unwrap_or(after);
+            let after = after.trim_prefix('.');
             return Some((vec![size], after.trim_start()));
         }
         // A single fully hyphenated token ("4-to-5-pound") reads as its
@@ -295,7 +295,6 @@ impl<'a> MeasurementParser<'a> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::super::test_support::units;
     use super::super::{MeasurementMode, MeasurementParser};

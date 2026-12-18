@@ -3,13 +3,6 @@
   "schedule": ["before 9am on monday"],
   "packageRules": [
     {
-      "description": "Keep the MSRV check on the Rust version declared in Cargo.toml.",
-      "matchFileNames": [".github/workflows/rust.yml"],
-      "matchPackageNames": ["rust"],
-      "matchDatasources": ["rust-version"],
-      "enabled": false
-    },
-    {
       "groupName": "tauri",
       "matchPackageNames": ["tauri{-,/,}**", "@tauri-apps/**"],
       "matchUpdateTypes": [

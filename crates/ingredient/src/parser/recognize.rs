@@ -8,7 +8,7 @@ use crate::parser::token::matching_close_paren;
 use crate::parser::{MeasurementMode, MeasurementParser};
 use crate::quantity::AmountExpr;
 use crate::unit;
-use std::ops::Range;
+use core::range::Range;
 
 struct Shape<'a> {
     inner: &'a str,
@@ -51,7 +51,7 @@ impl IngredientParser {
             self.parse_ingredient_ir(source)
                 .ok()
                 .map(|(_, mut parsed)| {
-                    parsed.rebase(input, source.as_ptr() as usize - input.as_ptr() as usize);
+                    parsed.rebase(input, input.substr_range(source).map_or(0, |r| r.start));
                     parsed
                 })
         };
@@ -78,7 +78,7 @@ impl IngredientParser {
             let Some(inner) = parsed.as_mut() else {
                 continue;
             };
-            let offset = source.as_ptr() as usize - input.as_ptr() as usize;
+            let offset = input.substr_range(source).map_or(0, |r| r.start);
             match effect {
                 Effect::Optional => inner.optional = true,
                 Effect::Trailing {
@@ -89,25 +89,35 @@ impl IngredientParser {
                     if !equivalents.is_empty() {
                         trailing.push(equivalents);
                     }
-                    inner.measure_spans.extend(
-                        spans
-                            .into_iter()
-                            .map(|span| offset + span.start..offset + span.end),
-                    );
+                    inner
+                        .measure_spans
+                        .extend(spans.into_iter().map(|span| Range {
+                            start: offset + span.start,
+                            end: offset + span.end,
+                        }));
                     for span in descriptions {
                         inner.modifier.push(
-                            ModifierPart::raw(source[span.clone()].trim().to_string())
-                                .at_range(offset + span.start..offset + span.end),
+                            ModifierPart::raw(source[span].trim().to_string()).at_range(Range {
+                                start: offset + span.start,
+                                end: offset + span.end,
+                            }),
                         );
                     }
                 }
                 Effect::Description { span } => inner.modifier.push(
-                    ModifierPart::raw(source[span.clone()].trim().to_string())
-                        .at_range(offset + span.start..offset + span.end),
+                    ModifierPart::raw(source[span].trim().to_string()).at_range(Range {
+                        start: offset + span.start,
+                        end: offset + span.end,
+                    }),
                 ),
-                Effect::Component { phrase, span } => inner.modifier.push(
-                    ModifierPart::raw(phrase).at_range(offset + span.start..offset + span.end),
-                ),
+                Effect::Component { phrase, span } => {
+                    inner
+                        .modifier
+                        .push(ModifierPart::raw(phrase).at_range(Range {
+                            start: offset + span.start,
+                            end: offset + span.end,
+                        }))
+                }
             }
         }
         parsed.map(|mut parsed| {
@@ -172,14 +182,20 @@ impl IngredientParser {
                     .any(|t| is_descriptive_unit(t.measure.unit()))
             });
 
-            let span = pos + sep.len()..input.len();
+            let span = Range {
+                start: pos + sep.len(),
+                end: input.len(),
+            };
             let effect = if all_descriptive {
                 Effect::Description { span }
             } else {
                 let descriptions: Vec<_> = if any_descriptive {
                     super::segment::dimensional_spans(amount_part)
                         .into_iter()
-                        .map(|range| span.start + range.start..span.start + range.end)
+                        .map(|range| Range {
+                            start: span.start + range.start,
+                            end: span.start + range.end,
+                        })
                         .collect()
                 } else {
                     Vec::new()
@@ -188,12 +204,18 @@ impl IngredientParser {
                 let mut cursor = span.start;
                 for description in &descriptions {
                     if cursor < description.start {
-                        spans.push(cursor..description.start);
+                        spans.push(Range {
+                            start: cursor,
+                            end: description.start,
+                        });
                     }
                     cursor = cursor.max(description.end);
                 }
                 if cursor < span.end {
-                    spans.push(cursor..span.end);
+                    spans.push(Range {
+                        start: cursor,
+                        end: span.end,
+                    });
                 }
                 let equivalents = exprs
                     .into_iter()
@@ -271,12 +293,12 @@ impl IngredientParser {
         }
 
         let rest = trimmed[pivot_end..].trim_start();
-        let start = trimmed.as_ptr() as usize - input.as_ptr() as usize;
+        let span = input.substr_range(phrase)?;
         Some(Shape {
             inner: rest,
             effect: Effect::Component {
                 phrase: phrase.to_string(),
-                span: start..start + phrase.len(),
+                span,
             },
         })
     }
@@ -323,7 +345,6 @@ fn is_descriptive_unit(unit: &unit::Unit) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used)]
     use super::*;
     use crate::unit::Measure;
     use rstest::rstest;

@@ -96,9 +96,10 @@ mod tests {
         use std::str::FromStr;
         for code in ["GM", "GRM", "g", "MLT", "MC", "ml", "OZ", "oz", "MG"] {
             let unit = usda_serving_size_unit(code).map(Unit::from_str);
-            assert!(
-                matches!(unit, Some(Ok(ref u)) if !matches!(u, Unit::Other(_))),
-                "{code} -> {unit:?}"
+            std::assert_matches!(
+                unit,
+                Some(Ok(u)) if !matches!(u, Unit::Other(_)),
+                "{code}"
             );
         }
         assert_eq!(usda_serving_size_unit("IU"), Some("IU"));

@@ -398,8 +398,8 @@ pub fn local_models() -> &'static [Model] {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn catalog_is_well_formed() {
@@ -438,10 +438,10 @@ mod tests {
                 output: 0.0
             })
         );
-        assert!(matches!(
+        assert_matches!(
             resolve_ladder(&["typesafe/jev".into()]),
             Err(crate::Error::UnknownModel(_))
-        ));
+        );
     }
 
     #[test]
@@ -449,10 +449,10 @@ mod tests {
         let ladder = resolve_ladder(&[]).unwrap();
         assert_eq!(ladder.len(), DEFAULT_LADDER.len());
         assert!(ladder.iter().all(|m| m.rates.is_some()));
-        assert!(matches!(
+        assert_matches!(
             resolve_ladder(&["nope".into()]),
             Err(crate::Error::UnknownModel(_))
-        ));
+        );
         assert_eq!(
             model("gpt-4o"),
             None,

@@ -58,8 +58,7 @@ fn page_title(dom: &Html) -> String {
     Selector::parse("title")
         .ok()
         .and_then(|sel| dom.select(&sel).next())
-        .map(|el| el.inner_html())
-        .unwrap_or_default()
+        .map_or_default(|el| el.inner_html())
 }
 
 fn first_img_src(root: ElementRef<'_>, selector: &str) -> Option<String> {
@@ -120,16 +119,8 @@ fn pair_groups(
         && ing_groups.first().and_then(|(n, _)| n.as_ref()).is_none()
         && inst_groups.first().and_then(|(n, _)| n.as_ref()).is_none()
     {
-        let ingredients = ing_groups
-            .into_iter()
-            .next()
-            .map(|(_, v)| v)
-            .unwrap_or_default();
-        let instructions = inst_groups
-            .into_iter()
-            .next()
-            .map(|(_, v)| v)
-            .unwrap_or_default();
+        let ingredients = ing_groups.into_iter().next().map_or_default(|(_, v)| v);
+        let instructions = inst_groups.into_iter().next().map_or_default(|(_, v)| v);
         return vec![RecipeSection::new(ingredients, instructions)];
     }
 
@@ -220,13 +211,11 @@ fn extract_heading_list_groups(
                 flush(&mut groups, &mut current_heading, &mut current_items);
                 current_heading = Some(text);
             }
-            "ul" | "ol" => {
-                if let Some(ref sel) = li_sel {
-                    for li in el.select(sel) {
-                        let text = clean_item(&li.text().collect::<Vec<_>>().join(""));
-                        if !text.is_empty() {
-                            current_items.push(text);
-                        }
+            "ul" | "ol" if let Some(ref sel) = li_sel => {
+                for li in el.select(sel) {
+                    let text = clean_item(&li.text().collect::<Vec<_>>().join(""));
+                    if !text.is_empty() {
+                        current_items.push(text);
                     }
                 }
             }
@@ -561,23 +550,20 @@ fn scrape_wprm(dom: &Html, url: &str) -> Option<ScrapedRecipe> {
     let notes = Selector::parse(".wprm-recipe-notes")
         .ok()
         .and_then(|sel| container.select(&sel).next())
-        .map(extract_notes_from_container)
-        .unwrap_or_default();
+        .map_or_default(extract_notes_from_container);
 
     let equipment = Selector::parse(".wprm-recipe-equipment-name, .wprm-recipe-equipment-item")
         .ok()
-        .map(|sel| {
+        .map_or_default(|sel| {
             container
                 .select(&sel)
                 .map(element_text)
                 .filter(|s| !s.is_empty())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
-    let keywords = first_text(container, ".wprm-recipe-keyword")
-        .map(|s| extract_keywords_csv(&s))
-        .unwrap_or_default();
+    let keywords =
+        first_text(container, ".wprm-recipe-keyword").map_or_default(|s| extract_keywords_csv(&s));
 
     Some(ScrapedRecipe {
         sections,
@@ -612,15 +598,13 @@ fn scrape_tasty(dom: &Html, url: &str) -> Option<ScrapedRecipe> {
     let ing_groups = Selector::parse(".tasty-recipes-ingredients-body, .tasty-recipes-ingredients")
         .ok()
         .and_then(|sel| container.select(&sel).next())
-        .map(|el| extract_heading_list_groups(el, clean_ingredient_text, false))
-        .unwrap_or_default();
+        .map_or_default(|el| extract_heading_list_groups(el, clean_ingredient_text, false));
 
     let inst_groups =
         Selector::parse(".tasty-recipes-instructions-body, .tasty-recipes-instructions")
             .ok()
             .and_then(|sel| container.select(&sel).next())
-            .map(|el| extract_heading_list_groups(el, collapse_ws, true))
-            .unwrap_or_default();
+            .map_or_default(|el| extract_heading_list_groups(el, collapse_ws, true));
 
     if ing_groups.is_empty() && inst_groups.is_empty() {
         return None;
@@ -632,8 +616,7 @@ fn scrape_tasty(dom: &Html, url: &str) -> Option<ScrapedRecipe> {
     let (recipe_yield, servings) = yield_raw
         .as_deref()
         .map(|s| strip_label_prefix(s, &["yield", "servings", "serves"]))
-        .map(parse_yield_string)
-        .unwrap_or((None, None));
+        .map_or_default(parse_yield_string);
 
     let prep_raw = first_text(container, ".tasty-recipes-prep-time");
     let cook_raw = first_text(container, ".tasty-recipes-cook-time");
@@ -667,8 +650,7 @@ fn scrape_tasty(dom: &Html, url: &str) -> Option<ScrapedRecipe> {
     let notes = Selector::parse(".tasty-recipes-notes-body, .tasty-recipes-notes")
         .ok()
         .and_then(|sel| container.select(&sel).next())
-        .map(extract_notes_from_container)
-        .unwrap_or_default();
+        .map_or_default(extract_notes_from_container);
 
     Some(ScrapedRecipe {
         sections,
@@ -711,14 +693,12 @@ fn scrape_mediavine(dom: &Html, url: &str) -> Option<ScrapedRecipe> {
     let ing_groups = Selector::parse(".mv-create-ingredients")
         .ok()
         .and_then(|sel| container.select(&sel).next())
-        .map(|el| extract_heading_list_groups(el, clean_ingredient_text, false))
-        .unwrap_or_default();
+        .map_or_default(|el| extract_heading_list_groups(el, clean_ingredient_text, false));
 
     let inst_groups = Selector::parse(".mv-create-instructions")
         .ok()
         .and_then(|sel| container.select(&sel).next())
-        .map(|el| extract_heading_list_groups(el, collapse_ws, true))
-        .unwrap_or_default();
+        .map_or_default(|el| extract_heading_list_groups(el, collapse_ws, true));
 
     if ing_groups.is_empty() && inst_groups.is_empty() {
         return None;
@@ -730,8 +710,7 @@ fn scrape_mediavine(dom: &Html, url: &str) -> Option<ScrapedRecipe> {
     let (recipe_yield, servings) = yield_raw
         .as_deref()
         .map(|s| strip_label_prefix(s, &["yield", "servings", "serves"]))
-        .map(parse_yield_string)
-        .unwrap_or((None, None));
+        .map_or_default(parse_yield_string);
 
     let prep_raw = first_text(
         container,
@@ -774,19 +753,17 @@ fn scrape_mediavine(dom: &Html, url: &str) -> Option<ScrapedRecipe> {
     let notes = Selector::parse(".mv-create-notes-content, .mv-create-notes")
         .ok()
         .and_then(|sel| container.select(&sel).next())
-        .map(extract_notes_from_container)
-        .unwrap_or_default();
+        .map_or_default(extract_notes_from_container);
 
     let equipment = Selector::parse(".mv-create-products-product-name")
         .ok()
-        .map(|sel| {
+        .map_or_default(|sel| {
             container
                 .select(&sel)
                 .map(element_text)
                 .filter(|s| !s.is_empty())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     Some(ScrapedRecipe {
         sections,
@@ -1112,11 +1089,10 @@ fn search_next_recipe(
         return;
     }
     match value {
+        Value::Object(obj) if let Some(recipe) = try_extract_next_recipe_object(obj, url, dom) => {
+            *out = Some(recipe);
+        }
         Value::Object(obj) => {
-            if let Some(recipe) = try_extract_next_recipe_object(obj, url, dom) {
-                *out = Some(recipe);
-                return;
-            }
             for child in obj.values() {
                 search_next_recipe(child, url, dom, depth + 1, out);
                 if out.is_some() {
@@ -1195,8 +1171,7 @@ fn try_extract_next_recipe_object(
         .or_else(|| obj.get("yield"))
         .or_else(|| obj.get("servingsText"))
         .or_else(|| obj.get("servings"))
-        .map(extract_yield_from_value)
-        .unwrap_or((None, None));
+        .map_or_default(extract_yield_from_value);
 
     let prep_raw = obj
         .get("prepTime")
@@ -1251,19 +1226,16 @@ fn try_extract_next_recipe_object(
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
 
-    let notes = obj
-        .get("notes")
-        .map(|v| match v {
-            Value::String(s) => split_instruction_string(s),
-            Value::Array(arr) => arr
-                .iter()
-                .filter_map(|item| item.as_str().map(str::trim))
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
-                .collect(),
-            _ => Vec::new(),
-        })
-        .unwrap_or_default();
+    let notes = obj.get("notes").map_or_default(|v| match v {
+        Value::String(s) => split_instruction_string(s),
+        Value::Array(arr) => arr
+            .iter()
+            .filter_map(|item| item.as_str().map(str::trim))
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect(),
+        _ => Vec::new(),
+    });
 
     Some(ScrapedRecipe {
         sections,
@@ -1514,7 +1486,6 @@ pub(crate) fn scrape_from_html(dom: &Html, url: &str) -> Result<ScrapedRecipe, S
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use crate::{ServingsRange, YieldUnitKind, scrape};
 

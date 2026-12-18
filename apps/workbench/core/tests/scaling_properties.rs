@@ -6,8 +6,6 @@
 //! invariants. Also includes a deterministic state-reachability meta-test so
 //! generator blind spots fail CI.
 
-#![allow(clippy::panic)]
-
 use std::collections::BTreeSet;
 
 use food_core::ingredients::parse_lines;
@@ -1128,8 +1126,7 @@ fn stands_for(shown: &Measure, owed: &ExpectedMeasure) -> bool {
 fn read_displayed_ingredient_amount(text: &str) -> Vec<Measure> {
     let rows = parse_lines(&format!("{text} x"));
     rows.first()
-        .map(|row| extract_quantity_measures(&row.ingredient.quantity).0)
-        .unwrap_or_default()
+        .map_or_default(|row| extract_quantity_measures(&row.ingredient.quantity).0)
 }
 
 fn read_displayed_instruction_amount(text: &str) -> Vec<Measure> {
@@ -1361,8 +1358,7 @@ proptest! {
                     .flat_map(|item| {
                         item.quantity
                             .as_ref()
-                            .map(|q| extract_quantity_measures(q).0)
-                            .unwrap_or_default()
+                            .map_or_default(|q| extract_quantity_measures(q).0)
                     })
                     .collect();
 

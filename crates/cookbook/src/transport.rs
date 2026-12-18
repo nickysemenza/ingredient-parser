@@ -81,17 +81,18 @@ impl TransportError {
 
 /// Carries one request. Implementations may consult `cancel` to abandon a
 /// call in flight; the core stops issuing calls once it is set either way.
-#[allow(async_fn_in_trait)]
 pub trait Transport {
-    async fn send(
+    fn send(
         &self,
         request: HttpRequest,
         cancel: &CancelToken,
-    ) -> Result<HttpResponse, TransportError>;
+    ) -> impl std::future::Future<Output = Result<HttpResponse, TransportError>>;
 
     /// Wait before a retry. The default returns at once, which is right for
     /// tests; hosts back it with their timer.
-    async fn sleep(&self, _ms: u64) {}
+    fn sleep(&self, _ms: u64) -> impl std::future::Future<Output = ()> {
+        std::future::ready(())
+    }
 }
 
 /// A shared cancellation flag that also wakes anyone awaiting it.

@@ -100,8 +100,10 @@ impl Package {
                 tracing::warn!(path = %item.path, "spine document missing from archive");
                 continue;
             };
-            let text = String::from_utf8_lossy(&raw);
-            let xhtml = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+            let mut xhtml = String::from_utf8_lossy_owned(raw);
+            if xhtml.starts_with('\u{feff}') {
+                xhtml.drain(..'\u{feff}'.len_utf8());
+            }
             docs.push(SpineDoc {
                 index: docs.len(),
                 path: item.path.clone(),
@@ -274,7 +276,7 @@ fn parse_opf(opf_path: &str, xml: &str) -> Result<Package> {
     let manifest: Vec<ManifestItem> = root
         .children()
         .find(|n| n.has_tag_name("manifest"))
-        .map(|m| {
+        .map_or_default(|m| {
             m.children()
                 .filter(|n| n.has_tag_name("item"))
                 .filter_map(|n| {
@@ -284,13 +286,11 @@ fn parse_opf(opf_path: &str, xml: &str) -> Result<Package> {
                         media_type: n.attribute("media-type").unwrap_or("").to_string(),
                         properties: n
                             .attribute("properties")
-                            .map(|p| p.split_whitespace().map(str::to_string).collect())
-                            .unwrap_or_default(),
+                            .map_or_default(|p| p.split_whitespace().map(str::to_string).collect()),
                     })
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let by_id = |id: &str| manifest.iter().find(|i| i.id == id).cloned();
 
     let spine_node = root
@@ -412,7 +412,7 @@ fn percent_decode(s: &str) -> String {
             i += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8_lossy_owned(out)
 }
 
 fn hex(b: u8) -> Option<u8> {
@@ -426,9 +426,9 @@ fn hex(b: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use rstest::rstest;
+    use std::assert_matches;
 
     #[rstest]
     #[case::sibling("OEBPS", "ch1.xhtml", "OEBPS/ch1.xhtml")]
@@ -469,10 +469,10 @@ mod tests {
         let package = parse_opf("OEBPS/content.opf", opf).unwrap();
         assert_eq!(package.title, "Meathead");
         assert_eq!(package.authors, ["M. Goldwyn"]);
-        assert!(matches!(
+        assert_matches!(
             declare_undeclared_prefixes(OPF3),
             std::borrow::Cow::Borrowed(_)
-        ));
+        );
     }
 
     const OPF3: &str = "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"id\">\
@@ -537,7 +537,7 @@ mod tests {
         let mut bytes = mini_epub(OPF3, &[("caf~.jpg", "jpg")]);
         // CP437 é occupies one byte, unlike its decoded UTF-8 name.
         let offsets: Vec<_> = bytes
-            .windows(b"caf~.jpg".len())
+            .array_windows()
             .enumerate()
             .filter_map(|(i, name)| (name == b"caf~.jpg").then_some(i))
             .collect();
@@ -579,24 +579,24 @@ mod tests {
         } else {
             body.replace("Test Book", "&external;")
         };
-        assert!(matches!(
+        assert_matches!(
             parse(&format!(
                 "<!DOCTYPE {root} [<!ENTITY external SYSTEM \"file:///unavailable-epub-entity\">]>{body}"
             )),
             Err(Error::Xml { .. })
-        ));
+        );
     }
 
     #[test]
     fn rejects_non_epubs() {
-        assert!(matches!(Package::parse(b"not a zip"), Err(Error::Zip(_))));
+        assert_matches!(Package::parse(b"not a zip"), Err(Error::Zip(_)));
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
         archive
             .start_file("hello.txt", zip::write::SimpleFileOptions::default())
             .unwrap();
         std::io::Write::write_all(&mut archive, b"hi").unwrap();
         let bytes = archive.finish().unwrap().into_inner();
-        assert!(matches!(Package::parse(&bytes), Err(Error::NotAnEpub(_))));
+        assert_matches!(Package::parse(&bytes), Err(Error::NotAnEpub(_)));
     }
 
     #[test]

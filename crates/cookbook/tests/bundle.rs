@@ -1,6 +1,5 @@
 //! Portable archive contract, exercised with authored EPUBs and an offline oracle.
 #![cfg(all(feature = "native", not(target_arch = "wasm32")))]
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use cookbook::bundle::{BundleManifest, export};
 use cookbook::cache::NoCache;
@@ -11,6 +10,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+#[cfg(test)]
 async fn fixture(dir: &Path) -> Extraction {
     let bytes = cookbook_fixtures::epub3_nav_pagebreaks().unwrap();
     // An alias with identical bytes proves that deduplication isn't path-based.
@@ -34,7 +34,7 @@ async fn fixture(dir: &Path) -> Extraction {
     let mut bytes = writer.finish().unwrap().into_inner();
     // A legacy CP437 image name must survive decoded-name validation and lookup.
     let offsets: Vec<_> = bytes
-        .windows(b"caf~.jpg".len())
+        .array_windows()
         .enumerate()
         .filter_map(|(i, name)| (name == b"caf~.jpg").then_some(i))
         .collect();
@@ -88,6 +88,7 @@ async fn fixture(dir: &Path) -> Extraction {
     save(dir, &extraction);
     extraction
 }
+#[cfg(test)]
 fn save(dir: &Path, extraction: &Extraction) {
     std::fs::write(
         dir.join("run.json"),
@@ -95,6 +96,7 @@ fn save(dir: &Path, extraction: &Extraction) {
     )
     .unwrap();
 }
+#[cfg(test)]
 fn text<R: Read + std::io::Seek>(zip: &mut ZipArchive<R>, name: &str) -> String {
     let mut text = String::new();
     zip.by_name(name)

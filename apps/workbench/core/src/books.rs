@@ -51,7 +51,7 @@ static BOOKS: OnceLock<Mutex<Resident>> = OnceLock::new();
 
 fn file_stem(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    name.strip_suffix(".epub").unwrap_or(name).to_owned()
+    name.trim_suffix(".epub").to_owned()
 }
 
 /// The opened book at `path`, reusing a resident handle while the file is
@@ -148,7 +148,6 @@ pub fn open_run(host: &dyn Host, path: &str) -> AppResult<OpenedRun> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::test_host::MemoryHost;
 

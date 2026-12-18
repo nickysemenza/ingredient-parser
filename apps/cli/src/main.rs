@@ -1,6 +1,3 @@
-// CLI application - panics are acceptable for fatal errors
-#![allow(clippy::unwrap_used)]
-
 use clap::{Parser, Subcommand};
 mod cookbook;
 mod cookbook_library;
@@ -307,14 +304,14 @@ async fn main() {
             if *parse {
                 let parsed = scraped.parse();
                 if format == OutputFormat::Json {
-                    println!("{}", serde_json::to_string_pretty(&parsed).unwrap());
+                    print_json_result(serde_json::to_string_pretty(&parsed));
                 } else {
-                    print_value(&serde_json::to_value(&parsed).unwrap(), format)
+                    print_value_result(serde_json::to_value(&parsed), format);
                 }
             } else if format == OutputFormat::Json {
-                println!("{}", serde_json::to_string_pretty(&scraped).unwrap());
+                print_json_result(serde_json::to_string_pretty(&scraped));
             } else {
-                print_value(&serde_json::to_value(&scraped).unwrap(), format)
+                print_value_result(serde_json::to_value(&scraped), format);
             }
         }
         Commands::Ingredient(IngredientCommand::Parse {
@@ -392,17 +389,14 @@ async fn main() {
                     eprintln!("{}", trace.format_tree(use_color));
                 }
                 if format == OutputFormat::Json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&execution.ingredient).unwrap()
-                    );
+                    print_json_result(serde_json::to_string_pretty(&execution.ingredient));
                 } else {
                     println!("{}", execution.ingredient);
                 }
             } else {
                 let res = ingredient::from_str(name);
                 if format == OutputFormat::Json {
-                    println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                    print_json_result(serde_json::to_string_pretty(&res));
                 } else {
                     println!("{res}");
                 }
@@ -553,7 +547,7 @@ async fn main() {
             match parser.parse_amount(text) {
                 Ok(amounts) => {
                     if format == OutputFormat::Json {
-                        println!("{}", serde_json::to_string_pretty(&amounts).unwrap());
+                        print_json_result(serde_json::to_string_pretty(&amounts));
                     } else {
                         println!("{}", tables::amount_table(&amounts));
                     }
@@ -574,9 +568,9 @@ async fn main() {
             match parser.parse(text) {
                 Ok(rich) => {
                     if format == OutputFormat::Json {
-                        println!("{}", serde_json::to_string_pretty(&rich).unwrap());
+                        print_json_result(serde_json::to_string_pretty(&rich));
                     } else {
-                        print_value(&serde_json::to_value(&rich).unwrap(), format);
+                        print_value_result(serde_json::to_value(&rich), format);
                     }
                 }
                 Err(e) => {
@@ -636,10 +630,30 @@ fn print_result(
     }
 }
 
+fn print_json_result(result: serde_json::Result<String>) {
+    match result {
+        Ok(json) => println!("{json}"),
+        Err(error) => {
+            eprintln!("serialization error: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn print_value_result(result: serde_json::Result<serde_json::Value>, format: OutputFormat) {
+    match result {
+        Ok(val) => print_value(&val, format),
+        Err(error) => {
+            eprintln!("serialization error: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
 /// Compact, deterministic terminal rendering without debug structs or JSON punctuation.
 fn print_value(value: &serde_json::Value, format: OutputFormat) {
     if format == OutputFormat::Json {
-        println!("{}", serde_json::to_string_pretty(value).unwrap());
+        print_json_result(serde_json::to_string_pretty(value));
         return;
     }
     fn render(value: &serde_json::Value, indent: usize) {

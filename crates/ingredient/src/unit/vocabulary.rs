@@ -179,11 +179,8 @@ mod tests {
     #[test]
     fn aliases_are_longest_first_and_filtered_by_kind() {
         let aliases = sizes();
-        for pair in aliases.windows(2) {
-            assert!(
-                pair[0].chars().count() >= pair[1].chars().count(),
-                "{pair:?}"
-            );
+        for [a, b] in aliases.array_windows() {
+            assert!(a.chars().count() >= b.chars().count(), "{a:?} < {b:?}");
         }
         let time = known_aliases_for_kinds(&[MeasureKind::Time]);
         assert!(time.iter().any(|a| a == "minutes"));

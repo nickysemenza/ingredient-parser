@@ -454,12 +454,12 @@ fn classify_yield_unit(
                 (norm, YieldUnitKind::Count)
             }
         }
-        Unit::Whole | Unit::Each => {
+        Unit::Whole | Unit::Each if let Some((noun, kind)) = extract_count_noun(trailing) => {
             // Look at the trailing words after the number! NEVER erase a real
             // count noun like "pancakes" or "cookies" to "whole".
-            if let Some((noun, kind)) = extract_count_noun(trailing) {
-                return (noun, kind);
-            }
+            (noun, kind)
+        }
+        Unit::Whole | Unit::Each => {
             // No trailing noun: if the clause said "Serves 4-6" or it was a bare
             // number ("12" / "4"), treat as servings.
             let _ = clause_implies_servings;
@@ -561,7 +561,6 @@ fn to_serving_u32(v: f64) -> Option<u32> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

@@ -97,8 +97,7 @@ pub(crate) fn parse_nav_xhtml(xhtml: &str, nav_path: &str) -> Nav {
         let kind = element
             .value()
             .attr("epub:type")
-            .map(|t| t.split_whitespace().collect::<Vec<_>>())
-            .unwrap_or_default();
+            .map_or_default(|t| t.split_whitespace().collect::<Vec<_>>());
         if kind.contains(&"toc") {
             for ol in element.children().filter_map(ElementRef::wrap) {
                 if ol.value().name() == "ol" {
@@ -234,7 +233,6 @@ fn walk_nav_points(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]

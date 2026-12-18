@@ -138,12 +138,12 @@ fn predicates_match_arms() {
 #[test]
 fn spans_yields_top_level() {
     let s = "purple (red) cabbage (about 1 pound)";
-    let got: Vec<(std::ops::Range<usize>, &str)> =
-        spans(s).map(|p| (p.range.clone(), p.inner)).collect();
+    let got: Vec<(core::range::Range<usize>, &str)> =
+        spans(s).map(|p| (p.range, p.inner)).collect();
     assert_eq!(got.len(), 2);
-    assert_eq!(&s[got[0].0.clone()], "(red)");
+    assert_eq!(&s[got[0].0], "(red)");
     assert_eq!(got[0].1, "red");
-    assert_eq!(&s[got[1].0.clone()], "(about 1 pound)");
+    assert_eq!(&s[got[1].0], "(about 1 pound)");
     assert_eq!(got[1].1, "about 1 pound");
 }
 

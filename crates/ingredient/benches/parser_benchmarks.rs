@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use ingredient::{IngredientParser, rich_text::RichParser};
 use std::hint::black_box;

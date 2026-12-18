@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use super::*;
 use rstest::rstest;
 
@@ -44,9 +42,7 @@ fn ing(name: &str, modifier: Option<&str>) -> ParsedIngredient {
     ParsedIngredient {
         name: name.to_string(),
         equivalents: vec![],
-        modifier: modifier
-            .map(|m| vec![ModifierPart::raw(m.to_string())])
-            .unwrap_or_default(),
+        modifier: modifier.map_or_default(|m| vec![ModifierPart::raw(m.to_string())]),
         optional: false,
         ..Default::default()
     }
@@ -59,9 +55,7 @@ fn ing_with_amounts(name: &str, amounts: Vec<Measure>, modifier: Option<&str>) -
             .into_iter()
             .map(crate::quantity::AmountExpr::single)
             .collect(),
-        modifier: modifier
-            .map(|m| vec![ModifierPart::raw(m.to_string())])
-            .unwrap_or_default(),
+        modifier: modifier.map_or_default(|m| vec![ModifierPart::raw(m.to_string())]),
         optional: false,
         ..Default::default()
     }

@@ -5,8 +5,6 @@
 //! 2. Always produces valid output structures
 //! 3. Maintains expected invariants
 
-#![allow(clippy::unwrap_used, clippy::panic)]
-
 use ingredient::from_str;
 use proptest::prelude::*;
 

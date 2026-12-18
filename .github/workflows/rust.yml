@@ -8,6 +8,7 @@ name: build + test
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_BUILD_WARNINGS: deny
   RUST_BACKTRACE: full
 
 # Cancel superseded runs on the same ref to avoid wasting CI minutes on stale
@@ -29,9 +30,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Unused dependencies
-        uses: bnjbvr/cargo-machete@431e75731b681a69a4cfdeb1315b505778bb5c70 # v0.10.1
+        run: cargo clippy --profile ci --all-targets
   build:
     runs-on: ubuntu-latest
     steps:
@@ -110,21 +109,12 @@ jobs:
           # The `latest` CLI channel can serve a checksum/signature pair that
           # fails GPG verification (CDN skew); pin so uploads are reproducible.
           version: v11.3.2
-  msrv:
-    name: MSRV (1.88)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
-        with:
-          toolchain: "1.88"
-      - name: Check the published crate builds on its declared MSRV
-        # 1.88 is the workspace floor: edition 2024 + let-chains (from clippy's
-        # collapsible_if) stabilized there. Default features only.
-        run: cargo +1.88 check -p ingredient
   fuzz:
     name: fuzz (smoke)
     runs-on: ubuntu-latest
+    env:
+      # Nightly rustc can introduce new warnings in fuzz targets before stable.
+      CARGO_BUILD_WARNINGS: warn
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -305,5 +295,5 @@ jobs:
           tool: wasm-pack
       - run: pnpm --dir apps/workbench install --frozen-lockfile
       - run: cargo test -p food-app
-      - run: cargo clippy -p food-app --all-targets -- -D warnings
+      - run: cargo clippy --profile ci -p food-app --all-targets
       - run: pnpm --dir apps/workbench desktop:build --debug

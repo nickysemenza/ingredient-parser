@@ -39,21 +39,6 @@ pub fn triage_concurrency(option_concurrency: usize) -> usize {
     option_concurrency.clamp(4, 8)
 }
 
-pub(crate) struct InFlightGuard<'a>(&'a AtomicUsize);
-
-impl<'a> InFlightGuard<'a> {
-    pub(crate) fn enter(counter: &'a AtomicUsize) -> Self {
-        counter.fetch_add(1, Ordering::Relaxed);
-        Self(counter)
-    }
-}
-
-impl Drop for InFlightGuard<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
 /// Classification of one spine document / section during pre-extraction triage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -190,25 +175,24 @@ pub enum DecisionResponse {
 }
 
 /// Optional triage and QA transport.
-#[allow(async_fn_in_trait)]
 pub trait DecisionTransport {
-    async fn classify_section(
+    fn classify_section(
         &self,
         summary: &SectionSummary,
         cancel: &CancelToken,
-    ) -> Result<SectionClass, TransportError>;
+    ) -> impl std::future::Future<Output = Result<SectionClass, TransportError>>;
 
-    async fn classify_image(
+    fn classify_image(
         &self,
         summary: &ImageSummary,
         cancel: &CancelToken,
-    ) -> Result<ImageClass, TransportError>;
+    ) -> impl std::future::Future<Output = Result<ImageClass, TransportError>>;
 
-    async fn qa_chunk(
+    fn qa_chunk(
         &self,
         summary: &ChunkQaSummary,
         cancel: &CancelToken,
-    ) -> Result<QaVerdict, TransportError>;
+    ) -> impl std::future::Future<Output = Result<QaVerdict, TransportError>>;
 }
 
 /// Deterministic offline fallback implementing [`DecisionTransport`] with zero
@@ -810,9 +794,9 @@ fn has_decorative_path_token(path: &str) -> bool {
     {
         return true;
     }
-    tokens.windows(2).any(|pair| {
+    tokens.array_windows().any(|[a, b]| {
         matches!(
-            (pair[0].as_str(), pair[1].as_str()),
+            (a.as_str(), b.as_str()),
             ("next", "reads") | ("qr", "code") | ("bar", "code")
         )
     })
@@ -844,9 +828,7 @@ fn has_process_word(text: &str) -> bool {
     if tokens.iter().any(|t| PROCESS_TOKENS.contains(&t.as_str())) {
         return true;
     }
-    tokens
-        .windows(2)
-        .any(|pair| pair[0] == "how" && pair[1] == "to")
+    tokens.array_windows().any(|[a, b]| a == "how" && b == "to")
 }
 
 /// Deterministic fallback classifier for item images.
@@ -968,6 +950,14 @@ pub fn filter_chunks_by_triage(
         .collect()
 }
 
+/// Progress context reported while filtering chapter images.
+#[derive(Debug, Clone, Copy)]
+pub struct ImageFilterProgress {
+    pub started: Timestamp,
+    pub recipes_so_far: usize,
+    pub cost_so_far_usd: f64,
+}
+
 /// Run image triage across every assembled item with bounded concurrency,
 /// dropping `DecorativeOrLogo` images and keeping multiple `FinishedDish` /
 /// `ProcessStep` photos per item.
@@ -980,9 +970,11 @@ pub async fn filter_chapter_images<D: DecisionTransport>(
         chapters,
         decision,
         DEFAULT_TRIAGE_CONCURRENCY,
-        Timestamp::now(),
-        0,
-        0.0,
+        ImageFilterProgress {
+            started: Timestamp::now(),
+            recipes_so_far: 0,
+            cost_so_far_usd: 0.0,
+        },
         cancel,
         &mut |_| {},
     )
@@ -993,17 +985,19 @@ pub async fn filter_chapter_images<D: DecisionTransport>(
 /// live [`Progress`] updates (`Phase::Assemble`), preserving per-item photo
 /// order. Returns `true` if cancelled before all images settled; any
 /// unclassified photos remain attached.
-#[allow(clippy::too_many_arguments)]
 pub async fn filter_chapter_images_with_progress<D: DecisionTransport>(
     chapters: &mut [Chapter],
     decision: &D,
     concurrency: usize,
-    started: Timestamp,
-    recipes_so_far: usize,
-    cost_so_far_usd: f64,
+    progress_ctx: ImageFilterProgress,
     cancel: &CancelToken,
     progress: ProgressSink<'_>,
 ) -> bool {
+    let ImageFilterProgress {
+        started,
+        recipes_so_far,
+        cost_so_far_usd,
+    } = progress_ctx;
     let mut jobs: Vec<ImageSummary> = Vec::new();
     for chapter in chapters.iter() {
         for item in &chapter.items {
@@ -1050,7 +1044,6 @@ pub async fn filter_chapter_images_with_progress<D: DecisionTransport>(
 
     let mut decisions: Vec<Option<bool>> = vec![None; total];
     let in_flight_counter = AtomicUsize::new(0);
-    let in_flight_ref = &in_flight_counter;
     let mut done = 0usize;
     let mut failed = 0usize;
 
@@ -1058,11 +1051,14 @@ pub async fn filter_chapter_images_with_progress<D: DecisionTransport>(
 
     {
         let mut stream = stream::iter(jobs.into_iter().enumerate())
-            .map(move |(pos, summary)| async move {
+            .map(async |(pos, summary)| {
                 if cancel.is_cancelled() {
                     return None;
                 }
-                let _guard = InFlightGuard::enter(in_flight_ref);
+                in_flight_counter.fetch_add(1, Ordering::Relaxed);
+                let _guard = std::mem::DropGuard::new(&in_flight_counter, |counter| {
+                    counter.fetch_sub(1, Ordering::Relaxed);
+                });
                 let (keep, is_failed) = match decision.classify_image(&summary, cancel).await {
                     Ok(class) => (class.keep(), false),
                     Err(TransportError::Cancelled) => return None,

@@ -20,7 +20,6 @@ pub use types::{RecipeMeta, RecipeSection, RecipeTimes, null_as_empty_vec};
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     /// The yield JSON is a public contract: stored and sent by consumers of

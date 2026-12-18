@@ -71,13 +71,34 @@ impl ShaCache {
         if !self.dirty {
             return Ok(());
         }
-        if let Some(parent) = path.parent() {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if let Some(parent) = parent {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(
-            path,
-            serde_json::to_string(self).map_err(std::io::Error::other)?,
-        )
+        let lock_path = match parent {
+            Some(parent) => parent.join(".sha-cache.lock"),
+            None => std::path::PathBuf::from(".sha-cache.lock"),
+        };
+        let lock = std::fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        lock.lock()?;
+        let mut merged = Self::load(Some(path));
+        merged
+            .entries
+            .extend(self.entries.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let bytes = serde_json::to_string(&merged).map_err(std::io::Error::other)?;
+        let mut tmp = path.to_path_buf();
+        tmp.set_file_name(format!(
+            ".{}.{}.tmp",
+            path.file_name()
+                .map_or_default(|n| n.to_string_lossy().into_owned()),
+            std::process::id()
+        ));
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, path)
     }
 
     pub fn save_default(&self) -> std::io::Result<()> {
@@ -185,13 +206,12 @@ pub fn scan(dir: &std::path::Path, shas: &mut ShaCache) -> LibraryScan {
         std::collections::HashMap::new();
     for (path, hashed) in paths.into_iter().zip(hashed) {
         match hashed {
+            Ok(sha256) if let Some(kept) = seen.get(&sha256) => {
+                out.duplicates.push((path, kept.clone()));
+            }
             Ok(sha256) => {
-                if let Some(kept) = seen.get(&sha256) {
-                    out.duplicates.push((path, kept.clone()));
-                } else {
-                    seen.insert(sha256.clone(), path.clone());
-                    out.books.push(ScannedBook { path, sha256 });
-                }
+                seen.insert(sha256.clone(), path.clone());
+                out.books.push(ScannedBook { path, sha256 });
             }
             Err(e) => out.unreadable.push((path, e.to_string())),
         }
@@ -512,8 +532,7 @@ impl LibraryReport {
             self.generated_at,
             self.library_dir
                 .as_deref()
-                .map(|d| format!(" from `{d}`"))
-                .unwrap_or_default()
+                .map_or_default(|d| format!(" from `{d}`"))
         );
         let _ = writeln!(
             out,
@@ -701,14 +720,12 @@ pub fn build_report(
     for summary in runs::list()? {
         latest.entry(summary.sha256.clone()).or_insert(summary);
     }
-    let paths: std::collections::HashMap<&str, &std::path::Path> = scan
-        .map(|s| {
-            s.books
-                .iter()
-                .map(|b| (b.sha256.as_str(), b.path.as_path()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let paths: std::collections::HashMap<&str, &std::path::Path> = scan.map_or_default(|s| {
+        s.books
+            .iter()
+            .map(|b| (b.sha256.as_str(), b.path.as_path()))
+            .collect()
+    });
     let mut rows = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (sha, summary) in &latest {
@@ -762,7 +779,7 @@ pub fn build_report(
     }
     Ok(LibraryReport::new(
         library_dir,
-        scan.map(|s| s.duplicates.len()).unwrap_or(0),
+        scan.map_or_default(|s| s.duplicates.len()),
         rows,
     ))
 }
@@ -776,13 +793,11 @@ pub fn reports_dir() -> Option<std::path::PathBuf> {
 #[cfg(feature = "native")]
 fn file_stem(path: &std::path::Path) -> String {
     path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|s| s.to_string_lossy().into_owned())
 }
 
 #[cfg(all(test, feature = "native"))]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -870,5 +885,27 @@ mod tests {
         assert!(md.contains("### Lossy"));
         assert!(md.contains("Missing contents titles: “Soup”"));
         assert!(md.contains("Look in"));
+    }
+
+    #[test]
+    fn sha_cache_save_locks_and_merges_concurrent_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache_path = dir.path().join("nested").join("sha-cache.json");
+        let a = dir.path().join("a.epub");
+        let b = dir.path().join("b.epub");
+        std::fs::write(&a, b"book a").unwrap();
+        std::fs::write(&b, b"book b").unwrap();
+
+        let mut cache_a = ShaCache::load(Some(&cache_path));
+        let mut cache_b = ShaCache::load(Some(&cache_path));
+        let sha_a = cache_a.sha_for(&a).unwrap();
+        let sha_b = cache_b.sha_for(&b).unwrap();
+        cache_a.save(Some(&cache_path)).unwrap();
+        cache_b.save(Some(&cache_path)).unwrap();
+
+        let reloaded = ShaCache::load(Some(&cache_path));
+        assert_eq!(reloaded.cached_sha(&a).as_deref(), Some(sha_a.as_str()));
+        assert_eq!(reloaded.cached_sha(&b).as_deref(), Some(sha_b.as_str()));
+        assert!(dir.path().join("nested").join(".sha-cache.lock").is_file());
     }
 }

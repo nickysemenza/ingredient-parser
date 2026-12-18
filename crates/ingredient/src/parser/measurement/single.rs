@@ -546,7 +546,6 @@ pub(crate) fn leading_qualifier(input: &str) -> Res<&str, ()> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::super::test_support::units;
     use super::super::{MeasurementMode, MeasurementParser};

@@ -31,7 +31,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] } # surface ex
 [dev-dependencies]
 cookbook-fixtures.workspace = true
 rstest.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

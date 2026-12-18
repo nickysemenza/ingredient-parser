@@ -1,7 +1,6 @@
 //! Browser-side smoke test of the wasm boundary. Runs under
 //! `wasm-pack test --headless --chrome cookbook --no-default-features --features wasm,test-support -- --test wasm`.
 #![cfg(all(target_arch = "wasm32", feature = "wasm"))]
-#![allow(clippy::unwrap_used)]
 
 use cookbook::ExtractOptions;
 use cookbook::wasm::{Book, default_ladder, open_book, usage_from_response};

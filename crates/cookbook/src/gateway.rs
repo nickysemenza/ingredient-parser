@@ -474,19 +474,15 @@ fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
         s.to_string()
     } else {
-        let end = (0..=max)
-            .rev()
-            .find(|&i| s.is_char_boundary(i))
-            .unwrap_or(0);
-        format!("{}…", &s[..end])
+        format!("{}…", &s[..s.floor_char_boundary(max)])
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::models::model;
+    use std::assert_matches;
 
     fn request() -> ChunkRequest {
         ChunkRequest {
@@ -758,10 +754,10 @@ mod tests {
             headers: vec![],
             body: "<html>".into(),
         };
-        assert!(matches!(
+        assert_matches!(
             parse_response(Route::AnthropicMessages, &garbage).unwrap_err(),
             CallFailure::Payload { .. }
-        ));
+        );
     }
 
     #[test]

@@ -94,10 +94,8 @@ fn visible_text_len(el: ElementRef<'_>) -> usize {
         for child in el.children() {
             match child.value() {
                 Node::Text(t) => total += t.trim().len(),
-                Node::Element(_) => {
-                    if let Some(child_el) = ElementRef::wrap(child) {
-                        total += walk(child_el, depth + 1);
-                    }
+                Node::Element(_) if let Some(child_el) = ElementRef::wrap(child) => {
+                    total += walk(child_el, depth + 1);
                 }
                 _ => {}
             }
@@ -372,17 +370,17 @@ fn render_list(
         let mut nested_lists = Vec::new();
         for li_child in li_el.children() {
             match li_child.value() {
-                Node::Element(e) if matches!(e.name(), "ul" | "ol") => {
-                    if let Some(sub_list) = ElementRef::wrap(li_child) {
-                        nested_lists.push((sub_list, e.name() == "ol"));
-                    }
+                Node::Element(e)
+                    if matches!(e.name(), "ul" | "ol")
+                        && let Some(sub_list) = ElementRef::wrap(li_child) =>
+                {
+                    nested_lists.push((sub_list, e.name() == "ol"));
                 }
-                Node::Element(_) => {
+                Node::Element(_)
                     if let Some(sub_el) = ElementRef::wrap(li_child)
-                        && !should_skip_element(sub_el)
-                    {
-                        render_inline_into(sub_el, &mut item_text, depth + 1);
-                    }
+                        && !should_skip_element(sub_el) =>
+                {
+                    render_inline_into(sub_el, &mut item_text, depth + 1);
                 }
                 Node::Text(t) => push_inline_text(&mut item_text, t.as_ref()),
                 _ => {}
@@ -459,10 +457,8 @@ fn render_children(el: ElementRef<'_>, out: &mut String, list_depth: usize, dept
     for child in el.children() {
         match child.value() {
             Node::Text(t) => push_inline_text(out, t.as_ref()),
-            Node::Element(_) => {
-                if let Some(child_el) = ElementRef::wrap(child) {
-                    render_element(child_el, out, list_depth, depth + 1);
-                }
+            Node::Element(_) if let Some(child_el) = ElementRef::wrap(child) => {
+                render_element(child_el, out, list_depth, depth + 1);
             }
             _ => {}
         }
@@ -572,9 +568,7 @@ fn normalize_markdown(raw: &str) -> String {
         }
     }
 
-    while lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
+    while lines.pop_if(|l| l.is_empty()).is_some() {}
 
     lines.join("\n")
 }

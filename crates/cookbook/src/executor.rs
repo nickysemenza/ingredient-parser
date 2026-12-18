@@ -131,31 +131,32 @@ impl ModelCall<'_> {
     }
 }
 
-#[allow(async_fn_in_trait)]
 pub trait ModelExecutor {
-    async fn execute(
+    fn execute(
         &self,
         call: ModelCall<'_>,
         cancel: &CancelToken,
-    ) -> Result<Response, TransportError>;
-    async fn sleep(&self, ms: u64);
+    ) -> impl std::future::Future<Output = Result<Response, TransportError>>;
+
+    fn sleep(&self, ms: u64) -> impl std::future::Future<Output = ()>;
 }
 
 /// Direct structured tool-call transport: receives a provider-neutral
 /// [`ChunkRequest`] and [`Model`] metadata, returning a decoded [`CallResult`]
 /// (plus optional actual model id) without provider-specific HTTP wire encoding.
-#[allow(async_fn_in_trait)]
 pub trait StructuredModelTransport {
-    async fn call_structured(
+    fn call_structured(
         &self,
         model: &Model,
         request: &ChunkRequest,
         max_tokens: u32,
         reasoning: Reasoning,
         cancel: &CancelToken,
-    ) -> Result<(CallResult, Option<String>), TransportError>;
+    ) -> impl std::future::Future<Output = Result<(CallResult, Option<String>), TransportError>>;
 
-    async fn sleep(&self, _ms: u64) {}
+    fn sleep(&self, _ms: u64) -> impl std::future::Future<Output = ()> {
+        std::future::ready(())
+    }
 }
 
 /// Adapts any [`StructuredModelTransport`] into a [`ModelExecutor`].
@@ -224,8 +225,6 @@ pub fn add_catalog_hint(request: &mut ChunkRequest, hint: Option<&str>, start: u
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
     use super::*;
     use serde_json::json;
 

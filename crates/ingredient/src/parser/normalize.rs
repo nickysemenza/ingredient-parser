@@ -6,6 +6,7 @@
 //! references, quantity qualifiers and other ingredient meaning are resolved
 //! from source-bearing parser structure.
 
+use core::range::Range;
 use std::borrow::Cow;
 
 use crate::parser::token::matching_close_paren;
@@ -211,13 +212,13 @@ pub(super) fn collapse_whitespace(input: &str) -> String {
 /// before this rewrite, never to a later parser result.
 #[derive(Debug)]
 struct Edit {
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
     replacement: String,
 }
 
-fn delete(range: std::ops::Range<usize>) -> Edit {
+fn delete(range: impl Into<Range<usize>>) -> Edit {
     Edit {
-        range,
+        range: range.into(),
         replacement: String::new(),
     }
 }
@@ -238,7 +239,10 @@ fn rewrite_edits(id: RewriteId, input: &str) -> Vec<Edit> {
             .char_indices()
             .filter(|&(_, c)| c == '\u{a0}')
             .map(|(start, c)| Edit {
-                range: start..start + c.len_utf8(),
+                range: Range {
+                    start,
+                    end: start + c.len_utf8(),
+                },
                 replacement: " ".to_string(),
             })
             .collect(),
@@ -289,21 +293,21 @@ fn rewrite_text(id: RewriteId, input: &str) -> Cow<'_, str> {
 /// surviving origin. Construct this only when source observation is requested.
 pub(super) struct NormalizedSource<'a> {
     pub text: Cow<'a, str>,
-    origins: Vec<std::ops::Range<usize>>,
+    origins: Vec<Range<usize>>,
 }
 
 impl NormalizedSource<'_> {
     /// Project a normalized byte range into ordered, disjoint authored ranges.
     /// Adjacent surviving characters coalesce; deleted gaps never do.
-    pub fn project(&self, range: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
-        let mut output: Vec<std::ops::Range<usize>> = Vec::new();
-        for origin in self.origins.get(range).unwrap_or_default() {
+    pub fn project(&self, range: impl Into<Range<usize>>) -> Vec<Range<usize>> {
+        let mut output: Vec<Range<usize>> = Vec::new();
+        for &origin in self.origins.get(range.into()).unwrap_or_default() {
             if let Some(last) = output.last_mut()
                 && origin.start <= last.end
             {
                 last.end = last.end.max(origin.end);
             } else {
-                output.push(origin.clone());
+                output.push(origin);
             }
         }
         output
@@ -320,11 +324,11 @@ impl NormalizedSource<'_> {
             origins.extend_from_slice(&self.origins[cursor..edit.range.start]);
             // A literal replacement is attributed to precisely the occurrence
             // it replaces. No token lookup or output alignment is involved.
-            let projected = self.project(edit.range.clone());
+            let projected = self.project(edit.range);
             // A collapsed whitespace slot represents the first surviving
             // whitespace occurrence, never a bounding span across deleted text.
-            if let Some(first) = projected.first() {
-                origins.extend(std::iter::repeat_n(first.clone(), edit.replacement.len()));
+            if let Some(&first) = projected.first() {
+                origins.extend(std::iter::repeat_n(first, edit.replacement.len()));
             }
             cursor = edit.range.end;
         }
@@ -345,7 +349,7 @@ fn whitespace_edits(input: &str) -> Vec<Edit> {
                 " "
             };
             (found.as_str() != replacement).then(|| Edit {
-                range: found.range(),
+                range: found.range().into(),
                 replacement: replacement.to_string(),
             })
         })
@@ -354,7 +358,7 @@ fn whitespace_edits(input: &str) -> Vec<Edit> {
 
 fn needs_whitespace_collapse(input: &str) -> bool {
     input.chars().any(|c| c.is_whitespace() && c != ' ')
-        || input.as_bytes().windows(2).any(|w| w == b"  ")
+        || input.as_bytes().array_windows().any(|w| w == b"  ")
         || input.starts_with(' ')
         || input.ends_with(' ')
 }
@@ -365,7 +369,15 @@ pub(super) fn normalize_source(input: &str) -> NormalizedSource<'_> {
         text: Cow::Borrowed(input),
         origins: input
             .char_indices()
-            .flat_map(|(start, c)| std::iter::repeat_n(start..start + c.len_utf8(), c.len_utf8()))
+            .flat_map(|(start, c)| {
+                std::iter::repeat_n(
+                    Range {
+                        start,
+                        end: start + c.len_utf8(),
+                    },
+                    c.len_utf8(),
+                )
+            })
             .collect(),
     };
     for rewrite in REWRITES {

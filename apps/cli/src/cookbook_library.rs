@@ -8,7 +8,7 @@
 use anyhow::Context as _;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use cookbook::cache::ChunkCache;
 use cookbook::classify::{Classification, classify_structure, classify_with_executor};
@@ -268,10 +268,9 @@ pub async fn sweep(
     }
 
     // 4. Extract, a few books at once, under the cost ceiling.
-    let spent = Arc::new(Mutex::new(Spend::default()));
+    let spent = Mutex::new(Spend::default());
     let total = pending.len();
-    let counter = Arc::new(Mutex::new(0usize));
-    let cancel_all = cancel.clone();
+    let counter = Mutex::new(0usize);
     let ctrl_c = tokio::spawn({
         let cancel = cancel.clone();
         async move {
@@ -282,128 +281,131 @@ pub async fn sweep(
         }
     });
     let results: Vec<(String, RowStatus, f64)> = futures::stream::iter(pending)
-        .map(|c| {
-            let spent = Arc::clone(&spent);
-            let counter = Arc::clone(&counter);
+        .map(async |c| {
             let estimate = estimates.get(&c.sha256).copied().unwrap_or((0.0, 0.0, 0));
             let options = ExtractOptions {
                 label: label_for(&c.path),
                 ..args.options.clone()
             };
-            let cancel = cancel_all.clone();
-            async move {
-                let n = {
-                    let mut k = counter.lock().unwrap_or_else(|e| e.into_inner());
-                    *k += 1;
-                    *k
-                };
-                // Check and reserve under one lock: two books admitted
-                // back-to-back must each see the other's reservation.
-                let projected = spent
+            let n = {
+                let mut k = counter.lock().unwrap_or_else(|e| e.into_inner());
+                *k += 1;
+                *k
+            };
+            // Check and reserve under one lock: two books admitted
+            // back-to-back must each see the other's reservation.
+            let projected = spent
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .admit(&c.sha256, estimate.1, args.max_cost);
+            if let Err(projected) = projected {
+                eprintln!(
+                    "[skip {n}/{total}] {} · would pass --max-cost (${projected:.2} + ${:.2})",
+                    c.title, estimate.1
+                );
+                return (
+                    c.sha256,
+                    RowStatus::Skipped {
+                        reason: "budget".into(),
+                    },
+                    0.0,
+                );
+            }
+            let reservation = std::mem::DropGuard::new(c.sha256.clone(), |sha| {
+                spent
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .admit(&c.sha256, estimate.1, args.max_cost);
-                if let Err(projected) = projected {
-                    eprintln!(
-                        "[skip {n}/{total}] {} · would pass --max-cost (${projected:.2} + ${:.2})",
-                        c.title, estimate.1
-                    );
-                    return (
-                        c.sha256,
-                        RowStatus::Skipped {
-                            reason: "budget".into(),
-                        },
-                        0.0,
-                    );
+                    .release(&sha);
+            });
+            if cancel.is_cancelled() {
+                return (
+                    c.sha256,
+                    RowStatus::Skipped {
+                        reason: "cancelled".into(),
+                    },
+                    0.0,
+                );
+            }
+            eprintln!(
+                "[start {n}/{total}] {} · {} chunks · est ${:.2}–${:.2}",
+                c.title, estimate.2, estimate.0, estimate.1
+            );
+            let opened = std::fs::read(&c.path)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| {
+                    Book::open(bytes, label_for(&c.path)).map_err(|e| e.to_string())
+                });
+            let mut book = match opened {
+                Ok(b) => b,
+                Err(error) => {
+                    return (c.sha256, RowStatus::Failed { error }, 0.0);
                 }
-                if cancel.is_cancelled() {
-                    spent
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .release(&c.sha256);
-                    return (
+            };
+            let progress = |p: Progress| {
+                spent
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .observe(&c.sha256, p.cost_so_far_usd);
+            };
+            let started = std::time::Instant::now();
+            if args.use_catalog
+                && let Err(error) = cookbook::catalog::apply(&mut book)
+            {
+                return (c.sha256, RowStatus::Failed { error }, 0.0);
+            }
+            let result = book
+                .extract_with_executor(&options, transport, cache, &cancel, progress)
+                .await;
+            {
+                let mut ledger = spent.lock().unwrap_or_else(|e| e.into_inner());
+                ledger.release(&c.sha256);
+                match &result {
+                    Ok(extraction) => ledger.finished += extraction.report.total_cost_usd,
+                    Err(cookbook::Error::Cancelled(report)) => {
+                        ledger.finished += report.total_cost_usd;
+                    }
+                    Err(_) => {}
+                }
+                std::mem::DropGuard::dismiss(reservation);
+            }
+            match result {
+                Ok(extraction) => {
+                    let cost = extraction.report.total_cost_usd;
+                    let report = &extraction.report;
+                    let saved = runs::save(&extraction, None)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|e| format!("not saved: {e}"));
+                    eprintln!(
+                        "[done {n}/{total}] {} · {} recall · {} missing · {} phantom{} · ${cost:.2} · {:.0} s · {saved}",
+                        c.title,
+                        report
+                            .crosscheck
+                            .recall
+                            .map(|r| format!("{:.0}%", r * 100.0))
+                            .unwrap_or_else(|| "n/a".into()),
+                        report.crosscheck.missing.len(),
+                        report.crosscheck.phantom.len(),
+                        if report.incomplete { " · incomplete" } else { "" },
+                        started.elapsed().as_secs_f64()
+                    );
+                    (c.sha256, RowStatus::Extracted, cost)
+                }
+                Err(cookbook::Error::Cancelled(report)) => {
+                    eprintln!(
+                        "[cancelled {n}/{total}] {} · ${:.2}",
+                        c.title, report.total_cost_usd
+                    );
+                    (
                         c.sha256,
                         RowStatus::Skipped {
                             reason: "cancelled".into(),
                         },
-                        0.0,
-                    );
+                        report.total_cost_usd,
+                    )
                 }
-                eprintln!(
-                    "[start {n}/{total}] {} · {} chunks · est ${:.2}–${:.2}",
-                    c.title, estimate.2, estimate.0, estimate.1
-                );
-                let opened = std::fs::read(&c.path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|bytes| {
-                        Book::open(bytes, label_for(&c.path)).map_err(|e| e.to_string())
-                    });
-                let mut book = match opened {
-                    Ok(b) => b,
-                    Err(error) => {
-                        spent
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .release(&c.sha256);
-                        return (c.sha256, RowStatus::Failed { error }, 0.0);
-                    }
-                };
-                let progress = {
-                    let spent = Arc::clone(&spent);
-                    let sha = c.sha256.clone();
-                    move |p: Progress| {
-                        spent
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .observe(&sha, p.cost_so_far_usd);
-                    }
-                };
-                let started = std::time::Instant::now();
-                if args.use_catalog && let Err(e) = cookbook::catalog::apply(&mut book) { spent.lock().unwrap_or_else(|e| e.into_inner()).release(&c.sha256); return (c.sha256, RowStatus::Failed { error: e }, 0.0); }
-                let result = book.extract_with_executor(&options, transport, cache, &cancel, progress).await;
-                let mut ledger = spent.lock().unwrap_or_else(|e| e.into_inner());
-                ledger.release(&c.sha256);
-                match result {
-                    Ok(extraction) => {
-                        let cost = extraction.report.total_cost_usd;
-                        ledger.finished += cost;
-                        drop(ledger);
-                        let report = &extraction.report;
-                        let saved = runs::save(&extraction, None)
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_else(|e| format!("not saved: {e}"));
-                        eprintln!(
-                            "[done {n}/{total}] {} · {} recall · {} missing · {} phantom{} · ${cost:.2} · {:.0} s · {saved}",
-                            c.title,
-                            report
-                                .crosscheck
-                                .recall
-                                .map(|r| format!("{:.0}%", r * 100.0))
-                                .unwrap_or_else(|| "n/a".into()),
-                            report.crosscheck.missing.len(),
-                            report.crosscheck.phantom.len(),
-                            if report.incomplete { " · incomplete" } else { "" },
-                            started.elapsed().as_secs_f64()
-                        );
-                        (c.sha256, RowStatus::Extracted, cost)
-                    }
-                    Err(cookbook::Error::Cancelled(report)) => {
-                        ledger.finished += report.total_cost_usd;
-                        drop(ledger);
-                        eprintln!("[cancelled {n}/{total}] {} · ${:.2}", c.title, report.total_cost_usd);
-                        (
-                            c.sha256,
-                            RowStatus::Skipped {
-                                reason: "cancelled".into(),
-                            },
-                            report.total_cost_usd,
-                        )
-                    }
-                    Err(e) => {
-                        drop(ledger);
-                        eprintln!("[failed {n}/{total}] {} · {e}", c.title);
-                        (c.sha256, RowStatus::Failed { error: e.to_string() }, 0.0)
-                    }
+                Err(e) => {
+                    eprintln!("[failed {n}/{total}] {} · {e}", c.title);
+                    (c.sha256, RowStatus::Failed { error: e.to_string() }, 0.0)
                 }
             }
         })
@@ -517,8 +519,7 @@ fn sample_across_authors(
 
 fn label_for(path: &Path) -> String {
     path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|s| s.to_string_lossy().into_owned())
 }
 
 /// Write `<stem>.json` and `<stem>.md`; returns the two paths.
@@ -527,7 +528,14 @@ pub fn write_report(
     out: Option<&Path>,
 ) -> anyhow::Result<(PathBuf, PathBuf)> {
     let stem = match out {
-        Some(p) => p.with_extension(""),
+        Some(p)
+            if p.extension().is_some_and(|e| {
+                e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("md")
+            }) =>
+        {
+            p.with_extension("")
+        }
+        Some(p) => p.to_path_buf(),
         None => cookbook::library::reports_dir()
             .context("no data directory for this platform")?
             .join(format!(
@@ -538,8 +546,8 @@ pub fn write_report(
     if let Some(parent) = stem.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let json_path = stem.with_extension("json");
-    let md_path = stem.with_extension("md");
+    let json_path = stem.with_added_extension("json");
+    let md_path = stem.with_added_extension("md");
     std::fs::write(&json_path, serde_json::to_string_pretty(report)?)?;
     std::fs::write(&md_path, report.render_markdown())?;
     Ok((json_path, md_path))
@@ -547,7 +555,6 @@ pub fn write_report(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     fn candidate(title: &str, author: &str) -> Candidate {
@@ -605,5 +612,29 @@ mod tests {
         let (all, none) = sample_across_authors(pending(), 10, 1);
         assert_eq!(all.len(), 5);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn write_report_preserves_multi_dot_stems() {
+        let dir =
+            std::env::temp_dir().join(format!("food-cli-write-report-test-{}", std::process::id()));
+        let _cleanup = std::mem::DropGuard::new(dir.clone(), |path| {
+            let _ = std::fs::remove_dir_all(path);
+        });
+        let report = LibraryReport::new(None, 0, Vec::new());
+
+        let out_with_ext = dir.join("2026.12.report.json");
+        let (json_path, md_path) = write_report(&report, Some(&out_with_ext)).unwrap();
+        assert_eq!(json_path, dir.join("2026.12.report.json"));
+        assert_eq!(md_path, dir.join("2026.12.report.md"));
+        assert!(json_path.is_file());
+        assert!(md_path.is_file());
+
+        let out_stem = dir.join("sweep.v2");
+        let (json_path, md_path) = write_report(&report, Some(&out_stem)).unwrap();
+        assert_eq!(json_path, dir.join("sweep.v2.json"));
+        assert_eq!(md_path, dir.join("sweep.v2.md"));
+        assert!(json_path.is_file());
+        assert!(md_path.is_file());
     }
 }

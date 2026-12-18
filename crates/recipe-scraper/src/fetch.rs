@@ -121,7 +121,6 @@ impl Default for Fetcher {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -154,10 +153,10 @@ mod tests {
 
     #[tokio::test]
     async fn scrape_errors() {
-        assert!(matches!(
+        std::assert_matches!(
             Fetcher::new().scrape_url(UNRESOLVABLE).await.unwrap_err(),
             crate::ScrapeError::Http(_)
-        ));
+        );
 
         assert_eq!(
             Fetcher::new_with_cache(HashMap::from([(
@@ -178,8 +177,9 @@ mod tests {
             cache: Some(HashMap::from([("cached".to_string(), "body".to_string())])),
         };
         assert_eq!(fetcher.fetch_html("cached").await.unwrap(), "body");
-        assert!(
-            matches!(fetcher.fetch_html("uncached").await, Err(ScrapeError::Http(message)) if message == "TLS initialization failed")
+        std::assert_matches!(
+            fetcher.fetch_html("uncached").await,
+            Err(ScrapeError::Http(message)) if message == "TLS initialization failed"
         );
         assert!(Fetcher::try_new().is_ok());
     }

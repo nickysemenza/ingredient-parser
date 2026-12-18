@@ -2,7 +2,6 @@
 //! EPUB, a saved run extracted by the fixture oracle (no model), and a JSON
 //! bundle the Playwright bridge serves as command answers.
 //! Run: cargo run -p food-app --example create_run_fixture -- /tmp/food-app-qa
-#![allow(clippy::expect_used)]
 
 use cookbook::cache::NoCache;
 use cookbook::test_support::{Oracle, epub3_roles, oracle_transport};

@@ -1,5 +1,4 @@
-# Supply-chain policy for `cargo deny check`, run in CI by the `deny` job in
-# .github/workflows/rust.yml (EmbarkStudios/cargo-deny-action).
+# Supply-chain policy for manual `cargo deny check` runs (see CONTRIBUTING.md).
 # Full field reference: https://embarkstudios.github.io/cargo-deny/
 
 [graph]

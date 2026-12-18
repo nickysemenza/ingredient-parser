@@ -173,7 +173,6 @@ impl<'a> MeasurementParser<'a> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::super::test_support::units;
     use super::super::{MeasurementMode, MeasurementParser};

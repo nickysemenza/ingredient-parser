@@ -1,7 +1,5 @@
 //! Tests for ingredient and rich text parsing
 
-#![allow(clippy::unwrap_used)]
-
 use ingredient::{
     IngredientParser, from_str,
     ingredient::Ingredient,
@@ -44,6 +42,7 @@ fn ing(name: &str) -> Chunk {
     Chunk::Ing(name.to_string())
 }
 
+#[cfg(test)]
 fn parse_rich(input: &str, ingredient_names: &[&str]) -> Vec<Chunk> {
     RichParser::new(ingredient_names.iter().copied())
         .parse(input)

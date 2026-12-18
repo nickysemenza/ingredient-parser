@@ -305,16 +305,16 @@ pub fn score(expected: &Expectations, extraction: &Extraction) -> BookScore {
                         s.title, e.kind, e.line_contains, e.target
                     ));
                 }
-                Some((_, q)) => {
+                Some((_, q))
                     if let Some(m) = e.method
-                        && q.method != m
-                    {
-                        sample_warnings.push(format!(
-                            "{}: reference to {:?} resolved by {:?}, expected {:?}",
-                            s.title, e.target, q.method, m
-                        ));
-                    }
+                        && q.method != m =>
+                {
+                    sample_warnings.push(format!(
+                        "{}: reference to {:?} resolved by {:?}, expected {:?}",
+                        s.title, e.target, q.method, m
+                    ));
                 }
+                Some(_) => {}
             }
         }
         if ok {

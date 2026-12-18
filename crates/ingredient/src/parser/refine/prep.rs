@@ -141,12 +141,12 @@ impl IngredientParser {
                         }
                         let (_, cut) =
                             extend_cut_over_adverb(adjective, &parsed.name, &name_lower, pos);
-                        Some(cut..end)
+                        Some(core::range::Range { start: cut, end })
                     });
                 let Some(range) = selected else {
                     break;
                 };
-                parsed.extract_name(range.clone(), ModifierKind::Prep);
+                parsed.extract_name(range, ModifierKind::Prep);
                 name_lower = join_around_span(&name_lower, range.start, range.end);
             }
         }
@@ -244,7 +244,6 @@ mod adjective_guard_tests {
     //! End-to-end accuracy is pinned by the corpus and `refine/tests.rs`; these
     //! rows exercise each predicate in isolation. Byte offsets are computed with
     //! `.find(..)` so the rows read as intent, not hand-counted positions.
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use rstest::rstest;
 

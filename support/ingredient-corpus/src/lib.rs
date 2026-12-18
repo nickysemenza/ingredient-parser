@@ -73,7 +73,7 @@ fn authored_token(v: &serde_json::Value) -> Option<String> {
 /// spellings (`0.6666666666666666`); reject everything in between.
 fn truncated_decimal(n: f64) -> Option<String> {
     let text = format!("{n}");
-    let decimals = text.split_once('.').map_or(0, |(_, frac)| frac.len());
+    let decimals = text.split_once('.').map_or_default(|(_, frac)| frac.len());
     if decimals <= 2 || decimals >= 15 || (n * 8.0).fract() == 0.0 {
         return None;
     }
@@ -668,7 +668,6 @@ fn authored_value(fraction: Option<String>, val: f64) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
