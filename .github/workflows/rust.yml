@@ -30,7 +30,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --profile ci --all-targets
+        run: cargo clippy --all-targets
   build:
     runs-on: ubuntu-latest
     steps:
@@ -295,5 +295,5 @@ jobs:
           tool: wasm-pack
       - run: pnpm --dir apps/workbench install --frozen-lockfile
       - run: cargo test -p food-app
-      - run: cargo clippy --profile ci -p food-app --all-targets
+      - run: cargo clippy -p food-app --all-targets
       - run: pnpm --dir apps/workbench desktop:build --debug

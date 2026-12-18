@@ -52,11 +52,6 @@ ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"
 tsify-next = { version = "0.5", features = ["js"] }
 wasm-bindgen = "0.2.100"
 
-[workspace.lints.cargo]
-unused_dependencies = "warn"
-unused_workspace_dependencies = "warn"
-missing_lints_inheritance = "warn"
-
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
@@ -80,23 +75,9 @@ codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
 
-# Line numbers are kept for backtraces; full DWARF only bloats the target dir.
-[profile.dev]
-debug = "line-tables-only"
-
 # Optimize dependencies even in debug builds for better development experience
 [profile.dev.package."*"]
 opt-level = 2
 
 [profile.test]
 opt-level = 1  # Light optimization for faster test execution
-
-# Fast CI lint/check profile: dependency optimization only adds compile time.
-[profile.ci]
-inherits = "dev"
-debug = 0
-opt-level = 0
-incremental = false
-
-[profile.ci.package."*"]
-opt-level = 0
