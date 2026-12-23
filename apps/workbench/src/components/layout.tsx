@@ -40,6 +40,8 @@ export function Split({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={Math.round(bound(fraction))}
+        // Focusable `role="separator"` with value attrs is a WAI-ARIA window splitter.
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
         className="group relative z-10 cursor-col-resize bg-line outline-none focus-visible:bg-accent"
         onPointerDown={(e) => {
