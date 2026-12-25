@@ -14,12 +14,22 @@ use tracing::{debug, error};
 
 use crate::{ScrapeError, ScrapedRecipe, scrape};
 
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn http_client() -> reqwest::Result<reqwest::Client> {
+    http_client_with_timeouts(HTTP_CONNECT_TIMEOUT, HTTP_REQUEST_TIMEOUT)
+}
+
+fn http_client_with_timeouts(
+    connect_timeout: Duration,
+    timeout: Duration,
+) -> reqwest::Result<reqwest::Client> {
     // Bounded timeouts: without them a hung/slow-loris server stalls
     // scrape_url forever (reqwest's default has NO total or connect timeout).
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(10))
+        .timeout(timeout)
+        .connect_timeout(connect_timeout)
         .build()
 }
 
@@ -129,19 +139,21 @@ mod tests {
     // wildcarded by a captive resolver, inverting these tests.
     const UNRESOLVABLE: &str = "https://nonexistent.invalid";
 
-    /// The client `http_client()` builds is bounded by the configured timeouts:
-    /// a request to a non-routable address must resolve (with an error) rather
-    /// than hang forever. `192.0.2.1` is TEST-NET-1 (RFC 5737), reserved and
+    /// The client builder enforces the configured timeouts: a request to a
+    /// non-routable address must resolve (with an error) rather than hang
+    /// forever. `192.0.2.1` is TEST-NET-1 (RFC 5737), reserved and
     /// non-routable, so no live network is needed — either the connect is
-    /// blackholed and the 10s connect-timeout fires, or (in a network-isolated
-    /// sandbox) it fails immediately. Either way the future completes well
-    /// within the 30s overall timeout; the outer bound asserts the client can
-    /// never hang unbounded, which is the whole reason the timeouts exist.
+    /// blackholed and the connect-timeout fires, or (in a network-isolated
+    /// sandbox) it fails immediately. Using a short connect timeout here
+    /// exercises the real timeout machinery without stalling test runs for 10s.
     #[tokio::test]
     async fn http_client_request_is_bounded_by_timeouts() {
-        let client = http_client().unwrap();
+        assert!(http_client().is_ok());
+        assert!(HTTP_CONNECT_TIMEOUT < HTTP_REQUEST_TIMEOUT);
+        let client =
+            http_client_with_timeouts(Duration::from_millis(200), Duration::from_secs(1)).unwrap();
         let fut = client.get("http://192.0.2.1/").send();
-        let result = tokio::time::timeout(Duration::from_secs(25), fut).await;
+        let result = tokio::time::timeout(Duration::from_secs(5), fut).await;
         // Did not exceed the outer bound (i.e. the built-in timeouts kicked in).
         assert!(
             result.is_ok(),

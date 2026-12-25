@@ -10,6 +10,10 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_WARNINGS: deny
   RUST_BACKTRACE: full
+  # Third-party deps stay at opt-level = 2 via [profile.dev.package."*"].
+  # Compiling workspace test crates at opt-level = 0 cuts test compile time
+  # roughly in half and lets dev/test targets share artifacts in wasm-pack.
+  CARGO_PROFILE_TEST_OPT_LEVEL: "0"
 
 # Cancel superseded runs on the same ref to avoid wasting CI minutes on stale
 # pushes. Never cancel main: cancel-in-progress is scoped off so a push to
@@ -44,7 +48,8 @@ jobs:
         env:
           # Run deeper property suites in CI while keeping local `cargo test` fast (default 256).
           PROPTEST_CASES: "1000"
-        run: cargo nextest run --workspace --profile ci
+        # `food-wasm` tests are `#![cfg(target_arch = "wasm32")]` and run in `wasm-tests`.
+        run: cargo nextest run --workspace --exclude food-wasm --profile ci
       - name: Verify the published crate
         run: cargo package -p ingredient --locked
       - name: Run doctests
@@ -53,9 +58,7 @@ jobs:
       # and supply browser transport to the shared driver. Keep the complete
       # runtime-independent interface buildable for that downstream.
       - name: Test cookbook without native features
-        run: |
-          cargo check -p cookbook --no-default-features
-          cargo test -p cookbook --no-default-features --lib
+        run: cargo test -p cookbook --no-default-features --lib
   wasm-tests:
     name: wasm tests (headless)
     runs-on: ubuntu-latest
@@ -94,11 +97,11 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov,cargo-nextest
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Generate code coverage
         run: |
-          cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info \
+          cargo llvm-cov nextest --all-features --workspace --lcov --output-path lcov.info \
             --exclude food-cli --exclude food-app --exclude food-wasm
       - name: Upload to codecov.io
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
