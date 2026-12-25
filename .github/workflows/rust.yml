@@ -10,10 +10,6 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_WARNINGS: deny
   RUST_BACKTRACE: full
-  # Third-party deps stay at opt-level = 2 via [profile.dev.package."*"].
-  # Compiling workspace test crates at opt-level = 0 cuts test compile time
-  # roughly in half and lets dev/test targets share artifacts in wasm-pack.
-  CARGO_PROFILE_TEST_OPT_LEVEL: "0"
 
 # Cancel superseded runs on the same ref to avoid wasting CI minutes on stale
 # pushes. Never cancel main: cancel-in-progress is scoped off so a push to
@@ -37,6 +33,11 @@ jobs:
         run: cargo clippy --all-targets
   build:
     runs-on: ubuntu-latest
+    env:
+      # Third-party deps stay at opt-level = 2 via [profile.dev.package."*"].
+      # Compiling workspace test crates at opt-level = 0 cuts test compile time
+      # roughly in half without busting caches on non-test jobs.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -62,6 +63,9 @@ jobs:
   wasm-tests:
     name: wasm tests (headless)
     runs-on: ubuntu-latest
+    env:
+      # Lets wasm-pack test share dev and test workspace compilation.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -90,6 +94,8 @@ jobs:
   coverage:
     name: code coverage
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -97,11 +103,11 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
-          tool: cargo-llvm-cov,cargo-nextest
+          tool: cargo-llvm-cov
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Generate code coverage
         run: |
-          cargo llvm-cov nextest --all-features --workspace --lcov --output-path lcov.info \
+          cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info \
             --exclude food-cli --exclude food-app --exclude food-wasm
       - name: Upload to codecov.io
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
