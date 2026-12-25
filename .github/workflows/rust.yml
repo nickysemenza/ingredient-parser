@@ -124,22 +124,54 @@ jobs:
           # cargo-fuzz defaults to the musl target on Linux, where ASan is
           # incompatible with the static libc. Build/run against gnu instead.
           target: x86_64-unknown-linux-gnu
+          # Fuzz crates are standalone workspaces outside the root Cargo.toml,
+          # so cache their own target directories instead of the root workspace.
+          cache-workspaces: |
+            crates/ingredient/fuzz -> target
+            crates/recipe-scraper/fuzz -> target
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-fuzz
-      - name: Smoke-fuzz each ingredient-parser target (30s each)
+      - name: Build fuzz targets
+        run: |
+          (cd crates/ingredient && cargo +nightly fuzz build --target x86_64-unknown-linux-gnu)
+          (cd crates/recipe-scraper && cargo +nightly fuzz build --target x86_64-unknown-linux-gnu)
+      - name: Smoke-fuzz all targets in parallel (30s each)
         # Short run to catch crashes/panics on PRs; deep runs are manual/scheduled.
-        working-directory: crates/ingredient
+        # Each libFuzzer process is single-threaded, so all 4 targets run
+        # concurrently across the 4-vCPU runner instead of serially for 2 minutes.
         run: |
-          for target in from_str parse_amount rich_text; do
-            cargo +nightly fuzz run "$target" --target x86_64-unknown-linux-gnu -- -max_total_time=30 -rss_limit_mb=4096
+          log_dir=$(mktemp -d)
+          pids=() labels=()
+          start() {
+            local dir="$1" target="$2"
+            labels+=("$dir/$target")
+            (
+              cd "$dir"
+              cargo +nightly fuzz run "$target" --target x86_64-unknown-linux-gnu -- \
+                -max_total_time=30 -rss_limit_mb=3072
+            ) > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
+
+          start crates/ingredient from_str
+          start crates/ingredient parse_amount
+          start crates/ingredient rich_text
+          start crates/recipe-scraper scrape
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${labels[$i]} (exit $status)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${labels[$i]} failed with exit code $status"
+              failed=1
+            fi
           done
-      - name: Smoke-fuzz each recipe-scraper target (30s each)
-        working-directory: crates/recipe-scraper
-        run: |
-          for target in scrape; do
-            cargo +nightly fuzz run "$target" --target x86_64-unknown-linux-gnu -- -max_total_time=30 -rss_limit_mb=4096
-          done
+          exit "$failed"
   bench:
     name: benchmarks (smoke)
     runs-on: ubuntu-latest
