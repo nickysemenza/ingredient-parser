@@ -11,6 +11,9 @@ env:
   CARGO_BUILD_WARNINGS: deny
   RUST_BACKTRACE: full
 
+# Note: `actions-rust-lang/setup-rust-toolchain` runs `Swatinem/rust-cache`
+# automatically (`cache: true` by default), so jobs do not add a second step.
+
 # Cancel superseded runs on the same ref to avoid wasting CI minutes on stale
 # pushes. Never cancel main: cancel-in-progress is scoped off so a push to
 # main can't kill a deploy that's already mid-flight from an earlier push.
@@ -26,7 +29,6 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -36,7 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest
@@ -64,7 +65,6 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           target: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # jetli/wasm-pack-action targets Node 20, which the runner now forces
       # onto Node 24, where its "search the latest version" HTTPS call
       # intermittently dies with a self-signed-certificate error. This repo
@@ -95,7 +95,6 @@ jobs:
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-llvm-cov
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Generate code coverage
         run: |
           cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info \
@@ -195,7 +194,6 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           target: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: apps/workbench/package.json
@@ -365,7 +363,6 @@ jobs:
         with:
           components: clippy, rustfmt
           target: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: apps/workbench/package.json
