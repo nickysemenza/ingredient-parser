@@ -22,7 +22,34 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Skips jobs a pull request cannot affect (e.g. skipping the macOS desktop
+  # runner on ingredient-only PRs, or Rust jobs on frontend-only PRs). Pushes
+  # to main and unrecognized files fail open and run everything.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      lint: ${{ steps.detect.outputs.lint }}
+      build: ${{ steps.detect.outputs.build }}
+      wasm: ${{ steps.detect.outputs.wasm }}
+      coverage: ${{ steps.detect.outputs.coverage }}
+      fuzz: ${{ steps.detect.outputs.fuzz }}
+      bench: ${{ steps.detect.outputs.bench }}
+      ui: ${{ steps.detect.outputs.ui }}
+      desktop_macos: ${{ steps.detect.outputs.desktop_macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github/scripts
+      - name: Detect affected jobs
+        id: detect
+        run: |
+          node --test .github/scripts/ci-changes.test.mjs
+          node .github/scripts/ci-changes.mjs
   lint:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.lint != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,6 +61,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets
   build:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: ubuntu-latest
     env:
       # Third-party deps stay at opt-level = 2 via [profile.dev.package."*"].
@@ -63,6 +92,8 @@ jobs:
         run: cargo test -p cookbook --no-default-features --lib
   wasm-tests:
     name: wasm tests (headless)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.wasm != 'false' }}
     runs-on: ubuntu-latest
     env:
       # Lets wasm-pack test share dev and test workspace compilation.
@@ -93,6 +124,8 @@ jobs:
           --no-default-features --features wasm
   coverage:
     name: code coverage
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.coverage != 'false' }}
     runs-on: ubuntu-latest
     env:
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
@@ -119,6 +152,8 @@ jobs:
           version: v11.3.2
   fuzz:
     name: fuzz (smoke)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.fuzz != 'false' }}
     runs-on: ubuntu-latest
     env:
       # Nightly rustc can introduce new warnings in fuzz targets before stable.
@@ -182,6 +217,8 @@ jobs:
           exit "$failed"
   bench:
     name: benchmarks (smoke)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.bench != 'false' }}
     runs-on: ubuntu-latest
     env:
       # `[profile.bench]` inherits `[profile.release]` (`opt-level = "z"`,
@@ -197,6 +234,8 @@ jobs:
         run: cargo bench -p ingredient --features bench --benches -- --test
   ui:
     name: ui (web + desktop shell, E2E)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ui != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -318,12 +357,19 @@ jobs:
   # pr-<number>, updated on every push and deleted when the PR closes
   # (preview-cleanup.yml). Forks get no secrets, so they skip.
   preview:
-    needs: [build, ui]
+    needs: [changes, build, ui]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     name: Preview on Cloudflare Workers
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      ${{ always() && !cancelled() &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.ui == 'true' &&
+      needs.ui.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     environment:
       name: preview
       url: ${{ steps.preview.outputs.url }}
@@ -357,6 +403,8 @@ jobs:
           echo "Preview: $url" >> "$GITHUB_STEP_SUMMARY"
   desktop-macos:
     name: macOS desktop
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.desktop_macos != 'false' }}
     runs-on: macos-latest
     env:
       # Matches bundle.macOS.minimumSystemVersion in tauri.conf.json so
