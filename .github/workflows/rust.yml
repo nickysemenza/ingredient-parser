@@ -275,6 +275,14 @@ jobs:
   desktop-macos:
     name: macOS desktop
     runs-on: macos-latest
+    env:
+      # Matches bundle.macOS.minimumSystemVersion in tauri.conf.json so
+      # cargo test, clippy, and tauri build share cc/objc2/aws-lc-sys
+      # artifacts instead of invalidating and rebuilding them twice per run.
+      MACOSX_DEPLOYMENT_TARGET: "13.3"
+      # Keeps third-party deps at opt-level = 2 while letting cargo test and
+      # debug desktop builds share workspace crate compilation.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -296,4 +304,8 @@ jobs:
       - run: pnpm --dir apps/workbench install --frozen-lockfile
       - run: cargo test -p food-app
       - run: cargo clippy -p food-app --all-targets
-      - run: pnpm --dir apps/workbench desktop:build --debug
+      # The debug .app bundle is discarded after CI; skip release LTO and
+      # wasm-opt here (the production release WASM build runs in `ui`).
+      - run: >-
+          pnpm --dir apps/workbench desktop:build --debug
+          --config '{"build":{"beforeBuildCommand":"pnpm wasm --dev && tsc -b && vp build"}}'
