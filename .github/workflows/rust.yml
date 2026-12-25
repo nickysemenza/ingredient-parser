@@ -35,6 +35,11 @@ jobs:
         run: cargo clippy --all-targets
   build:
     runs-on: ubuntu-latest
+    env:
+      # Third-party deps stay at opt-level = 2 via [profile.dev.package."*"].
+      # Compiling workspace test crates at opt-level = 0 cuts test compile time
+      # roughly in half without busting caches on non-test jobs.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -45,7 +50,8 @@ jobs:
         env:
           # Run deeper property suites in CI while keeping local `cargo test` fast (default 256).
           PROPTEST_CASES: "1000"
-        run: cargo nextest run --workspace --profile ci
+        # `food-wasm` tests are `#![cfg(target_arch = "wasm32")]` and run in `wasm-tests`.
+        run: cargo nextest run --workspace --exclude food-wasm --profile ci
       - name: Verify the published crate
         run: cargo package -p ingredient --locked
       - name: Run doctests
@@ -54,12 +60,13 @@ jobs:
       # and supply browser transport to the shared driver. Keep the complete
       # runtime-independent interface buildable for that downstream.
       - name: Test cookbook without native features
-        run: |
-          cargo check -p cookbook --no-default-features
-          cargo test -p cookbook --no-default-features --lib
+        run: cargo test -p cookbook --no-default-features --lib
   wasm-tests:
     name: wasm tests (headless)
     runs-on: ubuntu-latest
+    env:
+      # Lets wasm-pack test share dev and test workspace compilation.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
@@ -87,6 +94,8 @@ jobs:
   coverage:
     name: code coverage
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
