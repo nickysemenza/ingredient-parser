@@ -168,19 +168,56 @@ jobs:
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: wasm-pack
+      - name: Install workbench dependencies
+        run: pnpm --dir apps/workbench install --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/workbench/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright browsers
+        id: playwright_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      # Overlap Playwright browser/system-dep installation with the Rust and WASM
+      # builds; the step before E2E waits for completion and checks its exit code.
+      - name: Start installing Playwright browsers and system deps
+        env:
+          CACHE_HIT: ${{ steps.playwright_cache.outputs.cache-hit }}
+        run: |
+          (
+            set +e
+            if [ "$CACHE_HIT" = "true" ]; then
+              pnpm --dir apps/workbench exec playwright install-deps chromium webkit
+            else
+              pnpm --dir apps/workbench exec playwright install --with-deps chromium webkit
+            fi
+            echo "$?" > "$RUNNER_TEMP/playwright-status"
+          ) > "$RUNNER_TEMP/playwright.log" 2>&1 < /dev/null &
       - name: Check the generated TypeScript contract
         run: cargo run -p food-app --example export_bindings -- --check
       # `tsc` (inside the build) typechecks the app against the freshly
       # generated wasm `.d.ts` and the ts-rs contract.
       - name: Build site
         working-directory: apps/workbench
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
+        run: pnpm build
       - run: pnpm --dir apps/workbench lint
       - run: pnpm --dir apps/workbench test
-      - run: pnpm --dir apps/workbench exec playwright install --with-deps chromium webkit
       - run: cargo run -p food-app --example create_run_fixture -- /tmp/food-app-qa
+      - name: Finish installing Playwright browsers and system deps
+        timeout-minutes: 5
+        run: |
+          for _ in $(seq 280); do test -s "$RUNNER_TEMP/playwright-status" && break; sleep 1; done
+          cat "$RUNNER_TEMP/playwright.log"
+          test -s "$RUNNER_TEMP/playwright-status" || { echo "::error::Playwright install did not finish in 280s"; exit 1; }
+          exit "$(cat "$RUNNER_TEMP/playwright-status")"
+      # Save only from pushes to main so PR caches cannot evict shared entries.
+      - name: Save Playwright browsers
+        if: github.event_name == 'push' && steps.playwright_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright_cache.outputs.cache-primary-key }}
       - name: E2E (web against WASM, desktop shell against the fixture)
         run: pnpm --dir apps/workbench test:e2e
       - name: Upload Playwright screenshots and failure traces
