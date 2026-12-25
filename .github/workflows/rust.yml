@@ -175,11 +175,18 @@ jobs:
   bench:
     name: benchmarks (smoke)
     runs-on: ubuntu-latest
+    env:
+      # `[profile.bench]` inherits `[profile.release]` (`opt-level = "z"`,
+      # full LTO, `codegen-units = 1`). This job only smoke-tests compilation
+      # and execution (`--test`), not timings.
+      CARGO_PROFILE_BENCH_OPT_LEVEL: "0"
+      CARGO_PROFILE_BENCH_LTO: "false"
+      CARGO_PROFILE_BENCH_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       - name: Run benchmarks once (criterion --test) so they keep compiling and executing
-        run: cargo bench -p ingredient --features bench -- --test
+        run: cargo bench -p ingredient --features bench --benches -- --test
   ui:
     name: ui (web + desktop shell, E2E)
     runs-on: ubuntu-latest
