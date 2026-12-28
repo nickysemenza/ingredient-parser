@@ -250,9 +250,6 @@ jobs:
           node-version: 26
           cache: pnpm
           cache-dependency-path: apps/workbench/pnpm-lock.yaml
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: wasm-pack
       - name: Install workbench dependencies
         run: pnpm --dir apps/workbench install --frozen-lockfile
       - name: Resolve Playwright version
@@ -428,9 +425,6 @@ jobs:
           node-version: 26
           cache: pnpm
           cache-dependency-path: apps/workbench/pnpm-lock.yaml
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: wasm-pack
       - run: pnpm --dir apps/workbench install --frozen-lockfile
       - run: cargo test -p food-app
       - run: cargo clippy -p food-app --all-targets
