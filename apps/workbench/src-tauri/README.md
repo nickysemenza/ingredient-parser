@@ -9,7 +9,7 @@ shell requires macOS 13.3 or newer; the command service tests remain portable.
 
 ## Development
 
-Install Rust, the Xcode command-line tools, Node.js, pnpm and `wasm-pack`.
+Install Rust, the Xcode command-line tools, Node.js and pnpm.
 Both desktop commands build the shared frontend. From the repository root, run
 
 ```sh
@@ -105,8 +105,8 @@ pnpm --dir apps/workbench lint
 pnpm --dir apps/workbench test
 pnpm --dir apps/workbench build
 cargo run -p food-app --example export_bindings -- --check
-cargo nextest run -p food-app -p food-core
-wasm-pack test --node apps/workbench/wasm
+cargo test -p food-app -p food-core
+pnpm --dir apps/workbench exec wasm-pack test --node wasm
 cargo clippy -p food-app --all-targets -- -D warnings
 ```
 

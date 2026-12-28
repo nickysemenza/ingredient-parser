@@ -89,7 +89,7 @@ Vite+ runs the dev server, build, linter and unit tests. They share
   against a recorded fixture (see [food-app](apps/workbench/src-tauri/README.md#end-to-end-tests)).
 - `cargo run -p food-app --example export_bindings`: regenerate the TypeScript contract.
 
-The WASM build needs the `wasm32-unknown-unknown` target and `wasm-pack`.
+The WASM build needs the `wasm32-unknown-unknown` target.
 
 The website is a Cloudflare Worker serving `apps/workbench/dist` as static assets
 ([`apps/workbench/wrangler.jsonc`](apps/workbench/wrangler.jsonc)). CI deploys it to

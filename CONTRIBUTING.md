@@ -66,11 +66,8 @@ to crates.io. Keep native HTTP fetching out of browser builds.
 ## Quick commands
 
 ```bash
-# Fast parallel test run (preferred)
-cargo nextest run
-
-# Doctests (nextest doesn't run these)
-cargo test -p ingredient --doc
+# Tests, including doctests (CI uses cargo-nextest)
+cargo test --workspace
 
 # Lint + format (CI denies warnings; the workspace denies unwrap/expect/panic)
 cargo clippy --all-targets
