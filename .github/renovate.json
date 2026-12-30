@@ -45,6 +45,17 @@
         "pinDigest",
         "lockFileMaintenance"
       ]
+    },
+    {
+      "description": "Bump Cargo.toml versions for exact-pinned wasm-bindgen crates so Renovate runs cargo update --workspace instead of per-crate --precise updates",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": [
+        "wasm-bindgen",
+        "wasm-bindgen-*",
+        "js-sys",
+        "web-sys"
+      ],
+      "rangeStrategy": "bump"
     }
   ]
 }
