@@ -26,7 +26,7 @@ wasm-bindgen.workspace = true
 console_error_panic_hook = "0.1.7"
 
 [dev-dependencies]
-wasm-bindgen-test = "0.3"
+wasm-bindgen-test = "0.3.81"
 cookbook-fixtures.workspace = true
 
 [lints]

@@ -50,7 +50,7 @@ cookbook-fixtures = { path = "support/cookbook-fixtures" }
 # `.d.ts` (`wasm` features).
 ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
 tsify-next = { version = "0.5", features = ["js"] }
-wasm-bindgen = "0.2.100"
+wasm-bindgen = "0.2.131"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
