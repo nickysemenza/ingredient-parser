@@ -81,8 +81,8 @@ rayon = { version = "1", optional = true } # hash and open a library's EPUBs in 
 
 # wasm
 wasm-bindgen = { workspace = true, optional = true }
-wasm-bindgen-futures = { version = "0.4", optional = true }
-js-sys = { version = "0.3", optional = true }
+wasm-bindgen-futures = { version = "0.4.81", optional = true }
+js-sys = { version = "0.3.108", optional = true }
 serde-wasm-bindgen = { version = "0.6", optional = true }
 tsify-next = { workspace = true, optional = true }
 
@@ -101,7 +101,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 tempfile = "3"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-wasm-bindgen-test = "0.3"
+wasm-bindgen-test = "0.3.81"
 
 [lints]
 workspace = true
