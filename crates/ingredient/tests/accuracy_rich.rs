@@ -10,7 +10,8 @@
 //! - **Committed rows** (no `xfail`): MUST match exactly. A mismatch fails this
 //!   test — the per-case regression guard.
 //! - **Known gaps** (`"xfail": "reason"`): a mismatch is tolerated and reported;
-//!   when the parser improves enough to pass, a `PROMOTE` hint prints.
+//!   when the parser improves enough to pass, a `PROMOTE` diagnostic prints and
+//!   this test fails so stale `xfail` markers are removed.
 //!
 //! Behavioral properties a chunk sequence can't express (e.g. a measure's
 //! `MeasureKind`/scalability) stay in `parsing.rs` rstests.
@@ -80,6 +81,11 @@ fn accuracy_rich_text() {
         eprintln!("REGRESSION: {input}\n    got/want: {diff}");
     }
 
+    assert!(
+        promotable.is_empty(),
+        "{} xfail rich-text row(s) already pass — see PROMOTE above (remove `xfail`)",
+        promotable.len()
+    );
     assert!(
         regressions.is_empty(),
         "{} non-xfail rich-text row(s) mismatch — see report above",

@@ -228,8 +228,17 @@ impl ParsedIngredient {
             .iter()
             .any(|p| p.kind == ModifierKind::Alternative)
     }
-    /// Lower this source-bearing IR into a typed v2 [`Ingredient`].
-    pub(crate) fn into_ingredient(self, units: &std::collections::HashSet<String>) -> Ingredient {
+    fn lower_branch(
+        &self,
+        units: &std::collections::HashSet<String>,
+        collapse_compound: bool,
+    ) -> (
+        Option<String>,
+        bool,
+        Option<PlusExtra>,
+        Vec<crate::canonical::IngredientItem>,
+        ItemsRelation,
+    ) {
         let modifier = super::refine::strip_wrapping_parens(self.modifier_string());
         let divided = detect_divided(&self.modifier, modifier.as_deref());
         let plus_extra = extract_plus_extra(&self.modifier, modifier.as_deref(), units);
@@ -244,43 +253,31 @@ impl ParsedIngredient {
             .filter(|t| !t.is_empty() && !is_non_prep_modifier(t))
             .collect();
 
-        let (mut items, mut items_relation) =
+        let (mut items, relation) =
             build_items_and_relation(&self.name, &prep_tokens, modifier.as_deref());
+        if collapse_compound && relation == ItemsRelation::Compound {
+            items = vec![build_single_item(
+                &self.name,
+                &prep_tokens,
+                modifier.as_deref(),
+            )];
+        }
+        (modifier, divided, plus_extra, items, relation)
+    }
 
-        if !self.alternatives.is_empty() {
-            if items_relation == ItemsRelation::Compound {
-                items = vec![build_single_item(
-                    &self.name,
-                    &prep_tokens,
-                    modifier.as_deref(),
-                )];
-            }
+    /// Lower this source-bearing IR into a typed v2 [`Ingredient`].
+    pub(crate) fn into_ingredient(self, units: &std::collections::HashSet<String>) -> Ingredient {
+        let has_alternatives = !self.alternatives.is_empty();
+        let (modifier, divided, plus_extra, mut items, mut items_relation) =
+            self.lower_branch(units, has_alternatives);
+
+        if has_alternatives {
             for alt in self.alternatives {
-                let alt_modifier = super::refine::strip_wrapping_parens(alt.modifier_string());
-                let alt_divided = detect_divided(&alt.modifier, alt_modifier.as_deref());
-                let alt_plus_extra =
-                    extract_plus_extra(&alt.modifier, alt_modifier.as_deref(), units);
-                let alt_prep_tokens: Vec<String> = alt
-                    .modifier
-                    .iter()
-                    .filter(|p| p.kind == ModifierKind::Prep)
-                    .map(|p| p.value.trim().to_string())
-                    .filter(|t| !t.is_empty() && !is_non_prep_modifier(t))
-                    .collect();
+                let (alt_modifier, alt_divided, alt_plus_extra, branch_items, _) =
+                    alt.lower_branch(units, true);
                 let alt_qty =
                     Quantity::from_equivalents(alt.equivalents, alt_divided, alt_plus_extra);
                 let alt_qty_opt = alt_qty.is_measured().then_some(alt_qty);
-                let (alt_items, alt_relation) =
-                    build_items_and_relation(&alt.name, &alt_prep_tokens, alt_modifier.as_deref());
-                let branch_items = if alt_relation == ItemsRelation::Compound {
-                    vec![build_single_item(
-                        &alt.name,
-                        &alt_prep_tokens,
-                        alt_modifier.as_deref(),
-                    )]
-                } else {
-                    alt_items
-                };
                 for mut item in branch_items {
                     item.quantity = alt_qty_opt.clone();
                     item.modifier = alt_modifier.clone();

@@ -8,17 +8,6 @@ pub fn num_without_zeroes(val: f64) -> String {
     s
 }
 
-/// Map a fractional part (0..1) to a Unicode vulgar fraction glyph, if it is one
-/// of the cooking fractions the parser accepts.
-///
-/// Delegates to [`crate::fraction::glyph_for`] so this is the *same* table the
-/// parser reads glyphs from. It used to be a second list of 15 under a comment
-/// claiming it mirrored the parser's 18 — so `⅐ ⅑ ⅒` parsed in and rendered as
-/// decimals.
-fn vulgar_fraction_glyph(frac: f64) -> Option<&'static str> {
-    crate::fraction::glyph_for(frac, 1e-6)
-}
-
 /// Format a measurement quantity, rendering a Unicode fraction when the value is
 /// a clean cooking fraction (e.g. `0.5` → "½", `1.25` → "1¼", `2.0/3.0` → "⅔").
 /// Falls back to a plain trimmed decimal otherwise (e.g. `1.23`). This makes
@@ -29,7 +18,7 @@ pub fn format_quantity(val: f64) -> String {
     let whole = abs.trunc();
     let frac = abs - whole;
 
-    if let Some(glyph) = vulgar_fraction_glyph(frac) {
+    if let Some(glyph) = crate::fraction::glyph_for(frac, 1e-6) {
         let sign = if negative { "-" } else { "" };
         let whole_part = if whole == 0.0 {
             String::new()
@@ -85,12 +74,6 @@ pub fn format_quantity_ascii(val: f64) -> String {
         .trim_end_matches('0')
         .trim_end_matches('.')
         .to_string()
-}
-
-/// Truncate a float to 3 decimal places (e.g., 1.23456 → 1.234)
-/// Used for unit conversion weights to avoid floating point precision issues
-pub fn truncate_3_decimals(f: f64) -> f64 {
-    f64::trunc(f * 1000.0) / 1000.0
 }
 
 /// Truncate a string to a maximum length, adding "..." if truncated.

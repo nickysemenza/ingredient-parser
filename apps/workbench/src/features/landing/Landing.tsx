@@ -13,7 +13,7 @@ import { RichText } from "../../components/recipe";
 import { Badge, Button, Spinner, Textarea } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { HERO_EXAMPLES, RECIPE_URL, RICH_TEXT, RICH_TEXT_NAMES } from "../../lib/examples";
-import { ingredientDisplayName } from "../../lib/ingredient";
+import { ingredientDisplayName, relationConjunction, relationLabel } from "../../lib/ingredient";
 import { useQuery } from "../../lib/query";
 
 const GITHUB = "https://github.com/nickysemenza/ingredient-parser";
@@ -84,20 +84,19 @@ function Nav() {
 /** Parse as you type, and show where every part of the line went. */
 function Hero() {
   const [input, setInput] = useState(HERO_EXAMPLES[0]);
-  const [ms, setMs] = useState<number | null>(null);
   const parsed = useQuery(
     input.trim()
       ? async () => {
           const start = performance.now();
           const [row] = await api.parseLines(input);
-          setMs(performance.now() - start);
-          return row;
+          return { row, ms: performance.now() - start };
         }
       : null,
     [input],
     60,
   );
-  const row: IngredientRow | undefined = parsed.value;
+  const row: IngredientRow | undefined = parsed.value?.row;
+  const ms = parsed.value?.ms ?? null;
   const inspection = useQuery(input.trim() ? () => api.inspect(input) : null, [input], 250);
   return (
     <header className="relative overflow-hidden">
@@ -169,21 +168,12 @@ function Hero() {
                       className="flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-3 text-[12.5px]"
                     >
                       <span className="mr-1 text-[11px] font-medium tracking-wide text-muted uppercase">
-                        {row.ingredient.items_relation === "alternate"
-                          ? "Alternates"
-                          : row.ingredient.items_relation === "compound"
-                            ? "Compound"
-                            : "Items"}
+                        {relationLabel(row.ingredient.items_relation)}
                       </span>
                       {row.ingredient.items.map((item, i) => {
                         const hasPerItemQty = row.itemAmounts.some((a) => a !== null);
                         const amounts = row.itemAmounts[i] ?? (i === 0 && hasPerItemQty ? row.amounts : null);
-                        const sep =
-                          row.ingredient.items_relation === "alternate"
-                            ? "or"
-                            : row.ingredient.items_relation === "compound"
-                              ? "and"
-                              : ",";
+                        const sep = relationConjunction(row.ingredient.items_relation) ?? ",";
                         return (
                           <span key={i} className="inline-flex items-center gap-1.5">
                             {i > 0 && (

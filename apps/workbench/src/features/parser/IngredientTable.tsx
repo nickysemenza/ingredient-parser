@@ -5,7 +5,7 @@ import { Amounts, ConfidenceBadge, SourceText } from "../../components/ingredien
 import { VirtualList } from "../../components/layout";
 import { Badge } from "../../components/ui";
 import { cn } from "../../lib/cn";
-import { ingredientDisplayName } from "../../lib/ingredient";
+import { ingredientDisplayName, relationConjunction } from "../../lib/ingredient";
 
 const COLUMNS = [
   { key: "line", label: "#", sort: (r: IngredientRow) => r.lineNumber },
@@ -88,11 +88,7 @@ export function IngredientTable({
                   className="h-4 px-1.5 text-[10px]"
                   title={`${row.ingredient.items.length} ${row.ingredient.items_relation === "alternate" ? "alternates" : row.ingredient.items_relation === "compound" ? "compound items" : "items"}`}
                 >
-                  {row.ingredient.items_relation === "alternate"
-                    ? "or"
-                    : row.ingredient.items_relation === "compound"
-                      ? "and"
-                      : `${row.ingredient.items.length}`}
+                  {relationConjunction(row.ingredient.items_relation) ?? `${row.ingredient.items.length}`}
                 </Badge>
               )}
             </span>

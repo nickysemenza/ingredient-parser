@@ -44,7 +44,7 @@ export type Recognizer = { name: string,
  * Output preview when the recognizer matched.
  */
 output: string | null, };
-export type Grammar = { "outcome": "parsed", name: string, } | { "outcome": "fell_back" } | { "outcome": "skipped" } | { "outcome": "missing" };
+export type Grammar = { "outcome": "parsed", name: string, } | { "outcome": "fell_back" } | { "outcome": "missing" };
 export type TraceNode = { name: string, input: string, outcome: TraceStatus, detail: string, children: Array<TraceNode>, };
 export type TraceStatus = "success" | "failure" | "incomplete";
 export type RichChunk = { "kind": "text", text: string, } | { "kind": "ingredient", text: string, } | { "kind": "measure", text: string, amounts: Array<Measure>, };
@@ -299,76 +299,6 @@ method: string, reasons: Array<string>, quantity_lines: number, ingredient_runs:
 solid_runs: number, nav_recipe_titles: number, };
 export type Classification = "cookbook" | "not_cookbook" | "ambiguous";
 export type BookLayout = "reflowable" | "fixed_layout";
-export type PageImage = {
-/**
- * 0-based spine index (or 1-based page number for page-stream inputs).
- */
-page_index: number,
-/**
- * Spine document path or page label.
- */
-doc_path: string,
-/**
- * Images found on this page.
- */
-images: Array<ImageRef>, };
-export type PageImageRef = {
-/**
- * Host-supplied image identifier or asset path (e.g. `"page-12-img-0.jpg"`).
- */
-path: string,
-/**
- * MIME type, e.g. `"image/jpeg"` or `"image/png"`.
- */
-mime: string, alt?: string | null, caption?: string | null, };
-export type PageInput = {
-/**
- * 1-based page number (as printed or PDF page index).
- */
-page_number: number,
-/**
- * Extracted text for this page, newline-separated.
- */
-text: string,
-/**
- * Optional headings detected on this page (e.g. from larger font sizes).
- */
-headings: Array<string>,
-/**
- * Optional images extracted from this page.
- */
-images: Array<PageImageRef>, };
-export type BookMetadataInput = {
-/**
- * Caller's label (file name or display title).
- */
-label: string, title: string, authors: Array<string>, identifiers: Array<string>, subjects: Array<string>,
-/**
- * Optional precomputed SHA-256 hex digest of the source file. Computed
- * deterministically from the pages when omitted.
- */
-sha256?: string | null,
-/**
- * Optional cover image reference.
- */
-cover?: PageImageRef | null,
-/**
- * Reflowable vs fixed-layout hint (defaults to `Reflowable`).
- */
-layout: BookLayout, };
-export type SectionClass = "single_recipe" | "multi_recipe" | "essay_or_technique" | "toc_or_index" | "front_or_back_matter";
-export type SectionSummary = { doc_index: number, doc_path: string, first_line: number, line_count: number, char_count: number, quantity_lines: number, has_yield: boolean, headings: Array<string>,
-/**
- * Representative preview text (capped at 1,200 characters) combining opening
- * text, recipe signals (yield/ingredients), and headings for classification.
- */
-preview: string, };
-export type ImageClass = "finished_dish" | "process_step" | "decorative_or_logo";
-export type ImageSummary = { path: string, mime: string, alt: string | null, caption: string | null, item_title: string, };
-export type QaVerdict = "pass" | "escalate";
-export type ChunkQaSummary = { chunk_id: string, chunk_index: number, lines: number, chars: number, recipes: number, items: number, ingredient_lines: number, step_lines: number, ignored_quantity_lines: number, flags: Array<string>, titles: Array<string>, };
-export type DecisionRequest = { "kind": "triage_section" } & SectionSummary | { "kind": "triage_image" } & ImageSummary | { "kind": "qa_chunk" } & ChunkQaSummary;
-export type DecisionResponse = { "kind": "section", class: SectionClass, } | { "kind": "image", class: ImageClass, } | { "kind": "qa", verdict: QaVerdict, };
 export type BookOutline = { source: BookSource, cover: ImageRef | null,
 /**
  * Depth-1 table-of-contents labels.

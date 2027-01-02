@@ -21,30 +21,6 @@ fn find_top_level_from_or_of(lower: &str) -> Option<(usize, usize)> {
     None
 }
 
-fn strip_approx_prefix(input: &str) -> &str {
-    let lower = input.to_ascii_lowercase();
-    for prefix in [
-        "approximately ",
-        "approx. ",
-        "approx ",
-        "about ",
-        "roughly ",
-    ] {
-        if lower.starts_with(prefix) {
-            return input[prefix.len()..].trim_start();
-        }
-    }
-    input
-}
-
-fn starts_numeric(input: &str) -> bool {
-    input
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
-        || crate::parser::text_number(input).is_ok()
-}
-
 fn singular_preserving_case(word: &str) -> String {
     let s = unit::singular(word);
     if word.chars().next().is_some_and(char::is_uppercase) {
@@ -87,7 +63,9 @@ impl IngredientParser {
             return;
         }
 
-        let name_lower = parsed.name.to_lowercase();
+        let Some(name_lower) = crate::parser::byte_aligned_lowercase(&parsed.name) else {
+            return;
+        };
         for (food, units) in crate::parser::vocab::POSTFIX_PRODUCE_UNITS {
             for unit_word in *units {
                 let suffix = format!("{food} {unit_word}");
@@ -223,8 +201,11 @@ impl IngredientParser {
             return;
         };
 
-        let name = parsed.name.trim();
-        let name_lower = name.to_lowercase();
+        let leading_ws = parsed.name.len() - parsed.name.trim_start().len();
+        let name = parsed.name[leading_ws..].trim_end();
+        let Some(name_lower) = crate::parser::byte_aligned_lowercase(name) else {
+            return;
+        };
         let mut matched: Option<&str> = None;
         for w in crate::parser::vocab::SIZE_UNIT_WORDS {
             if let Some(rest) = name_lower.strip_prefix(*w)
@@ -258,7 +239,7 @@ impl IngredientParser {
             .measure
             .relabel_unit(unit_str);
         parsed.equivalents[idx].terms[0].measure = relabeled;
-        let origins = parsed.remove_name(0..size.len());
+        let origins = parsed.remove_name(leading_ws..leading_ws + size.len());
         parsed.measure_spans.extend(origins);
     }
 
@@ -291,8 +272,8 @@ impl IngredientParser {
         }
 
         let after = parsed.name[pivot_start + pivot_len..].trim_start();
-        let after_approx = strip_approx_prefix(after);
-        if !starts_numeric(after_approx) {
+        let after_approx = crate::parser::strip_approx_prefix(after);
+        if !crate::parser::starts_quantity(after_approx) {
             return;
         }
 
@@ -336,5 +317,43 @@ impl IngredientParser {
                 .name_map
                 .splice(0..0, std::iter::repeat_n(None, prefix.len()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn postfix_produce_unit_skips_non_byte_aligned_lowercase() {
+        let parser = IngredientParser::new();
+        // U+212A (Kelvin sign, 3 UTF-8 bytes) lowercases to 'k' (1 byte).
+        let input = "1 celery stal\u{212A}";
+        let mut parsed = ParsedIngredient {
+            name: "celery stal\u{212A}".to_string(),
+            equivalents: vec![AmountExpr::single(Measure::new("whole", 1.0))],
+            source: input.to_string(),
+            ..Default::default()
+        };
+        parser.extract_postfix_produce_unit(&mut parsed);
+        assert_eq!(parsed.name, "celery stal\u{212A}");
+        assert!(parsed.modifier.is_empty());
+    }
+
+    #[test]
+    fn size_unit_from_name_respects_leading_whitespace() {
+        let parser = IngredientParser::new();
+        let mut parsed = ParsedIngredient {
+            name: "  medium carrots".to_string(),
+            name_map: (0.."  medium carrots".len()).map(Some).collect(),
+            equivalents: vec![AmountExpr::single(Measure::new("whole", 3.0))],
+            ..Default::default()
+        };
+        parser.extract_size_unit_from_name(&mut parsed);
+        assert_eq!(parsed.name, "carrots");
+        assert_eq!(
+            parsed.equivalents[0].terms[0].measure.unit_as_string(),
+            "medium"
+        );
     }
 }

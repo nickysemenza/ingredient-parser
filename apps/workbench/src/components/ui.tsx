@@ -170,7 +170,7 @@ export function Spinner({ className }: { className?: string }) {
   return <LoaderCircle aria-hidden className={cn("size-4 animate-spin text-muted", className)} />;
 }
 
-/** Underlined tabs. `items` are the values; `labels` optionally rename them. */
+/** Underlined tabs. `items` are the values; `render` optionally customizes each tab label. */
 export function Tabs<T extends string>({
   value,
   items,
@@ -344,31 +344,6 @@ export function Facts({ items, className }: { items: ([string, ReactNode] | null
           </div>
         ))}
     </dl>
-  );
-}
-
-/** A titled region inside a pane. */
-export function Section({
-  title,
-  aside,
-  children,
-  className,
-  label,
-}: {
-  title: ReactNode;
-  aside?: ReactNode;
-  children: ReactNode;
-  className?: string;
-  label?: string;
-}) {
-  return (
-    <section aria-label={label ?? (typeof title === "string" ? title : undefined)} className={cn("rounded-panel border border-line bg-evidence", className)}>
-      <header className="flex min-h-10 items-center justify-between gap-3 border-b border-line px-4 py-2">
-        <h3 className="text-[12.5px] font-semibold text-fg">{title}</h3>
-        {aside && <div className="flex items-center gap-2">{aside}</div>}
-      </header>
-      <div className="p-4">{children}</div>
-    </section>
   );
 }
 

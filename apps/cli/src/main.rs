@@ -19,7 +19,7 @@ const DEFAULT_CORPUS_PATH: &str = concat!(
 struct Cli {
     #[command(subcommand)]
     command: Commands,
-    /// Output representation; jsonl is supported by ingredient batch and cookbook stats.
+    /// Output representation; jsonl is supported only by ingredient batch.
     #[arg(long, global = true, value_enum, default_value = "human")]
     format: OutputFormat,
 }
@@ -42,8 +42,7 @@ enum Commands {
     #[command(subcommand)]
     Recipe(RecipeCommand),
     #[command(subcommand)]
-    /// EPUB cookbook extraction (also available as `epub` for scripts).
-    #[command(alias = "epub")]
+    /// EPUB cookbook extraction.
     Cookbook(cookbook::Command),
     #[command(subcommand)]
     Corpus(CorpusCommand),
@@ -151,8 +150,8 @@ enum CorpusCommand {
         /// Corpus file to lint (defaults to the repo's corpus.jsonl)
         #[arg(long, default_value = DEFAULT_CORPUS_PATH)]
         corpus: String,
-        /// Print rows-per-pass coverage tables (normalize/recognize/refine) and a
-        /// zero-coverage "possible dead pass" section. Without this flag, `lint`
+        /// Print rows-per-pass coverage tables (normalize/recognize/segment/refine)
+        /// and a zero-coverage "possible dead pass" section. Without this flag, `lint`
         /// only validates that rows parse as JSON and prints the row count.
         #[arg(long)]
         report_stages: bool,
@@ -366,7 +365,7 @@ async fn main() {
 
                 // Compact stage report — the routing view. The miette header
                 // labels which text became each final field (amount/name/modifier)
-                // and carets any digit that produced no amount; the stage view
+                // and warns when a digit produced no amount; the stage view
                 // below shows which pipeline stage shaped the line.
                 if *explain
                     && let (Some(decomposition), Some(stages)) =
@@ -476,13 +475,10 @@ async fn main() {
             print_result(ingredient_corpus::sampling::verify(library, corpus), format);
         }
         Commands::Corpus(CorpusCommand::Evaluate { directory, split }) => {
-            match ingredient_corpus::cookbooks::evaluate(directory, Some(split)) {
-                Ok(value) => print_value(&value, format),
-                Err(error) => {
-                    eprintln!("{error}");
-                    std::process::exit(1);
-                }
-            }
+            print_result(
+                ingredient_corpus::cookbooks::evaluate(directory, Some(split)),
+                format,
+            );
         }
         Commands::Corpus(CorpusCommand::Lint {
             corpus,
@@ -516,13 +512,7 @@ async fn main() {
             }
         }
         Commands::Corpus(CorpusCommand::Table { corpus, out }) => {
-            let contents = match std::fs::read_to_string(corpus) {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("failed to read {corpus}: {e}");
-                    std::process::exit(1);
-                }
-            };
+            let contents = read_or_exit(corpus);
             let (html, rows) = corpus_table::render_html(&ingredient_corpus::parse(&contents));
             match out.as_deref() {
                 Some("-") => print!("{html}"),

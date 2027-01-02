@@ -124,7 +124,7 @@ async fn delete_run(path: String) -> Result<(), String> {
     blocking(move || service::delete_run(path)).await
 }
 
-/// One extraction at a time; the token cancels it.
+/// One cookbook job at a time; the token cancels it.
 #[derive(Default)]
 struct ExtractionState(std::sync::Mutex<Option<CancelToken>>);
 
@@ -133,7 +133,7 @@ fn cancel_extraction(state: State<'_, ExtractionState>) -> Result<(), String> {
     if let Some(cancel) = state
         .0
         .lock()
-        .map_err(|_| "Extraction state unavailable")?
+        .map_err(|_| "Job state unavailable")?
         .as_ref()
     {
         cancel.cancel();
@@ -141,22 +141,21 @@ fn cancel_extraction(state: State<'_, ExtractionState>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-async fn extract_book(
-    path: String,
-    options: Option<cookbook::harness::BackendOptions>,
-    on_progress: Channel<cookbook::Progress>,
-    state: State<'_, ExtractionState>,
-) -> Result<service::RunSummary, String> {
+async fn run_job<T, F, Fut>(state: &ExtractionState, work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(CancelToken) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
     let cancel = CancelToken::new();
     {
-        let mut active = state.0.lock().map_err(|_| "Extraction state unavailable")?;
+        let mut active = state.0.lock().map_err(|_| "Job state unavailable")?;
         if active.is_some() {
-            return Err("An extraction is already running".into());
+            return Err("A cookbook job is already running".into());
         }
         *active = Some(cancel.clone());
     }
-    let _reset = std::mem::DropGuard::new(state.inner(), |state| {
+    let _reset = std::mem::DropGuard::new(state, |state| {
         if let Ok(mut active) = state.0.lock() {
             *active = None;
         }
@@ -168,19 +167,27 @@ async fn extract_book(
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(|error| format!("Could not start the extraction runtime: {error}"))?;
-        runtime.block_on(service::extract_book(
-            path,
-            options.unwrap_or_default(),
-            cancel,
-            move |progress| {
-                let _ = on_progress.send(progress);
-            },
-        ))
+            .map_err(|error| format!("Could not start the job runtime: {error}"))?;
+        runtime.block_on(work(cancel))
     })
     .await
-    .map_err(|error| format!("The extraction stopped unexpectedly: {error}"))
+    .map_err(|error| format!("The job stopped unexpectedly: {error}"))
     .flatten()
+}
+
+#[tauri::command]
+async fn extract_book(
+    path: String,
+    options: Option<cookbook::harness::BackendOptions>,
+    on_progress: Channel<cookbook::Progress>,
+    state: State<'_, ExtractionState>,
+) -> Result<service::RunSummary, String> {
+    run_job(state.inner(), move |cancel| {
+        service::extract_book(path, options.unwrap_or_default(), cancel, move |progress| {
+            let _ = on_progress.send(progress);
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -198,36 +205,12 @@ async fn catalog_books(
     on_progress: Channel<cookbook::catalog::CatalogProgress>,
     state: State<'_, ExtractionState>,
 ) -> Result<Vec<cookbook::catalog::Catalog>, String> {
-    let cancel = CancelToken::new();
-    {
-        let mut active = state.0.lock().map_err(|_| "Job state unavailable")?;
-        if active.is_some() {
-            return Err("A cookbook job is already running".into());
-        }
-        *active = Some(cancel.clone());
-    }
-    let _reset = std::mem::DropGuard::new(state.inner(), |state| {
-        if let Ok(mut active) = state.0.lock() {
-            *active = None;
-        }
-    });
-    tauri::async_runtime::spawn_blocking(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        runtime.block_on(service::catalog_books(
-            paths,
-            options,
-            cancel,
-            move |progress| {
-                let _ = on_progress.send(progress);
-            },
-        ))
+    run_job(state.inner(), move |cancel| {
+        service::catalog_books(paths, options, cancel, move |progress| {
+            let _ = on_progress.send(progress);
+        })
     })
     .await
-    .map_err(|e| e.to_string())
-    .flatten()
 }
 
 pub fn run() -> tauri::Result<()> {

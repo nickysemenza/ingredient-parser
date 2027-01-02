@@ -158,21 +158,9 @@ pub fn build_http(
                 }
                 Provider::Anthropic | Provider::OpenAi => model.id.to_string(),
             };
-            // OpenAI reasoning models and the gpt-5 family reject `max_tokens`.
-            let lower = model.id.to_ascii_lowercase();
-            let token_param = if matches!(model.provider, Provider::OpenAi)
-                && (lower.starts_with("o1")
-                    || lower.starts_with("o3")
-                    || lower.starts_with("o4")
-                    || lower.starts_with("gpt-5"))
-            {
-                "max_completion_tokens"
-            } else {
-                "max_tokens"
-            };
             let mut body = json!({
                 "model": wire_model,
-                token_param: max_tokens,
+                "max_tokens": max_tokens,
                 "messages": [
                     {"role": "system", "content": request.system},
                     {"role": "user", "content": request.user},
@@ -257,7 +245,9 @@ impl CallFailure {
                 retry_after_secs,
                 ..
             } if *status == 429 || (500..600).contains(status) => match retry_after_secs {
-                Some(secs) => (secs * 1000 <= MAX_TRANSIENT_WAIT_MS).then_some(secs * 1000),
+                Some(secs) => secs
+                    .checked_mul(1000)
+                    .filter(|&ms| ms <= MAX_TRANSIENT_WAIT_MS),
                 None if self.is_wholesale_rate_limit() => {
                     Some((WHOLESALE_BACKOFF_MS << retry.min(5)).min(MAX_TRANSIENT_WAIT_MS))
                 }
@@ -748,6 +738,18 @@ mod tests {
                 .transient_delay_ms(0),
             None,
             "too long to wait"
+        );
+        let overflow = HttpResponse {
+            status: 429,
+            headers: vec![("retry-after".into(), u64::MAX.to_string())],
+            body: String::new(),
+        };
+        assert_eq!(
+            parse_response(Route::CompatChat, &overflow)
+                .unwrap_err()
+                .transient_delay_ms(0),
+            None,
+            "huge Retry-After must not overflow"
         );
         let garbage = HttpResponse {
             status: 200,

@@ -4,7 +4,7 @@ fn is_homemade_word(word: &str) -> bool {
     matches!(word, "homemade" | "home-made" | "home made")
 }
 
-fn match_provenance_prefix(lower: &str, allow_canned: bool) -> Option<(&'static str, usize)> {
+fn match_provenance_prefix(lower: &str) -> Option<(&'static str, usize)> {
     for &adj in crate::parser::vocab::PROVENANCE_ADJECTIVES {
         if let Some(rest) = lower.strip_prefix(adj)
             && rest.starts_with(char::is_whitespace)
@@ -12,8 +12,7 @@ fn match_provenance_prefix(lower: &str, allow_canned: bool) -> Option<(&'static 
             return Some((adj, adj.len()));
         }
     }
-    if allow_canned
-        && let Some(rest) = lower.strip_prefix("canned")
+    if let Some(rest) = lower.strip_prefix("canned")
         && rest.starts_with(char::is_whitespace)
     {
         return Some(("canned", "canned".len()));
@@ -26,7 +25,7 @@ fn match_provenance_prefix(lower: &str, allow_canned: bool) -> Option<(&'static 
 /// dough"`. Returns the byte offset in `trimmed` where the head noun begins.
 fn match_provenance_alternative(trimmed: &str) -> Option<usize> {
     let lower = crate::parser::byte_aligned_lowercase(trimmed)?;
-    let (left, left_len) = match_provenance_prefix(&lower, true)?;
+    let (left, left_len) = match_provenance_prefix(&lower)?;
     let after_left = &lower[left_len..];
     let ws1 = after_left.len() - after_left.trim_start().len();
     let at_or = &after_left[ws1..];
@@ -36,7 +35,7 @@ fn match_provenance_alternative(trimmed: &str) -> Option<usize> {
     }
     let ws2 = after_or.len() - after_or.trim_start().len();
     let at_right = &after_or[ws2..];
-    let (right, right_len) = match_provenance_prefix(at_right, true)?;
+    let (right, right_len) = match_provenance_prefix(at_right)?;
 
     // Only allow `"canned"` as a provenance modifier when paired directly with
     // `"homemade"` (so `"canned or fresh tomatoes"` stays a form contrast).

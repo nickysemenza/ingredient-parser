@@ -5,6 +5,21 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 /** Asks the Cookbooks workspace to show its open dialog (File › Open…). */
 export const OPEN_BOOK = "open-book";
 
+let pendingOpenBook = false;
+
+/** Ask the Cookbooks workspace to open a book; queued if it has not mounted yet. */
+export function requestOpenBook() {
+  pendingOpenBook = true;
+  window.dispatchEvent(new Event(OPEN_BOOK));
+}
+
+/** Consume a queued open-book request once the Cookbooks workspace mounts. */
+export function consumeOpenBook(): boolean {
+  if (!pendingOpenBook) return false;
+  pendingOpenBook = false;
+  return true;
+}
+
 export interface Command {
   id: string;
   title: string;

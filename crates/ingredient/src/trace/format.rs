@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::stages::{GrammarOutcome, StageReport};
+use super::stages::{GrammarOutcome, StageReport, StageRewrite};
 use super::{TraceNode, TraceOutcome};
 
 /// Format a trace node as a tree string for display
@@ -13,10 +13,8 @@ pub(super) fn format_tree(node: &TraceNode, colored: bool) -> String {
 }
 
 fn format_node(node: &TraceNode, output: &mut String, prefix: &str, is_last: bool, colored: bool) {
-    // Determine the connector
     let connector = if is_last { "└─ " } else { "├─ " };
 
-    // Format the outcome symbol
     let outcome_symbol = match &node.outcome {
         TraceOutcome::Success { output_preview, .. } => {
             if colored {
@@ -35,7 +33,6 @@ fn format_node(node: &TraceNode, output: &mut String, prefix: &str, is_last: boo
         TraceOutcome::Incomplete => "...".to_string(),
     };
 
-    // Write this node
     if colored {
         output.push_str(&format!(
             "{}{}\x1b[1m{}\x1b[0m \"{}\" {}\n",
@@ -48,7 +45,6 @@ fn format_node(node: &TraceNode, output: &mut String, prefix: &str, is_last: boo
         ));
     }
 
-    // Format children
     let child_prefix = if is_last {
         format!("{prefix}   ")
     } else {
@@ -72,8 +68,8 @@ fn format_node(node: &TraceNode, output: &mut String, prefix: &str, is_last: boo
 // see at a glance *which stage* mishandled a line (and therefore where a fix
 // belongs). See the routing guide in `parser/mod.rs`.
 //
-// The bucketing itself lives in `stages.rs` (`StageReport`); this is just the
-// text renderer.
+// `stages.rs` records the `StageReport` directly during parsing; this module
+// only renders it as text.
 // ---------------------------------------------------------------------------
 
 fn stage_label(label: &str, colored: bool) -> String {
@@ -93,26 +89,60 @@ fn fail_mark(colored: bool) -> &'static str {
     if colored { "\x1b[31m✗\x1b[0m" } else { "✗" }
 }
 
-/// Render a stage report as a compact, stage-level text view for `--explain`.
-pub(super) fn format_stages(report: &StageReport, colored: bool) -> String {
-    let mut out = String::new();
-    let mut line = |label: &str, body: &str| {
-        let _ = writeln!(out, "{}{body}", stage_label(label, colored));
-    };
-
-    line("input:", &format!("\"{}\"", report.input));
-
-    if report.normalize.is_empty() {
-        line("normalize:", "(no rewrites fired)");
-    } else {
-        for (idx, n) in report.normalize.iter().enumerate() {
-            let label = if idx == 0 { "normalize:" } else { "" };
-            line(
-                label,
-                &format!("{}  \"{}\" → \"{}\"", n.name, n.before, n.after),
+fn write_stage_rewrites(
+    out: &mut String,
+    colored: bool,
+    label: &str,
+    items: &[StageRewrite],
+    empty: Option<&str>,
+    quote_after: bool,
+) {
+    if items.is_empty() {
+        if let Some(msg) = empty {
+            let _ = writeln!(out, "{}{msg}", stage_label(label, colored));
+        }
+        return;
+    }
+    for (idx, n) in items.iter().enumerate() {
+        let row_label = if idx == 0 { label } else { "" };
+        if quote_after {
+            let _ = writeln!(
+                out,
+                "{}{}  \"{}\" → \"{}\"",
+                stage_label(row_label, colored),
+                n.name,
+                n.before,
+                n.after
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "{}{}  \"{}\" → {}",
+                stage_label(row_label, colored),
+                n.name,
+                n.before,
+                n.after
             );
         }
     }
+}
+
+/// Render a stage report as a compact, stage-level text view for `--explain`.
+pub(super) fn format_stages(report: &StageReport, colored: bool) -> String {
+    let mut out = String::new();
+    let write_line = |out: &mut String, label: &str, body: &str| {
+        let _ = writeln!(out, "{}{body}", stage_label(label, colored));
+    };
+
+    write_line(&mut out, "input:", &format!("\"{}\"", report.input));
+    write_stage_rewrites(
+        &mut out,
+        colored,
+        "normalize:",
+        &report.normalize,
+        Some("(no rewrites fired)"),
+        true,
+    );
 
     if let Some(grammar) = &report.grammar {
         if !report.recognizers.is_empty() {
@@ -129,42 +159,35 @@ pub(super) fn format_stages(report: &StageReport, colored: bool) -> String {
             } else {
                 "  → core parse"
             };
-            line("recognize:", &format!("{}{suffix}", parts.join("  ")));
+            write_line(
+                &mut out,
+                "recognize:",
+                &format!("{}{suffix}", parts.join("  ")),
+            );
         }
         let grammar_body = match grammar {
             GrammarOutcome::Parsed(p) => format!("name=\"{p}\""),
             GrammarOutcome::FellBack => "(no parse — fell back)".to_string(),
-            GrammarOutcome::Skipped => "(skipped — recognizer produced the result)".to_string(),
         };
-        line("grammar:", &grammar_body);
+        write_line(&mut out, "grammar:", &grammar_body);
     }
 
     // Segment clause classifications; absent when the grammar fell back.
-    for (idx, n) in report.segment.iter().enumerate() {
-        let label = if idx == 0 { "segment:" } else { "" };
-        line(
-            label,
-            &format!("{}  \"{}\" → {}", n.name, n.before, n.after),
-        );
-    }
-
-    if report.refine.is_empty() {
-        line("refine:", "(no passes changed it)");
-    } else {
-        for (idx, n) in report.refine.iter().enumerate() {
-            let label = if idx == 0 { "refine:" } else { "" };
-            line(
-                label,
-                &format!("{}  \"{}\" → {}", n.name, n.before, n.after),
-            );
-        }
-    }
+    write_stage_rewrites(&mut out, colored, "segment:", &report.segment, None, false);
+    write_stage_rewrites(
+        &mut out,
+        colored,
+        "refine:",
+        &report.refine,
+        Some("(no passes changed it)"),
+        false,
+    );
 
     let result_preview = report
         .result_preview
         .as_deref()
         .unwrap_or("(name-only fallback)");
-    line("result:", &format!("name=\"{result_preview}\""));
+    write_line(&mut out, "result:", &format!("name=\"{result_preview}\""));
 
     out
 }

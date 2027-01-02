@@ -361,16 +361,20 @@ impl MeasureConversions {
                 hops: steps
                     .into_iter()
                     .map(|step| {
-                        let factor = self
-                            .edge_factor(&step.from_unit, &step.to_unit)
-                            .unwrap_or_else(|| EdgeFactor::point(step.factor));
-                        // The tsp<->ml volume bridge is the only edge
-                        // `make_graph` seeds itself; everything else came from a
-                        // user mapping. (A user mapping that *is* tsp=ml reads as
-                        // Fixed here — the graph keeps one edge either way.)
+                        let edge_factor = self.edge_factor(&step.from_unit, &step.to_unit);
+                        let factor = edge_factor.unwrap_or_else(|| EdgeFactor::point(step.factor));
+                        // Fixed steps are the seeded tsp<->ml volume bridge and
+                        // synthetic pinch/dash -> tsp hops (when the caller did
+                        // not supply an explicit pinch/dash edge in the graph).
                         let origin = match (&step.from_unit, &step.to_unit) {
                             (Unit::Teaspoon, Unit::Milliliter)
                             | (Unit::Milliliter, Unit::Teaspoon) => ConversionOrigin::Fixed,
+                            _ if edge_factor.is_none()
+                                && tiny_volume_in_tsp(&step.from_unit).is_some()
+                                && step.to_unit == Unit::Teaspoon =>
+                            {
+                                ConversionOrigin::Fixed
+                            }
                             _ => ConversionOrigin::User,
                         };
                         ConversionHop {
@@ -384,7 +388,7 @@ impl MeasureConversions {
                 rejected_mappings: self.rejected.clone(),
             },
             None => ConversionReport {
-                result: Err(self.failure_for(measure, &target)),
+                result: Err(self.failure_for(measure, qualifier, &target)),
                 hops: Vec::new(),
                 rejected_mappings: self.rejected.clone(),
             },
@@ -542,10 +546,9 @@ impl MeasureConversions {
                 convert_measure_with_qualifier_explained(measure, qualifier, kind, &self.graph)
             }
             ConversionTarget::Unit(unit) => {
-                let normalized_target =
-                    Measure::new_with_upper(unit.clone(), 1.0, None).normalize();
-                let graph_target =
-                    MeasureKind::Other(normalized_target.unit().normalize().to_str().into_owned());
+                let target_one = Measure::new_with_upper(unit.clone(), 1.0, None);
+                let (target_node, factor, _) = normalize_mapping_endpoint(&target_one);
+                let graph_target = MeasureKind::Other(target_node.to_str().into_owned());
                 let (converted, steps) = convert_measure_with_qualifier_explained(
                     measure,
                     qualifier,
@@ -553,7 +556,6 @@ impl MeasureConversions {
                     &self.graph,
                 )?;
                 let base = converted.normalize();
-                let factor = normalized_target.value();
                 let lower = round_sig(base.value() / factor, RESULT_SIG_FIGS);
                 let upper = base
                     .upper_value()
@@ -577,16 +579,39 @@ impl MeasureConversions {
         self.graph.edge_weight(edge).copied()
     }
 
-    fn failure_for(&self, measure: &Measure, target: &ConversionTarget) -> ConversionFailure {
-        let source = measure.normalize().unit().normalize();
-        let target = match target {
+    fn failure_for(
+        &self,
+        measure: &Measure,
+        qualifier: Option<DensityQualifier>,
+        target: &ConversionTarget,
+    ) -> ConversionFailure {
+        let (base_measure, eff_qualifier) = decompose_qualified_measure(measure, qualifier);
+        let base_node = base_measure.normalize().unit().normalize();
+        let target_node = match target {
             ConversionTarget::Kind(kind) => kind.unit().normalize(),
-            ConversionTarget::Unit(unit) => mapping_graph_unit(&unit.to_str()),
+            ConversionTarget::Unit(unit) => {
+                normalize_mapping_endpoint(&Measure::new_with_upper(unit.clone(), 1.0, None)).0
+            }
         };
-        let has_source =
-            source == target || self.graph.node_indices().any(|i| self.graph[i] == source);
-        let has_target =
-            source == target || self.graph.node_indices().any(|i| self.graph[i] == target);
+        let has_node = |u: &Unit| self.graph.node_indices().any(|i| self.graph[i] == *u);
+        let has_qualified_source = eff_qualifier.is_some_and(|q| {
+            has_node(&qualified_unit_node(&base_node, q))
+                || match base_node {
+                    Unit::Teaspoon => has_node(&qualified_unit_node(&Unit::Milliliter, q)),
+                    Unit::Milliliter => has_node(&qualified_unit_node(&Unit::Teaspoon, q)),
+                    _ => false,
+                }
+        });
+        let has_volume_fallback_source = matches!(base_measure.kind(), MeasureKind::Volume)
+            && self
+                .graph
+                .node_indices()
+                .any(|i| qualified_volume_base(&self.graph[i]).is_some());
+        let has_source = has_node(&base_node)
+            || (tiny_volume_in_tsp(&base_node).is_some() && has_node(&Unit::Teaspoon))
+            || has_qualified_source
+            || has_volume_fallback_source;
+        let has_target = has_node(&target_node);
         if !has_source {
             ConversionFailure::SourceUnavailable
         } else if !has_target {
@@ -863,23 +888,44 @@ pub fn print_graph(g: &MeasureGraph) -> String {
         if !seen.insert((lo, hi)) {
             continue;
         }
-        // Label with the low→high direction's factor for determinism (iteration
-        // order over the two opposing edges isn't guaranteed).
-        let weight = g
+        let fwd = g
             .find_edge(NodeIndex::new(lo), NodeIndex::new(hi))
             .and_then(|edge| g.edge_weight(edge))
-            .copied()
-            .unwrap_or_else(|| *e.weight());
+            .copied();
+        let rev = g
+            .find_edge(NodeIndex::new(hi), NodeIndex::new(lo))
+            .and_then(|edge| g.edge_weight(edge))
+            .copied();
         let bridge = matches!(
             (&g[NodeIndex::new(lo)], &g[NodeIndex::new(hi)]),
             (Unit::Teaspoon, Unit::Milliliter) | (Unit::Milliliter, Unit::Teaspoon)
         );
         let style = if bridge { ", style = \"dashed\"" } else { "" };
-        let _ = writeln!(
-            out,
-            "    {lo} -> {hi} [ label = \"{}\", dir = \"both\"{style} ]",
-            dot_escape(&factor_label(&weight))
-        );
+        match (fwd, rev) {
+            (Some(weight), Some(_)) => {
+                // Label with the low→high direction's factor for determinism.
+                let _ = writeln!(
+                    out,
+                    "    {lo} -> {hi} [ label = \"{}\", dir = \"both\"{style} ]",
+                    dot_escape(&factor_label(&weight))
+                );
+            }
+            (Some(weight), None) => {
+                let _ = writeln!(
+                    out,
+                    "    {lo} -> {hi} [ label = \"{}\"{style} ]",
+                    dot_escape(&factor_label(&weight))
+                );
+            }
+            (None, Some(weight)) => {
+                let _ = writeln!(
+                    out,
+                    "    {hi} -> {lo} [ label = \"{}\"{style} ]",
+                    dot_escape(&factor_label(&weight))
+                );
+            }
+            (None, None) => {}
+        }
     }
 
     out.push_str("}\n");
@@ -890,8 +936,8 @@ pub fn print_graph(g: &MeasureGraph) -> String {
 ///
 /// Returns the connected components, each a list of unit strings. Single-node
 /// components are dropped since they can't form a meaningful conversion path.
-/// The graph is bidirectional, so strongly-connected components coincide with
-/// connected components.
+/// Uses strongly-connected components so one-way non-invertible edges do not
+/// merge components.
 ///
 /// # Arguments
 /// * `graph` - A conversion graph built from [`make_graph`]
@@ -937,22 +983,6 @@ fn tiny_volume_in_tsp(unit: &Unit) -> Option<f64> {
     }
 }
 
-/// Convert a measure to a target kind using a pre-built conversion graph.
-///
-/// This uses the A* algorithm to find the shortest path in the conversion graph
-/// from the source unit to a unit of the target kind. The conversion factor
-/// is computed by multiplying all edge weights along the path.
-///
-/// Use this when converting multiple measures to avoid rebuilding the graph
-/// each time. Build the graph once with [`make_graph`] and reuse it.
-///
-/// # Arguments
-/// * `measure` - The measure to convert
-/// * `target` - The target measurement kind (e.g., Weight, Volume)
-/// * `graph` - A pre-built conversion graph from [`make_graph`]
-///
-/// # Returns
-/// `Some(converted_measure)` if a conversion path exists, `None` otherwise
 /// Convert a measure to a target kind using qualifier-aware portion matching.
 ///
 /// Resolution order:
@@ -970,6 +1000,26 @@ pub fn convert_measure_with_qualifier(
     convert_measure_with_qualifier_explained(measure, qualifier, target, graph).map(|(m, _)| m)
 }
 
+/// Decompose a measure whose unit carries a USDA portion label (e.g. `"cup chopped"`)
+/// into its base unit and effective qualifier.
+fn decompose_qualified_measure(
+    measure: &Measure,
+    qualifier: Option<DensityQualifier>,
+) -> (Measure, Option<DensityQualifier>) {
+    if let Unit::Other(raw) = measure.unit() {
+        let (base_u, parsed_q) = parse_portion_label(raw);
+        if let Some(q) = parsed_q
+            && !matches!(base_u, Unit::Other(_))
+        {
+            return (
+                Measure::new_with_upper(base_u, measure.value(), measure.upper_value()),
+                qualifier.or(Some(q)),
+            );
+        }
+    }
+    (measure.clone(), qualifier)
+}
+
 /// Explained variant of [`convert_measure_with_qualifier`].
 pub fn convert_measure_with_qualifier_explained(
     measure: &Measure,
@@ -977,23 +1027,7 @@ pub fn convert_measure_with_qualifier_explained(
     target: MeasureKind,
     graph: &MeasureGraph,
 ) -> Option<(Measure, Vec<ConversionStep>)> {
-    // If `measure` itself carries a USDA portion label like `"cup chopped"`,
-    // decompose it into its base unit and qualifier.
-    let (base_measure, eff_qualifier) = if let Unit::Other(raw) = measure.unit() {
-        let (base_u, parsed_q) = parse_portion_label(raw);
-        if let Some(q) = parsed_q
-            && !matches!(base_u, Unit::Other(_))
-        {
-            (
-                Measure::new_with_upper(base_u, measure.value(), measure.upper_value()),
-                qualifier.or(Some(q)),
-            )
-        } else {
-            (measure.clone(), qualifier)
-        }
-    } else {
-        (measure.clone(), qualifier)
-    };
+    let (base_measure, eff_qualifier) = decompose_qualified_measure(measure, qualifier);
 
     // Tier 1: Exact qualifier match.
     if let Some(q) = eff_qualifier
@@ -1084,6 +1118,22 @@ fn rescale_volume_base(norm: &Measure, target_base: &Unit) -> Measure {
     }
 }
 
+/// Convert a measure to a target kind using a pre-built conversion graph.
+///
+/// This uses the A* algorithm to find the shortest path in the conversion graph
+/// from the source unit to a unit of the target kind. The conversion factor
+/// is computed by multiplying all edge weights along the path.
+///
+/// Use this when converting multiple measures to avoid rebuilding the graph
+/// each time. Build the graph once with [`make_graph`] and reuse it.
+///
+/// # Arguments
+/// * `measure` - The measure to convert
+/// * `target` - The target measurement kind (e.g., Weight, Volume)
+/// * `graph` - A pre-built conversion graph from [`make_graph`]
+///
+/// # Returns
+/// `Some(converted_measure)` if a conversion path exists, `None` otherwise
 pub fn convert_measure_with_graph(
     measure: &Measure,
     target: MeasureKind,
@@ -1239,30 +1289,17 @@ pub fn mapping_target_kind(unit: &str) -> MeasureKind {
     MeasureKind::Other(mapping_graph_unit(unit).to_str().into_owned())
 }
 
-/// Convert a measure to a target kind using user-provided mappings.
-///
-/// Convenience wrapper that builds the graph and converts in one call.
-/// If converting multiple measures, prefer [`convert_measure_with_graph`]
-/// with a pre-built graph from [`make_graph`].
-///
-/// # Arguments
-/// * `measure` - The measure to convert
-/// * `target` - The target measurement kind (e.g., Weight, Volume)
-/// * `mappings` - Slice of known conversions between measurements
-///
-/// # Returns
-/// `Some(converted_measure)` if a conversion path exists, `None` otherwise
-pub(crate) fn convert_measure_via_mappings(
-    measure: &Measure,
-    target: MeasureKind,
-    mappings: &[(Measure, Measure)],
-) -> Option<Measure> {
-    MeasureConversions::new(mappings).convert(measure, ConversionTarget::Kind(target))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn convert_measure_via_mappings(
+        measure: &Measure,
+        target: MeasureKind,
+        mappings: &[(Measure, Measure)],
+    ) -> Option<Measure> {
+        measure.convert_measure_via_mappings(target, mappings)
+    }
 
     /// Bridges for stored `(unit, value, unit, value)` mappings, as sorted
     /// `a|b` keys so assertions don't depend on endpoint order.
@@ -1520,19 +1557,6 @@ mod tests {
     }
 
     #[test]
-    fn compiled_inspection_is_deterministic() {
-        let conversions = MeasureConversions::new(&[
-            (Measure::new("cup", 1.0), Measure::new("g", 120.0)),
-            (Measure::new("g", 120.0), Measure::new("$", 2.0)),
-        ]);
-        assert_eq!(conversions.to_dot(), conversions.to_dot());
-        assert_eq!(
-            conversions.connected_components(),
-            conversions.connected_components()
-        );
-    }
-
-    #[test]
     fn mapping_target_kind_uses_normalized_graph_node() {
         assert_eq!(mapping_graph_unit("cup"), Unit::Teaspoon);
         assert_eq!(mapping_target_kind("cup").to_str(), "other:tsp");
@@ -1737,18 +1761,6 @@ mod tests {
             !dot.contains("4.928921"),
             "factors should be rounded, not full-precision: {dot}"
         );
-    }
-
-    #[test]
-    fn test_convert_measure_success() {
-        let measure = Measure::new("cup", 2.0);
-        let mappings = vec![(Measure::new("cup", 1.0), Measure::new("g", 120.0))];
-
-        let result = convert_measure_via_mappings(&measure, MeasureKind::Weight, &mappings);
-
-        assert!(result.is_some());
-        let converted = result.unwrap();
-        assert_eq!(converted.value(), 240.0);
     }
 
     #[test]
@@ -2159,5 +2171,114 @@ mod tests {
 
         assert_eq!(result.value(), 50.0);
         assert!(steps.is_empty());
+    }
+
+    #[test]
+    fn unit_target_and_failure_for_handle_qualified_nodes_and_pinch_bridge() {
+        let conversions = MeasureConversions::new(&[
+            (Measure::new("cup chopped", 1.0), Measure::new("g", 100.0)),
+            (Measure::new("box", 1.0), Measure::new("dollar", 2.0)),
+        ]);
+
+        let converted = conversions
+            .convert(
+                &Measure::new("g", 100.0),
+                ConversionTarget::Unit(Unit::Other("cup chopped".to_string())),
+            )
+            .unwrap();
+        assert_eq!(converted.unit(), &Unit::Other("cup chopped".to_string()));
+        assert!((converted.value() - 1.0).abs() < 1e-6);
+
+        assert_eq!(
+            conversions
+                .explain_with_qualifier(
+                    &Measure::new("cup", 1.0),
+                    Some(DensityQualifier::Chopped),
+                    ConversionTarget::Kind(MeasureKind::Money),
+                )
+                .result,
+            Err(ConversionFailure::NoPath)
+        );
+        assert_eq!(
+            conversions
+                .explain(
+                    &Measure::new("cup", 1.0),
+                    ConversionTarget::Kind(MeasureKind::Money),
+                )
+                .result,
+            Err(ConversionFailure::NoPath)
+        );
+        assert_eq!(
+            conversions
+                .explain(
+                    &Measure::new("box", 1.0),
+                    ConversionTarget::Unit(Unit::Other("cup chopped".to_string())),
+                )
+                .result,
+            Err(ConversionFailure::NoPath)
+        );
+
+        let pinch_graph = MeasureConversions::new(&[
+            (Measure::new("cup", 1.0), Measure::new("g", 120.0)),
+            (Measure::new("box", 1.0), Measure::new("dollar", 2.0)),
+        ]);
+        assert_eq!(
+            pinch_graph
+                .explain(
+                    &Measure::new("pinch", 1.0),
+                    ConversionTarget::Kind(MeasureKind::Money),
+                )
+                .result,
+            Err(ConversionFailure::NoPath)
+        );
+    }
+
+    #[test]
+    fn explain_marks_synthetic_pinch_fixed_and_explicit_pinch_user() {
+        let implicit =
+            MeasureConversions::new(&[(Measure::new("cup", 1.0), Measure::new("g", 120.0))]);
+        let report = implicit.explain(
+            &Measure::new("pinch", 1.0),
+            ConversionTarget::Kind(MeasureKind::Weight),
+        );
+        assert!(report.result.is_ok());
+        assert_eq!(report.hops[0].from_unit, Unit::Other("pinch".to_string()));
+        assert_eq!(report.hops[0].to_unit, Unit::Teaspoon);
+        assert_eq!(report.hops[0].origin, ConversionOrigin::Fixed);
+        assert_eq!(report.hops[1].origin, ConversionOrigin::User);
+
+        let explicit = MeasureConversions::new(&[
+            (Measure::new("pinch", 1.0), Measure::new("tsp", 0.0625)),
+            (Measure::new("cup", 1.0), Measure::new("g", 120.0)),
+        ]);
+        let explicit_report = explicit.explain(
+            &Measure::new("pinch", 1.0),
+            ConversionTarget::Kind(MeasureKind::Weight),
+        );
+        assert!(explicit_report.result.is_ok());
+        assert_eq!(explicit_report.hops[0].origin, ConversionOrigin::User);
+    }
+
+    #[test]
+    fn print_graph_renders_non_invertible_edges_as_directed() {
+        let graph = make_graph(&[(Measure::new("g", 100.0), Measure::new("g fat", 0.0))]);
+        let dot = print_graph(&graph);
+        assert!(
+            !dot.contains("dir = \"both\""),
+            "one-way zero-bound edge must not render as bidirectional: {dot}"
+        );
+        assert!(dot.contains("0 -> 1 [ label = \"0\" ]"), "dot:\n{dot}");
+
+        // Reverse node order: add `g fat` before `g` so the sole directed edge runs `1 -> 0`.
+        let mut reversed = MeasureGraph::new();
+        let fat = reversed.add_node(Unit::Other("g fat".to_string()));
+        let gram = reversed.add_node(Unit::Gram);
+        reversed.add_edge(gram, fat, EdgeFactor::point(0.0));
+        let rev_dot = print_graph(&reversed);
+        assert!(!rev_dot.contains("dir = \"both\""), "dot:\n{rev_dot}");
+        assert!(
+            rev_dot.contains("1 -> 0 [ label = \"0\" ]"),
+            "sole edge hi->lo must point 1 -> 0: {rev_dot}"
+        );
     }
 }

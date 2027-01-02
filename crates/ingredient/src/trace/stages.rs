@@ -1,11 +1,11 @@
 //! Structured stage-level view of a parse trace.
 //!
 //! The full trace tree is great for debugging the grammar but drowns the
-//! pipeline story in `alt()` backtracking. [`StageReport`] buckets the root's
-//! direct children into the pipeline stages — normalize → recognize → grammar
+//! pipeline story in `alt()` backtracking. [`StageReport`] records each
+//! pipeline stage directly during execution — normalize → recognize → grammar
 //! → segment → refine → result — so callers (the CLI's `--explain` renderer,
-//! the desktop stages view) can show *which stage* shaped a line without
-//! re-deriving the bucketing. See the routing guide in `parser/mod.rs`.
+//! the desktop stages view) can show *which stage* shaped a line. See the
+//! routing guide in `parser/mod.rs`.
 
 use std::cell::RefCell;
 
@@ -36,9 +36,6 @@ pub enum GrammarOutcome {
     Parsed(String),
     /// The grammar failed and the parse fell back to a name-only ingredient.
     FellBack,
-    /// Legacy outcome for traces produced by recognizers that bypassed grammar.
-    /// Current ingredient execution resolves special forms through the grammar.
-    Skipped,
 }
 
 /// Which bucket a rewrite belongs to. Passed in by the caller — every

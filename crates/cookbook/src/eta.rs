@@ -118,9 +118,11 @@ pub fn cold_estimate(
     let cost_high = cost_low * (1.0 + HIGH_RETRY_SHARE) + SECOND_OPINION_SHARE * second_cost;
 
     assumptions.push(format!(
-        "{:.1} s to first token, {:.0} tok/s, up to {:.0}% retries for any model",
+        "{:.1} s (p50) to {:.1} s (p90) to first token, {:.0} tok/s, {:.0}–{:.0}% retries for any model",
         TTFT_MS_P50 / 1000.0,
+        TTFT_MS_P90 / 1000.0,
         OUTPUT_TPS,
+        LOW_RETRY_SHARE * 100.0,
         HIGH_RETRY_SHARE * 100.0
     ));
     assumptions.push(format!(
@@ -322,7 +324,11 @@ mod tests {
                 .any(|a| a.contains("answered from the cache"))
         );
         assert_eq!(e1.ladder, ["gemini-2.5-flash", "claude-haiku-4-5"]);
-        assert!(e1.assumptions.iter().any(|a| a.contains("to first token")));
+        assert!(
+            e1.assumptions
+                .iter()
+                .any(|a| a.contains("3.0 s (p50) to 6.0 s (p90) to first token"))
+        );
         // 10 chunks at concurrency 16: one wave.
         assert_eq!(
             e1.wall_ms_low,

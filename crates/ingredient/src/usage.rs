@@ -187,18 +187,23 @@ fn find_phrase(haystack: &str, phrase: &str) -> Option<usize> {
     None
 }
 
+/// Last up-to-four alphanumeric words before `pos`, nearest first.
+fn recent_words(haystack: &str, pos: usize) -> impl Iterator<Item = &str> {
+    haystack[..pos]
+        .rsplit(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(4)
+}
+
 /// True when the phrase at `pos` is preceded by a surplus marker: the word
 /// directly before is "more"/"extra", or "plus" appears within the four
 /// preceding words ("plus 2 tablespoons for the pan").
 fn is_surplus_mention(haystack: &str, pos: usize) -> bool {
-    // Last up-to-four alphanumeric words before `pos`, nearest first — `rsplit`
-    // walks back from `pos` so we never scan the whole preceding text.
-    let recent: Vec<&str> = haystack[..pos]
-        .rsplit(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .take(4)
-        .collect();
-    matches!(recent.first(), Some(&"more") | Some(&"extra")) || recent.contains(&"plus")
+    let mut words = recent_words(haystack, pos);
+    let Some(prev) = words.next() else {
+        return false;
+    };
+    matches!(prev, "more" | "extra" | "plus") || words.any(|w| w == "plus")
 }
 
 /// Whether `word` occurs among the last four authored words before a phrase.
@@ -206,11 +211,7 @@ fn is_surplus_mention(haystack: &str, pos: usize) -> bool {
 /// only an explicit `plus` marks a surplus, while `or more to taste` continues
 /// to describe the measured ingredient itself.
 fn has_recent_word(haystack: &str, pos: usize, word: &str) -> bool {
-    haystack[..pos]
-        .rsplit(|c: char| !c.is_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .take(4)
-        .any(|part| part == word)
+    recent_words(haystack, pos).any(|part| part == word)
 }
 
 #[cfg(test)]

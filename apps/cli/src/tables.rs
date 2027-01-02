@@ -19,11 +19,6 @@ pub fn amount_table(amounts: &[Measure]) -> String {
     b.build().with(Style::rounded()).to_string()
 }
 
-/// Human tables are interactive only; machine and redirected output stay plain.
-pub fn interactive() -> bool {
-    use std::io::IsTerminal;
-    std::io::stdout().is_terminal()
-}
 pub fn terminal_table(headers: &[&str], rows: &[Vec<String>]) -> String {
     let width = terminal_size::terminal_size()
         .map(|(w, _)| usize::from(w.0))

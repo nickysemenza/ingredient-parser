@@ -48,22 +48,26 @@ pub fn strip_photo_pointers(title: &str) -> String {
     let mut out = title.to_string();
     for pointer in PHOTO_POINTERS {
         loop {
-            let lower = out.to_lowercase();
+            // All PHOTO_POINTERS are ASCII, so ASCII lowercasing preserves
+            // exact UTF-8 byte offsets and char boundaries.
+            let lower = out.to_ascii_lowercase();
             let Some(at) = lower.find(pointer) else { break };
             let mut start = at;
             let mut end = at + pointer.len();
             // Take the surrounding brackets or parentheses with it.
-            let bytes = out.as_bytes();
-            let open = out[..start].rfind(['{', '(', '[']);
-            if let Some(o) = open
+            if let Some(o) = out[..start].rfind(['{', '(', '['])
                 && out[o..start].trim_matches(['{', '(', '[', ' ']).is_empty()
             {
+                let close = match out.as_bytes()[o] {
+                    b'{' => '}',
+                    b'(' => ')',
+                    _ => ']',
+                };
                 start = o;
-                if let Some(c) = out[end..].find(['}', ')', ']']) {
+                if let Some(c) = out[end..].find(close) {
                     end += c + 1;
                 }
             }
-            let _ = bytes;
             out.replace_range(start..end, " ");
         }
     }
@@ -264,6 +268,42 @@ pub fn nav_chapter_entries(book: &BookLines, nav: &Nav) -> Vec<(String, usize)> 
         .collect()
 }
 
+/// Greedy 1-to-1 title pairing: exact normalized matches pair off first so a
+/// lenient match never steals a title that another entry names exactly.
+/// Returns `(want_idx, got_idx)` pairs.
+pub(crate) fn pair_titles<A, B>(
+    want: &[A],
+    got: &[B],
+    want_title: impl Fn(&A) -> &str,
+    got_title: impl Fn(&B) -> &str,
+) -> Vec<(usize, usize)> {
+    let mut matched_want = vec![false; want.len()];
+    let mut matched_got = vec![false; got.len()];
+    let mut pairs = Vec::new();
+    let exact = |a: &str, b: &str| normalize_title(a) == normalize_title(b);
+    for lenient in [false, true] {
+        for (wi, w) in want.iter().enumerate() {
+            if matched_want[wi] {
+                continue;
+            }
+            let wt = want_title(w);
+            if let Some((gi, _)) = got.iter().enumerate().find(|(gi, g)| {
+                !matched_got[*gi]
+                    && if lenient {
+                        titles_match(wt, got_title(g))
+                    } else {
+                        exact(wt, got_title(g))
+                    }
+            }) {
+                matched_want[wi] = true;
+                matched_got[gi] = true;
+                pairs.push((wi, gi));
+            }
+        }
+    }
+    pairs
+}
+
 pub fn crosscheck(
     book: &BookLines,
     nav: &Nav,
@@ -272,29 +312,14 @@ pub fn crosscheck(
 ) -> (CrossCheck, Vec<(usize, Flag)>) {
     let nav_titles = nav_recipe_titles(book, nav);
     let mut flags = Vec::new();
-    let mut matched_nav: HashSet<usize> = HashSet::new();
-    let mut matched_extracted: HashSet<usize> = HashSet::new();
-    // Exact titles pair off first so a lenient match never steals a recipe
-    // that another contents entry names exactly.
-    let exact = |a: &str, b: &str| normalize_title(a) == normalize_title(b);
-    for lenient in [false, true] {
-        for (ni, (title, _)) in nav_titles.iter().enumerate() {
-            if matched_nav.contains(&ni) {
-                continue;
-            }
-            if let Some((ei, _)) = extracted.iter().enumerate().find(|(ei, e)| {
-                !matched_extracted.contains(ei)
-                    && if lenient {
-                        titles_match(title, &e.title)
-                    } else {
-                        exact(title, &e.title)
-                    }
-            }) {
-                matched_nav.insert(ni);
-                matched_extracted.insert(ei);
-            }
-        }
-    }
+    let pairs = pair_titles(
+        &nav_titles,
+        extracted,
+        |(t, _)| t.as_str(),
+        |e| e.title.as_str(),
+    );
+    let matched_nav: HashSet<usize> = pairs.iter().map(|&(ni, _)| ni).collect();
+    let matched_extracted: HashSet<usize> = pairs.iter().map(|&(_, ei)| ei).collect();
     let mut missing = Vec::new();
     for (ni, (title, line)) in nav_titles.iter().enumerate() {
         if matched_nav.contains(&ni) {
@@ -576,5 +601,22 @@ mod tests {
             "thin recipes are not phantoms without a nav to contradict them"
         );
         assert_eq!(flags.len(), 1);
+    }
+
+    #[test]
+    fn strip_photo_pointers_handles_multibyte_case_expansion_and_matching_delimiters() {
+        // U+0130 ('İ') expands from 2 UTF-8 bytes to 3 when lowercased via to_lowercase().
+        assert_eq!(
+            strip_photo_pointers("\u{0130}stanbul Kofte {Pictured here}"),
+            "\u{0130}stanbul Kofte"
+        );
+        assert_eq!(
+            strip_photo_pointers("Kaeng Khanun [Pictured here (top)]"),
+            "Kaeng Khanun"
+        );
+        assert_eq!(
+            strip_photo_pointers("Tarte Tatin (Pictured on page 42)"),
+            "Tarte Tatin"
+        );
     }
 }

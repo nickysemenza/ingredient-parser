@@ -98,9 +98,3 @@ pub fn list_runs() -> Result<String, String> {
         serde_json::to_string(&runs).map_err(|e| e.to_string())
     })
 }
-
-/// The command names `dispatch` accepts (JSON array).
-#[wasm_bindgen]
-pub fn commands() -> String {
-    serde_json::to_string(food_core::COMMANDS).unwrap_or_default()
-}

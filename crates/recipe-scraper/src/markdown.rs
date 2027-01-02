@@ -205,7 +205,6 @@ fn is_noise_identifier(attr: &str) -> bool {
         "commentlist",
         "respond",
         "disqus",
-        "newsletter",
         "subscribe",
         "subscription",
         "signup",
@@ -330,6 +329,12 @@ fn render_inline_into(el: ElementRef<'_>, out: &mut String, depth: usize) {
                         out.push('\n');
                     }
                 } else {
+                    if matches!(elem.name(), "tr" | "td" | "th")
+                        && !out.is_empty()
+                        && !out.ends_with([' ', '\n', '\t'])
+                    {
+                        out.push(' ');
+                    }
                     render_inline_into(child_el, out, depth + 1);
                 }
             }
@@ -414,26 +419,40 @@ fn render_list(
     }
 }
 
+fn collect_table_rows<'a>(node: ElementRef<'a>, rows: &mut Vec<ElementRef<'a>>, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    for child in node.children() {
+        let Some(child_el) = ElementRef::wrap(child) else {
+            continue;
+        };
+        if should_skip_element(child_el) {
+            continue;
+        }
+        match child_el.value().name() {
+            "tr" => rows.push(child_el),
+            "table" => {}
+            _ => collect_table_rows(child_el, rows, depth + 1),
+        }
+    }
+}
+
 fn render_table(el: ElementRef<'_>, out: &mut String, depth: usize) {
     if depth > MAX_DEPTH {
         return;
     }
-    let Ok(tr_sel) = Selector::parse("tr") else {
-        return;
-    };
-    let Ok(cell_sel) = Selector::parse("th, td") else {
-        return;
-    };
+
+    let mut tr_elems = Vec::new();
+    collect_table_rows(el, &mut tr_elems, depth);
 
     let mut rows: Vec<Vec<String>> = Vec::new();
-    for tr in el.select(&tr_sel) {
-        if should_skip_element(tr) {
-            continue;
-        }
+    for tr in tr_elems {
         let cells: Vec<String> = tr
-            .select(&cell_sel)
-            .map(|c| render_inline_children(c, depth + 1))
-            .map(|s| s.replace('\n', " "))
+            .children()
+            .filter_map(ElementRef::wrap)
+            .filter(|c| matches!(c.value().name(), "th" | "td") && !should_skip_element(*c))
+            .map(|c| render_inline_children(c, depth + 1).replace('\n', " "))
             .collect();
         if cells.iter().any(|c| !c.is_empty()) {
             rows.push(cells);
@@ -695,5 +714,45 @@ mod tests {
         assert!(!md.contains("Secret hidden note"));
         assert!(!md.contains("Screen-reader skipped"));
         assert!(!md.contains("CSS hidden"));
+    }
+
+    #[test]
+    fn table_skips_hidden_sections_cells_and_does_not_flatten_nested_tables() {
+        let html = r#"<html><body><article>
+            <h1>Weights</h1>
+            <table>
+                <thead hidden>
+                    <tr><th>Hidden Header</th><th>Secret</th></tr>
+                </thead>
+                <tbody aria-hidden="true">
+                    <tr><td>Aria Hidden Row</td><td>999g</td></tr>
+                </tbody>
+                <tbody class="ad-container">
+                    <tr><td>Buy Scales</td><td>$20</td></tr>
+                </tbody>
+                <tbody>
+                    <tr><th>Item</th><th hidden>Hidden Col</th><th>Amount</th></tr>
+                    <tr>
+                        <td>Flour</td>
+                        <td class="ad-container">Ad Cell</td>
+                        <td>120g<table><tr><td>Nested A</td><td>Nested B</td></tr></table></td>
+                    </tr>
+                </tbody>
+            </table>
+        </article></body></html>"#;
+
+        let md = extract_readable_markdown(html);
+        assert!(md.contains("| Item | Amount |"), "got:\n{md}");
+        assert!(
+            md.contains("| Flour | 120g Nested A Nested B |"),
+            "got:\n{md}"
+        );
+        assert!(!md.contains("Hidden Header"));
+        assert!(!md.contains("Aria Hidden Row"));
+        assert!(!md.contains("Buy Scales"));
+        assert!(!md.contains("Hidden Col"));
+        assert!(!md.contains("Ad Cell"));
+        // Nested table rows must not be flattened into extra outer table rows.
+        assert!(!md.contains("| Nested A | Nested B |"));
     }
 }

@@ -1,9 +1,15 @@
 import { BookOpen, ChevronRight, FolderOpen, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type RunSummary } from "../../api";
-import { Badge, Button, IconButton } from "../../components/ui";
+import { api, message, type RunSummary, type SourceLine } from "../../api";
+import { Badge, Button, IconButton, Spinner } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { formatCost, formatDate, formatDuration, formatPercent } from "./format";
+
+export const CLI_MODELS = [
+  { backend: "claude-cli", backendLabel: "Claude Code", id: "opus", label: "Opus" },
+  { backend: "codex-cli", backendLabel: "Codex", id: "gpt-5.6-sol", label: "Sol" },
+  { backend: "codex-cli", backendLabel: "Codex", id: "gpt-6-astra", label: "Astra" },
+] as const;
 
 /** Subscription CLIs report no per-call price. */
 export const subscription = (models: string[]) => models.some((model) => model.includes("-cli/"));
@@ -55,18 +61,44 @@ export function Table({ head, rows, label }: { head: string[]; rows: Row[]; labe
 /** Covers are read from the archive one at a time, so they load when they
  *  scroll into view and are remembered for the session. */
 const covers = new Map<string, string | null>();
+const inFlightCovers = new Map<string, Promise<string | null>>();
+
+function fetchCover(path: string): Promise<string | null> {
+  if (covers.has(path)) return Promise.resolve(covers.get(path) ?? null);
+  const active = inFlightCovers.get(path);
+  if (active) return active;
+  const request = api
+    .cover(path)
+    .then((image) => {
+      const url = image?.dataUrl ?? null;
+      covers.set(path, url);
+      return url;
+    })
+    .finally(() => {
+      inFlightCovers.delete(path);
+    });
+  inFlightCovers.set(path, request);
+  return request;
+}
+
 export function Cover({ path, className }: { path: string; className?: string }) {
   const [url, setUrl] = useState<string | null>(() => covers.get(path) ?? null);
   const ref = useRef<HTMLSpanElement>(null);
+  const currentPath = useRef(path);
+  currentPath.current = path;
+  useEffect(() => {
+    setUrl(covers.get(path) ?? null);
+  }, [path]);
   const load = useCallback(() => {
-    if (covers.has(path)) return;
-    covers.set(path, null);
-    api.cover(path).then(
-      (image) => {
-        covers.set(path, image?.dataUrl ?? null);
-        setUrl(image?.dataUrl ?? null);
+    if (covers.has(path)) {
+      setUrl(covers.get(path) ?? null);
+      return;
+    }
+    fetchCover(path).then(
+      (loaded) => {
+        if (currentPath.current === path) setUrl(loaded);
       },
-      () => covers.set(path, null),
+      () => {},
     );
   }, [path]);
   useEffect(() => {
@@ -85,6 +117,52 @@ export function Cover({ path, className }: { path: string; className?: string })
     <span ref={ref} onPointerEnter={load} className={cn("flex items-center justify-center overflow-hidden rounded-md border border-line bg-control text-faint", className)}>
       {url ? <img src={url} alt="" className="size-full object-cover" /> : <BookOpen className="size-5" />}
     </span>
+  );
+}
+
+/** A numbered slice of a book's cleaned source stream. */
+export function SourceLines({
+  path,
+  start,
+  end,
+  label,
+  highlightLine,
+  className,
+  loading,
+}: {
+  path: string;
+  start: number;
+  end: number;
+  label: string;
+  highlightLine?: number;
+  className?: string;
+  loading?: ReactNode;
+}) {
+  const [lines, setLines] = useState<SourceLine[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setLines(null);
+    setError(null);
+    api.source(path, start, end).then(
+      (value) => live && setLines(value),
+      (e: unknown) => live && setError(message(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [path, start, end]);
+  if (error) return <p className="p-3 text-bad">{error}</p>;
+  if (!lines) return loading ?? <Spinner />;
+  return (
+    <pre aria-label={label} className={className}>
+      {lines.map((line) => (
+        <div key={line.line} className={cn("flex", line.line === highlightLine && "font-semibold text-accent")}>
+          <span className="mr-4 w-12 shrink-0 text-right text-faint select-none tabular-nums">{line.line}</span>
+          <span>{line.text}</span>
+        </div>
+      ))}
+    </pre>
   );
 }
 

@@ -91,22 +91,41 @@ fn code_lines(path: &Path) -> Vec<(usize, String)> {
     out
 }
 
+/// Slice a shell command up to the first command separator or comment.
+fn split_command(s: &str) -> &str {
+    let end = s
+        .find(['|', '>', '#', ';'])
+        .into_iter()
+        .chain(s.find("&&"))
+        .min()
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
 /// The argument tokens after `food-cli` (or `cargo run -p food-cli ... --`).
 fn invocations(code: &str) -> Vec<Vec<String>> {
     let mut found = Vec::new();
     let mut rest = code;
     while let Some(at) = rest.find("food-cli") {
+        let before = &rest[..at];
         let after = &rest[at + "food-cli".len()..];
-        rest = after;
-        let tail = if code.contains("-p food-cli") {
-            match after.find(" -- ") {
-                Some(i) => &after[i + 4..],
-                None => continue,
+        let is_cargo_pkg = matches!(before.split_whitespace().last(), Some("-p" | "--package"))
+            || before.ends_with("--package=");
+        let cmd_after = split_command(after);
+        rest = &after[cmd_after.len()..];
+        let tail = if is_cargo_pkg {
+            match cmd_after.find(" -- ") {
+                Some(i) => &cmd_after[i + 4..],
+                None => {
+                    if rest.starts_with('#') {
+                        break;
+                    }
+                    continue;
+                }
             }
         } else {
-            after
+            cmd_after
         };
-        let tail = tail.split(['|', '>', '#', ';']).next().unwrap_or_default();
         let tokens: Vec<String> = tail
             .split_whitespace()
             .map(|t| {
@@ -118,7 +137,7 @@ fn invocations(code: &str) -> Vec<Vec<String>> {
         if !tokens.is_empty() {
             found.push(tokens);
         }
-        if code.contains("-p food-cli") {
+        if rest.starts_with('#') {
             break;
         }
     }
@@ -194,5 +213,59 @@ fn documented_food_cli_commands_exist() {
         failures.is_empty(),
         "documented food-cli invocations are stale:\n{}",
         failures.join("\n")
+    );
+}
+
+#[test]
+fn invocations_handles_mixed_bare_and_cargo_forms_per_command() {
+    assert_eq!(
+        invocations("food-cli bogus && cargo run -p food-cli -- ingredient parse x"),
+        vec![
+            vec!["bogus".to_string()],
+            vec![
+                "ingredient".to_string(),
+                "parse".to_string(),
+                "x".to_string()
+            ],
+        ]
+    );
+    assert_eq!(
+        invocations("cargo run -p food-cli -- ingredient parse x && food-cli bogus"),
+        vec![
+            vec![
+                "ingredient".to_string(),
+                "parse".to_string(),
+                "x".to_string()
+            ],
+            vec!["bogus".to_string()],
+        ]
+    );
+    assert_eq!(
+        invocations("cargo test -p food-cli && food-cli cookbook models --format json"),
+        vec![vec![
+            "cookbook".to_string(),
+            "models".to_string(),
+            "--format".to_string(),
+            "json".to_string(),
+        ]]
+    );
+    assert_eq!(
+        invocations("food-cli ingredient parse x | cargo run -p food-cli -- ingredient batch -"),
+        vec![
+            vec![
+                "ingredient".to_string(),
+                "parse".to_string(),
+                "x".to_string()
+            ],
+            vec![
+                "ingredient".to_string(),
+                "batch".to_string(),
+                "-".to_string()
+            ],
+        ]
+    );
+    assert_eq!(
+        invocations("food-cli cookbook models # see food-cli bogus"),
+        vec![vec!["cookbook".to_string(), "models".to_string()]]
     );
 }

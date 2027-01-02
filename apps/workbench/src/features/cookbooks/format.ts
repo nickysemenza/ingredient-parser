@@ -4,11 +4,13 @@ import type {
   Eta,
   Flag,
   Item,
-  Measure,
   Quantity,
   QuantityTerm,
   Span,
 } from "../../api";
+import { formatMeasure, formatMeasureValue } from "../../lib/ingredient";
+
+export { formatMeasure };
 
 /** Money with enough digits to see a fraction of a cent. */
 export function formatCost(usd: number | null | undefined): string {
@@ -26,10 +28,13 @@ export function formatCostRange(low: number, high: number): string {
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0)
     return "—";
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
-  const minutes = Math.floor(ms / 60000);
-  const seconds = Math.round((ms % 60000) / 1000);
+  const roundedMs = Math.round(ms);
+  if (roundedMs < 1000) return `${roundedMs} ms`;
+  const tenths = Math.round(ms / 100);
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)} s`;
+  const totalSeconds = Math.round(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
   return seconds ? `${minutes} m ${seconds} s` : `${minutes} m`;
 }
 export function formatDurationRange(low: number, high: number): string {
@@ -64,10 +69,16 @@ export function formatDate(iso: string): string {
         timeStyle: "short",
       });
 }
+/** Format an exclusive `[start, end)` line range as inclusive `start–(end-1)`. */
+export function formatLineRange(start: number, end: number): string {
+  const last = end - 1;
+  return last <= start ? `${start}` : `${start}–${last}`;
+}
 /** Where an item came from, for the provenance line. */
 export function formatSpan(span: Span): string {
   const page = span.page ? ` · page ${span.page}` : "";
-  return `${span.doc_path}${page} · lines ${span.start}–${span.end}`;
+  const label = span.end <= span.start + 1 ? "line" : "lines";
+  return `${span.doc_path}${page} · ${label} ${formatLineRange(span.start, span.end)}`;
 }
 export function describeFlag(flag: Flag): string {
   switch (flag.flag) {
@@ -181,24 +192,13 @@ export function orderChunks(chunks: ChunkReport[]): ChunkReport[] {
   );
 }
 
-const number = (value: number) =>
-  Number.isInteger(value) ? String(value) : String(Number(value.toFixed(3)));
-const measureValue = (measure: Measure) =>
-  measure.upper_value === undefined
-    ? number(measure.value)
-    : `${number(measure.value)}–${number(measure.upper_value)}`;
-/** One parsed amount, with its range when the line carried one. */
-export function formatMeasure(measure: Measure): string {
-  const value = measureValue(measure);
-  return measure.unit ? `${value} ${measure.unit}` : value;
-}
 export function formatTerm(term: QuantityTerm): string {
   if (!term.per_unit) return formatMeasure(term.measure);
   const perUnit = formatMeasure(term.per_unit);
   if (!term.measure.unit || term.measure.unit === "whole") {
     return `${formatMeasure(term.measure)} (${perUnit})`;
   }
-  return `${measureValue(term.measure)} (${perUnit}) ${term.measure.unit}`;
+  return `${formatMeasureValue(term.measure)} (${perUnit}) ${term.measure.unit}`;
 }
 export function formatQuantity(quantity: Quantity): string {
   if (quantity.kind === "none") return "";

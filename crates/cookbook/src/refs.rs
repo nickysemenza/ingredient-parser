@@ -237,19 +237,6 @@ pub fn resolve(
                     for note in &mut r.notes {
                         note.refs = ctx.resolve(&note.text, note.line, RefKind::Note);
                     }
-                    for photo in &r.photos {
-                        if let (Some(caption), Some(line)) = (&photo.caption, photo.line) {
-                            let cap_refs = ctx.resolve(caption, line, RefKind::Caption);
-                            if let Some(first_ref) = cap_refs.first() {
-                                caption_moves.push(CaptionMove {
-                                    from_id: self_id.clone(),
-                                    photo_path: photo.path.clone(),
-                                    photo_line: photo.line,
-                                    to_id: first_ref.target_id.clone(),
-                                });
-                            }
-                        }
-                    }
                     if let Some(parent) = &r.variant_of {
                         ctx.edges.push(Edge {
                             from: self_id.clone(),
@@ -263,33 +250,23 @@ pub fn resolve(
                     for step in &mut t.steps {
                         step.refs = ctx.resolve(&step.text, step.line, RefKind::Step);
                     }
-                    for photo in &t.photos {
-                        if let (Some(caption), Some(line)) = (&photo.caption, photo.line) {
-                            let cap_refs = ctx.resolve(caption, line, RefKind::Caption);
-                            if let Some(first_ref) = cap_refs.first() {
-                                caption_moves.push(CaptionMove {
-                                    from_id: self_id.clone(),
-                                    photo_path: photo.path.clone(),
-                                    photo_line: photo.line,
-                                    to_id: first_ref.target_id.clone(),
-                                });
-                            }
-                        }
-                    }
                 }
-                Item::Essay(e) => {
-                    for photo in &e.photos {
-                        if let (Some(caption), Some(line)) = (&photo.caption, photo.line) {
-                            let cap_refs = ctx.resolve(caption, line, RefKind::Caption);
-                            if let Some(first_ref) = cap_refs.first() {
-                                caption_moves.push(CaptionMove {
-                                    from_id: self_id.clone(),
-                                    photo_path: photo.path.clone(),
-                                    photo_line: photo.line,
-                                    to_id: first_ref.target_id.clone(),
-                                });
-                            }
-                        }
+                Item::Essay(_) => {}
+            }
+            for photo in item.photos() {
+                if let (Some(caption), Some(image_line)) = (&photo.caption, photo.line) {
+                    let caption_line = crate::assemble::caption_line_for(index.book, image_line)
+                        .filter(|(_, text)| *text == caption.as_str())
+                        .map(|(l, _)| l)
+                        .unwrap_or(image_line);
+                    let cap_refs = ctx.resolve(caption, caption_line, RefKind::Caption);
+                    if let Some(first_ref) = cap_refs.first() {
+                        caption_moves.push(CaptionMove {
+                            from_id: self_id.clone(),
+                            photo_path: photo.path.clone(),
+                            photo_line: photo.line,
+                            to_id: first_ref.target_id.clone(),
+                        });
                     }
                 }
             }
@@ -307,10 +284,14 @@ pub fn resolve(
 /// by the caption's link, its printed page, or a title in its text.
 fn place_orphan_photos(chapters: &mut [Chapter], index: &Index<'_>, orphans: Vec<ImageRef>) {
     for photo in orphans {
-        let Some(line) = photo.line else {
+        let Some(image_line) = photo.line else {
             continue;
         };
         let caption = photo.caption.clone().unwrap_or_default();
+        let line = crate::assemble::caption_line_for(index.book, image_line)
+            .filter(|(_, text)| *text == caption.as_str())
+            .map(|(l, _)| l)
+            .unwrap_or(image_line);
         let mut target: Option<usize> = None;
         if let Some(l) = index.book.lines.get(line) {
             let doc_path = index.book.doc_path(line);
@@ -1034,5 +1015,95 @@ mod tests {
             [book.lines[4].id().as_str()],
             "Savory Quiche resolves Pie Dough to Savory chapter's Pie Dough"
         );
+    }
+
+    #[test]
+    fn caption_ref_resolves_anchor_from_caption_line_not_image_line() {
+        use crate::epub::nav::Nav;
+        use crate::epub::open::SpineDoc;
+        use crate::model::{ImageRef, Recipe, RecipeMeta, Span};
+
+        // Line 0: Apple Tart (with image attached to line 1, plain paragraph)
+        // Line 2: <figcaption> with anchor link pointing to #curd (line 3)
+        let docs = [SpineDoc {
+            index: 0,
+            path: "c.xhtml".into(),
+            xhtml: "<html><body>\
+                <h2>Apple Tart</h2>\
+                <p><img src=\"images/curd.jpg\"/>Serve warm.</p>\
+                <figure><figcaption>See <a href=\"#curd\">this page</a></figcaption></figure>\
+                <h2 id=\"curd\">Lemon Curd</h2>\
+            </body></html>"
+                .into(),
+        }];
+        let book = BookLines::build(&docs, &Nav::default());
+        assert_eq!(book.lines[1].text(), "Serve warm.");
+        assert!(book.lines[1].clean.links.is_empty());
+        assert!(book.lines[2].clean.in_figure);
+        assert_eq!(book.lines[2].clean.links.len(), 1);
+
+        let mut chapters = vec![Chapter {
+            id: "ch00".into(),
+            title: Some("Desserts".into()),
+            span: Span {
+                start: 0,
+                end: 4,
+                doc_path: "c.xhtml".into(),
+                page: None,
+            },
+            intro: vec![],
+            items: vec![
+                Item::Recipe(Box::new(Recipe {
+                    id: book.lines[0].id(),
+                    title: "Apple Tart".into(),
+                    name: "Apple Tart".into(),
+                    meta: RecipeMeta::default(),
+                    sections: vec![],
+                    photos: vec![ImageRef {
+                        path: "images/curd.jpg".into(),
+                        mime: "image/jpeg".into(),
+                        alt: None,
+                        caption: Some(book.lines[2].text().to_string()),
+                        line: Some(1),
+                    }],
+                    notes: vec![],
+                    variant_of: None,
+                    span: Span {
+                        start: 0,
+                        end: 3,
+                        doc_path: "c.xhtml".into(),
+                        page: None,
+                    },
+                })),
+                Item::Recipe(Box::new(Recipe {
+                    id: book.lines[3].id(),
+                    title: "Lemon Curd".into(),
+                    name: "Lemon Curd".into(),
+                    meta: RecipeMeta::default(),
+                    sections: vec![],
+                    photos: vec![],
+                    notes: vec![],
+                    variant_of: None,
+                    span: Span {
+                        start: 3,
+                        end: 4,
+                        doc_path: "c.xhtml".into(),
+                        page: None,
+                    },
+                })),
+            ],
+        }];
+
+        let (edges, _) = resolve(&mut chapters, &book, vec![]);
+        assert!(
+            edges.iter().any(|e| {
+                e.kind == RefKind::Caption
+                    && e.method == RefMethod::Anchor
+                    && e.to == book.lines[3].id()
+            }),
+            "expected caption anchor edge to Lemon Curd, got {edges:?}"
+        );
+        assert!(chapters[0].items[0].photos().is_empty());
+        assert_eq!(chapters[0].items[1].photos().len(), 1);
     }
 }

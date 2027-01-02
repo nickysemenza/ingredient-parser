@@ -3,7 +3,7 @@ import { VirtualList } from "../../components/layout";
 import { Badge, Facts, JsonView } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { useState } from "react";
-import { describeFlag, formatCost, formatCount, formatDate, formatDuration, formatPercent, orderChunks } from "./format";
+import { describeFlag, formatCost, formatCount, formatDate, formatDuration, formatLineRange, formatPercent, orderChunks } from "./format";
 import { Card, costOf, plural, Table } from "./parts";
 
 function outcomeText(outcome: CallOutcome): string {
@@ -98,7 +98,7 @@ export function Diagnostics({ report }: { report: RunReport }) {
               head={["Model", "Calls", "Input", "Output", "Cached", "Cost"]}
               rows={report.usage_by_model.map((u) => ({
                 key: u.model,
-                cells: [<span key="model" className="font-mono">{u.model}</span>, u.calls, formatCount(u.usage.input_tokens), formatCount(u.usage.output_tokens), formatCount(u.usage.cache_read_input_tokens), u.model.includes("-cli/") ? "subscription" : formatCost(u.cost_usd)],
+                cells: [<span key="model" className="font-mono">{u.model}</span>, u.calls, formatCount(u.usage.input_tokens), formatCount(u.usage.output_tokens), formatCount(u.usage.cache_read_input_tokens), costOf([u.model], u.cost_usd)],
               }))}
             />
           </Card>
@@ -111,7 +111,7 @@ export function Diagnostics({ report }: { report: RunReport }) {
               tone: chunk.status === "failed" ? "bad" : chunk.flags.length ? "warn" : undefined,
               cells: [
                 <span key="id" className="font-mono">{chunk.id}</span>,
-                `${chunk.start}–${chunk.end}`,
+                formatLineRange(chunk.start, chunk.end),
                 `${chunk.status}${chunk.cached ? " · cached" : ""}`,
                 <span key="model" className="font-mono">{chunk.final_model ?? "—"}</span>,
                 chunk.attempts,

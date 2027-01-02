@@ -16,10 +16,6 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::path::Path;
 
-/// Where the corpus lives relative to the workspace root — for a CLI `--corpus`
-/// default or a GUI path field, which resolve against the process's cwd.
-pub const CORPUS_RELATIVE_PATH: &str = "crates/ingredient/tests/corpus/corpus.jsonl";
-
 /// The corpus compiled into the binary. The only `include_str!` of the corpus
 /// in the workspace; rustc records the dependency, so editing the file triggers
 /// a rebuild.

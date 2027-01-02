@@ -447,6 +447,19 @@ fn parse_hyphen_unit_where(input: &str, is_unit: impl Fn(&str) -> bool) -> Optio
     Some((&after_hyphen[end..], unit.to_lowercase()))
 }
 
+/// Match an amount-shape qualifier ("generous", "scant", "heaping", …).
+fn shape_qualifier(input: &str) -> Res<&str, &str> {
+    alt((
+        tag_no_case("generous"),
+        tag_no_case("scant"),
+        tag_no_case("heaping"),
+        tag_no_case("heaped"),
+        tag_no_case("rounded"),
+        tag_no_case("brimming"),
+    ))
+    .parse(input)
+}
+
 /// Consume an amount-shape qualifier ("generous", "scant", "heaping", …) that
 /// sits *between* the number and the unit, as in "2 generous tablespoons". The
 /// qualifier describes how full the measure is; like the leading form it is
@@ -457,12 +470,7 @@ fn parse_hyphen_unit_where(input: &str, is_unit: impl Fn(&str) -> bool) -> Optio
 /// backtracks and is left for the unit parser.
 fn amount_qualifier_between(input: &str) -> Res<&str, ()> {
     let (input, _) = alt((
-        tag_no_case("generous"),
-        tag_no_case("scant"),
-        tag_no_case("heaping"),
-        tag_no_case("heaped"),
-        tag_no_case("rounded"),
-        tag_no_case("brimming"),
+        shape_qualifier,
         // A size word ("small handful", "large pinch", "large bunch", "small
         // head") before a vague/container measure describes the measure, not the
         // food, so it's discarded like the shape qualifiers above. Gated to those
@@ -530,12 +538,7 @@ pub(crate) fn leading_qualifier(input: &str) -> Res<&str, ()> {
         tag_no_case("approx"),
         tag_no_case("roughly"),
         tag_no_case("around"),
-        tag_no_case("generous"),
-        tag_no_case("scant"),
-        tag_no_case("heaping"),
-        tag_no_case("heaped"),
-        tag_no_case("rounded"),
-        tag_no_case("brimming"),
+        shape_qualifier,
         // Vague-measure intensifiers, e.g. "Healthy pinch of salt", "good pinch".
         tag_no_case("healthy"),
         tag_no_case("good"),
@@ -555,13 +558,6 @@ mod tests {
     #[fixture]
     fn units_fx() -> HashSet<String> {
         units()
-    }
-
-    #[rstest]
-    fn test_measurement_with_about(units_fx: HashSet<String>) {
-        let parser = MeasurementParser::new(&units_fx, MeasurementMode::IngredientList);
-        let result = parser.parse_single_measurement("about 2 cups");
-        assert!(result.is_ok());
     }
 
     /// Leading approximation qualifiers (any case, optional article) are skipped
@@ -615,10 +611,10 @@ mod tests {
     #[rstest]
     fn test_unit_only(units_fx: HashSet<String>) {
         let parser = MeasurementParser::new(&units_fx, MeasurementMode::IngredientList);
-        let result = parser.parse_unit_only(" cup ");
-        assert!(result.is_ok());
-        let (_, measure) = result.unwrap();
+        let (remaining, measure) = parser.parse_unit_only(" cup ").unwrap();
+        assert_eq!(remaining, "");
         assert_eq!(measure.value(), 1.0);
+        assert_eq!(measure.unit_as_string(), "cup");
     }
 
     #[rstest]
@@ -641,11 +637,9 @@ mod tests {
     #[rstest]
     fn test_no_unit_defaults_to_whole(units_fx: HashSet<String>) {
         let parser = MeasurementParser::new(&units_fx, MeasurementMode::IngredientList);
-        let result = parser.parse_single_measurement("2 ");
-        assert!(result.is_ok());
-        let (_, measure) = result.unwrap();
-        let measure_str = format!("{measure}");
-        assert!(measure_str.contains("whole") || measure.value() == 2.0);
+        let (_, measure) = parser.parse_single_measurement("2 ").unwrap();
+        assert_eq!(measure.value(), 2.0);
+        assert_eq!(measure.unit_as_string(), "whole");
     }
 
     /// In prose a dimension is highlighted as a measure (describing shape, not
@@ -744,20 +738,19 @@ mod tests {
         assert_eq!(measure.unit_as_string(), unit, "input: {input}");
     }
 
-    /// A single "t"/"T" that is the *start of a longer word* (not a standalone
-    /// token) must not be mistaken for a spoon — it falls through to the normal
-    /// unit path, which finds no real unit and defaults to a bare count.
+    /// A single "t"/"T" that starts a longer word must not be mistaken for a
+    /// single-letter spoon abbreviation.
     #[rstest]
-    #[case::tsp_word("1 tsp salt")]
-    #[case::tomato("1 Tomato")]
-    fn test_single_letter_spoon_no_false_match(units_fx: HashSet<String>, #[case] input: &str) {
+    #[case::tsp_word("1 tsp salt", "tsp")]
+    #[case::tomato("1 Tomato", "whole")]
+    fn test_single_letter_spoon_no_false_match(
+        units_fx: HashSet<String>,
+        #[case] input: &str,
+        #[case] unit: &str,
+    ) {
         let parser = MeasurementParser::new(&units_fx, MeasurementMode::IngredientList);
         let (_, measure) = parser.parse_single_measurement(input).unwrap();
-        // Never canonicalized to a spoon from a longer word.
-        assert!(
-            measure.unit_as_string() != "tbsp",
-            "input {input} wrongly matched tablespoon"
-        );
+        assert_eq!(measure.unit_as_string(), unit, "input: {input}");
     }
 
     #[rstest]

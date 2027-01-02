@@ -440,14 +440,11 @@ async fn invoke(
     let operation = async {
         let write = async {
             let mut stdin = stdin;
-            stdin
-                .write_all(prompt.as_bytes())
-                .await
-                .map_err(|e| TransportError::Other(e.to_string()))?;
+            let result = stdin.write_all(prompt.as_bytes()).await;
             drop(stdin);
-            Ok::<_, TransportError>(())
+            Ok::<_, TransportError>(result)
         };
-        let (_, out, err, status) = tokio::try_join!(
+        let (write_result, out, err, status) = tokio::try_join!(
             write,
             read_events(stdout, claude, cancel),
             read_bounded(stderr),
@@ -458,7 +455,11 @@ async fn invoke(
                     .map_err(|e| TransportError::Other(e.to_string()))
             }
         )?;
-        decode_output(claude, model, status.success(), &out, &err)
+        let decoded = decode_output(claude, model, status.success(), &out, &err)?;
+        if let Err(e) = write_result {
+            return Err(TransportError::Other(e.to_string()));
+        }
+        Ok(decoded)
     };
     tokio::select! {
         _ = cancel.cancelled() => Err(TransportError::Cancelled),
@@ -486,6 +487,14 @@ fn error(message: &str) -> TransportError {
         TransportError::Allowance(message.chars().take(1500).collect())
     } else {
         TransportError::Other(message.chars().take(1500).collect())
+    }
+}
+
+fn matches_requested_model(requested: &str, actual: &str) -> bool {
+    if requested == "opus" {
+        actual.contains("opus")
+    } else {
+        actual == requested || actual.starts_with(&format!("{requested}-"))
     }
 }
 
@@ -536,13 +545,7 @@ fn decode_output(
         if actual.is_none() {
             actual = v["modelUsage"].as_object().and_then(|m| {
                 m.keys()
-                    .find(|id| {
-                        if requested == "opus" {
-                            id.contains("opus")
-                        } else {
-                            id.as_str() == requested
-                        }
-                    })
+                    .find(|id| matches_requested_model(requested, id))
                     .cloned()
             });
             if actual.is_none() && v["modelUsage"].as_object().is_some_and(|m| !m.is_empty()) {
@@ -585,17 +588,12 @@ fn decode_output(
             "CLI returned no schema-constrained result".into(),
         ));
     }
-    if let Some(model) = &actual {
-        let expected = if requested == "opus" {
-            model.contains("opus")
-        } else {
-            model == requested || model.starts_with(&format!("{requested}-"))
-        };
-        if !expected {
-            return Err(TransportError::Other(format!(
-                "Requested {requested}, CLI returned {model}; no model fallback allowed"
-            )));
-        }
+    if let Some(model) = &actual
+        && !matches_requested_model(requested, model)
+    {
+        return Err(TransportError::Other(format!(
+            "Requested {requested}, CLI returned {model}; no model fallback allowed"
+        )));
     }
     Ok(Response::Structured {
         result: CallResult {
@@ -833,5 +831,55 @@ mod tests {
         };
         let (result, _) = tokio::join!(invoke(&script, call, &token), task);
         assert_matches!(result, Err(TransportError::Cancelled));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn early_exit_preserves_cli_error_despite_stdin_epipe() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("early-exit-cli");
+        // Exit immediately with a quota error without reading stdin.
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'usage limit exceeded' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let request = crate::contract::ChunkRequest {
+            system: "Read".into(),
+            // Larger than typical OS pipe buffer so write_all hits EPIPE.
+            user: "x".repeat(512 * 1024),
+            tool_name: "result".into(),
+            tool_schema: json!({"type":"object"}),
+        };
+        let call = ModelCall {
+            model: crate::models::model("claude-cli/opus").unwrap(),
+            request: &request,
+            max_tokens: 50,
+            reasoning: Reasoning::High,
+            meta: crate::gateway::CallMeta {
+                cookbook: "test",
+                chunk: "test",
+                purpose: "test",
+                gateway_cache: false,
+            },
+        };
+        let err = invoke(&script, call, &CancelToken::new())
+            .await
+            .unwrap_err();
+        assert_matches!(err, TransportError::Allowance(msg) if msg.contains("usage limit exceeded"));
+    }
+
+    #[test]
+    fn claude_model_usage_fallback_accepts_dated_model_ids() {
+        let v = json!({
+            "structured_output": {"entries": []},
+            "modelUsage": {"claude-sonnet-5-20260101": {}},
+            "usage": {"input_tokens": 5, "output_tokens": 2}
+        });
+        let response =
+            decode_output(true, "claude-sonnet-5", true, v.to_string().as_bytes(), b"").unwrap();
+        assert_eq!(response.actual_model(), Some("claude-sonnet-5-20260101"));
     }
 }

@@ -100,17 +100,19 @@ fn extract_saves_a_run_that_lists_opens_and_deletes() -> Result {
     assert_eq!(extraction.report.calls.len(), transport.calls());
     let recipe = extraction.cookbook.recipes().next().unwrap();
     assert!(!recipe.sections.is_empty());
-    if let Some(photo) = recipe.photos.first() {
-        let image = backend::core(
-            "book_image",
-            serde_json::json!({ "book": fixture.book(), "image": photo.path }),
-        )?;
-        assert!(
-            image["dataUrl"]
-                .as_str()
-                .is_some_and(|u| u.starts_with("data:image/"))
-        );
-    }
+    let photo = recipe
+        .photos
+        .first()
+        .ok_or("expected at least one recipe photo")?;
+    let image = backend::core(
+        "book_image",
+        serde_json::json!({ "book": fixture.book(), "image": photo.path }),
+    )?;
+    assert!(
+        image["dataUrl"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("data:image/"))
+    );
 
     // A cancelled run is discarded, never saved.
     let cancelled = CancelToken::new();

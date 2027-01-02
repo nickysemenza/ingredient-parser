@@ -46,10 +46,23 @@ pub(crate) fn is_prep_token(word: &str) -> bool {
         || crate::parser::vocab::INTENSIFIER_ADVERBS.contains(&wl.as_str())
 }
 
+/// Whether `word` is a purpose gerund (≥5 chars, ends in `"ing"`
+/// case-insensitively, all alphabetic) — e.g. `"brushing"`, `"serving"`.
+pub(crate) fn is_gerund(word: &str) -> bool {
+    word.len() >= 5
+        && word
+            .get(word.len() - 3..)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case("ing"))
+        && word.chars().all(char::is_alphabetic)
+}
+
 /// Byte index of the `)` that closes the `(` opening at the start of `input`.
 /// Returns `None` if `input` does not start with `(` at depth zero, or the
 /// parentheses are unbalanced. Depth-aware, so nested parens are handled.
 pub(crate) fn matching_close_paren(input: &str) -> Option<usize> {
+    if !input.starts_with('(') {
+        return None;
+    }
     let mut depth = 0usize;
     for (index, character) in input.char_indices() {
         match character {
@@ -148,5 +161,21 @@ mod tests {
         assert_eq!(matching_close_paren("(no close here"), None);
         // Extra close before any open bottoms out the depth counter.
         assert_eq!(matching_close_paren(") stray"), None);
+    }
+
+    #[test]
+    fn matching_close_paren_requires_leading_open() {
+        assert_eq!(matching_close_paren("abc (def) ghi"), None);
+        assert_eq!(matching_close_paren(" (def)"), None);
+        assert_eq!(matching_close_paren(""), None);
+    }
+
+    #[test]
+    fn is_gerund_is_case_insensitive() {
+        assert!(is_gerund("brushing"));
+        assert!(is_gerund("BRUSHING"));
+        assert!(is_gerund("Brushing"));
+        assert!(!is_gerund("king"));
+        assert!(!is_gerund("123ing"));
     }
 }

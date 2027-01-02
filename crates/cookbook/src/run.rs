@@ -374,7 +374,9 @@ impl<T: ModelExecutor, C: ChunkCache> Shared<'_, T, C> {
                     Err(CallError::Transport(
                         TransportError::Timeout | TransportError::Connect,
                     )) => {
-                        self.transport.sleep(transient_backoff_ms(0)).await;
+                        if attempt < ATTEMPTS_PER_MODEL {
+                            self.transport.sleep(transient_backoff_ms(0)).await;
+                        }
                         continue;
                     }
                     Err(CallError::Transport(
@@ -848,6 +850,24 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
         settled_results[chunk_index].report.flags.push(flag);
     }
 
+    let refresh_crosscheck = |settled_results: &mut [ChunkResult]| -> CrossCheck {
+        let (recheck, flags) = crosscheck(
+            input.book,
+            input.nav,
+            input.chunks,
+            &extracted_titles(settled_results),
+        );
+        for r in settled_results.iter_mut() {
+            r.report
+                .flags
+                .retain(|f| !matches!(f, Flag::MissingNavTitle { .. } | Flag::PhantomTitle { .. }));
+        }
+        for (chunk_index, flag) in flags {
+            settled_results[chunk_index].report.flags.push(flag);
+        }
+        recheck
+    };
+
     // Phase 3: a different model re-reads flagged chunks.
     if input.options.second_opinion {
         let jobs: Vec<(usize, (usize, &'static Model), String)> = settled_results
@@ -860,7 +880,11 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
                     .as_deref()
                     .and_then(|id| ladder.iter().find(|(_, m)| m.id == id))
                     .map(|(t, _)| *t)?;
-                let next = ladder.get(tier + 1).copied()?;
+                let next = ladder
+                    .iter()
+                    .copied()
+                    .skip(tier + 1)
+                    .find(|(_, m)| !shared.is_exhausted(m))?;
                 Some((
                     r.chunk_index,
                     next,
@@ -907,28 +931,16 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
                 }
                 settled_results[index].report.second_opinion = Some(opinion);
             }
-            let (recheck, flags) = crosscheck(
-                input.book,
-                input.nav,
-                input.chunks,
-                &extracted_titles(&settled_results),
-            );
-            check = recheck;
-            for r in &mut settled_results {
-                r.report.flags.retain(|f| {
-                    !matches!(f, Flag::MissingNavTitle { .. } | Flag::PhantomTitle { .. })
-                });
-            }
-            for (chunk_index, flag) in flags {
-                settled_results[chunk_index].report.flags.push(flag);
-            }
+            check = refresh_crosscheck(&mut settled_results);
         }
     }
 
     // Phase 3.5: optional post-extraction QA gate via DecisionTransport.
+    let mut qa_cancelled = false;
     if let Some(decision) = decision {
         for r in &mut settled_results {
             if cancel.is_cancelled() {
+                qa_cancelled = true;
                 break;
             }
             let Some(lowered) = &r.lowered else {
@@ -960,16 +972,38 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
                     .collect(),
                 titles: lowered.items.iter().map(|i| i.title.clone()).collect(),
             };
-            if let Ok(QaVerdict::Escalate) = decision.qa_chunk(&summary, cancel).await
-                && !r
-                    .report
-                    .flags
-                    .iter()
-                    .any(|f| matches!(f, Flag::QaEscalated))
-            {
-                r.report.flags.push(Flag::QaEscalated);
+            match decision.qa_chunk(&summary, cancel).await {
+                Ok(QaVerdict::Escalate) => {
+                    if !r
+                        .report
+                        .flags
+                        .iter()
+                        .any(|f| matches!(f, Flag::QaEscalated))
+                    {
+                        r.report.flags.push(Flag::QaEscalated);
+                    }
+                }
+                Err(TransportError::Cancelled) => {
+                    qa_cancelled = true;
+                    break;
+                }
+                Ok(QaVerdict::Pass) | Err(_) => {}
             }
         }
+        if cancel.is_cancelled() {
+            qa_cancelled = true;
+        }
+    }
+    if qa_cancelled {
+        return RunOutput {
+            chunks: settled_results,
+            calls: take_calls(&shared),
+            crosscheck: check,
+            escalation: None,
+            eta_trace,
+            incomplete: true,
+            cancelled: true,
+        };
     }
 
     // Phase 4: targeted escalation for flagged/failed/QA-escalated chunks.
@@ -1093,21 +1127,7 @@ pub async fn run_with_decision<T: ModelExecutor, C: ChunkCache, D: DecisionTrans
                         settled_results[index].report.attempts = attempts;
                     }
                 }
-                let (recheck, flags) = crosscheck(
-                    input.book,
-                    input.nav,
-                    input.chunks,
-                    &extracted_titles(&settled_results),
-                );
-                check = recheck;
-                for r in &mut settled_results {
-                    r.report.flags.retain(|f| {
-                        !matches!(f, Flag::MissingNavTitle { .. } | Flag::PhantomTitle { .. })
-                    });
-                }
-                for (chunk_index, flag) in flags {
-                    settled_results[chunk_index].report.flags.push(flag);
-                }
+                check = refresh_crosscheck(&mut settled_results);
                 escalation = Some(Escalation {
                     reason,
                     flagged_fraction: fraction,
@@ -1760,12 +1780,11 @@ mod tests {
             && r.report.flags.is_empty()));
         assert!(!out.incomplete);
         // With a single-model ladder there is nowhere to go.
-        let (b2, c2) = (book.clone(), chunks.clone());
+        let c2 = chunks.clone();
         let transport = ScriptedTransport::new(move |req, _| {
             let (_, chunk_id, _) = request_meta(req).unwrap();
             let chunk = c2.iter().find(|c| c.id == chunk_id).unwrap();
             let ignored: Vec<usize> = (2..chunk.lines()).collect();
-            let _ = &b2;
             Ok(tool_response(
                 Route::CompatChat,
                 &json!({"items":[{"title":[0],"sections":[{"ingredients":[1]}]}],"ignored":ignored}),
@@ -1790,10 +1809,8 @@ mod tests {
         );
     }
 
-    /// Unassigned lines flag their chunk, and the chunk's own second opinion
-    /// re-reads it, but they never add up to a whole-book re-read: they are
-    /// mostly the page furniture `lower` ignores on the model's behalf, which
-    /// a stronger model would skip just the same.
+    /// Unlisted lines default to ignored in v2, so bare page furniture left
+    /// out by the model emits neither soft flags nor whole-book escalation.
     #[tokio::test]
     async fn unassigned_lines_alone_do_not_escalate() {
         let mut html = String::new();
@@ -1979,5 +1996,160 @@ mod tests {
             out.chunks[3].report.final_model.as_deref(),
             Some("claude-haiku-4-5")
         );
+    }
+
+    #[tokio::test]
+    async fn timeout_does_not_sleep_after_final_attempt() {
+        struct TimeoutExecutor {
+            sleeps: AtomicUsize,
+        }
+        impl ModelExecutor for TimeoutExecutor {
+            async fn execute(
+                &self,
+                _: crate::executor::ModelCall<'_>,
+                _: &CancelToken,
+            ) -> Result<crate::executor::Response, TransportError> {
+                Err(TransportError::Timeout)
+            }
+            async fn sleep(&self, _: u64) {
+                self.sleeps.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let (book, nav, chunks) = book();
+        let single_chunk = vec![chunks[0].clone()];
+        let opts = options(false, false);
+        let inp = input(
+            &book,
+            &nav,
+            &single_chunk,
+            ladder(&["gemini-2.5-flash"]),
+            &opts,
+        );
+        let executor = TimeoutExecutor {
+            sleeps: AtomicUsize::new(0),
+        };
+        let out = run(&inp, &executor, &NoCache, &CancelToken::new(), &mut |_| {}).await;
+        assert!(out.incomplete);
+        assert_eq!(
+            executor.sleeps.load(Ordering::SeqCst),
+            ATTEMPTS_PER_MODEL - 1,
+            "should sleep only between retries, not after the final attempt"
+        );
+    }
+
+    #[tokio::test]
+    async fn phase_3_second_opinion_skips_exhausted_models() {
+        let (book, nav, chunks) = book();
+        let (b, c) = (book.clone(), chunks.clone());
+        let transport = ScriptedTransport::new(move |req, _| {
+            let (model_id, chunk_id, _) = request_meta(req).unwrap();
+            if chunk_id == "k000" && model_id == "gemini-2.5-flash" {
+                // Force k000 onto tier 1 in Phase 1.
+                return Ok(error_response(400, "bad"));
+            }
+            if model_id == "claude-haiku-4-5" {
+                // Tier 1 is credit-exhausted during Phase 1.
+                return Ok(error_response(402, "You have no credits remaining"));
+            }
+            if chunk_id == "k001" && model_id == "gemini-2.5-flash" {
+                // Flagged on tier 0 (missing ingredients ignored).
+                let chunk = c.iter().find(|c| c.id == chunk_id).unwrap();
+                let ignored: Vec<usize> = (2..chunk.lines()).collect();
+                return Ok(tool_response(
+                    Route::CompatChat,
+                    &json!({"items":[{"title":[0],"sections":[{"ingredients":[1]}]}],"ignored":ignored}),
+                    Usage::default(),
+                    false,
+                ));
+            }
+            Ok(oracle_answer(req, &b, &c))
+        });
+        let (out, phases) = drive(
+            &transport,
+            &NoCache,
+            &book,
+            &nav,
+            &chunks,
+            ladder(&["gemini-2.5-flash", "claude-haiku-4-5"]),
+            &options(true, false),
+        )
+        .await;
+        assert!(
+            !phases.iter().any(|p| p.phase == Phase::SecondOpinion),
+            "should not start Phase::SecondOpinion when tier 1 is already exhausted"
+        );
+        assert!(
+            out.chunks[1].report.second_opinion.is_none(),
+            "should not record misleading SecondOpinion for exhausted model"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_qa_gate_sets_cancelled_and_skips_phase_4() {
+        use crate::decision::{
+            DecisionTransport, ImageClass, ImageSummary, SectionClass, SectionSummary,
+        };
+
+        struct CancelOnQa;
+        impl DecisionTransport for CancelOnQa {
+            async fn classify_section(
+                &self,
+                _: &SectionSummary,
+                _: &CancelToken,
+            ) -> Result<SectionClass, TransportError> {
+                Ok(SectionClass::SingleRecipe)
+            }
+            async fn classify_image(
+                &self,
+                _: &ImageSummary,
+                _: &CancelToken,
+            ) -> Result<ImageClass, TransportError> {
+                Ok(ImageClass::FinishedDish)
+            }
+            async fn qa_chunk(
+                &self,
+                summary: &ChunkQaSummary,
+                cancel: &CancelToken,
+            ) -> Result<QaVerdict, TransportError> {
+                if summary.chunk_index == 0 {
+                    Ok(QaVerdict::Escalate)
+                } else {
+                    cancel.cancel();
+                    Err(TransportError::Cancelled)
+                }
+            }
+        }
+
+        let (book, nav, chunks) = book();
+        let (b, c) = (book.clone(), chunks.clone());
+        let transport = ScriptedTransport::new(move |req, _| Ok(oracle_answer(req, &b, &c)));
+        let opts = options(false, true);
+        let inp = input(
+            &book,
+            &nav,
+            &chunks,
+            ladder(&["gemini-2.5-flash", "claude-haiku-4-5"]),
+            &opts,
+        );
+        let cancel = CancelToken::new();
+        let mut phases = Vec::new();
+        let out = run_with_decision(
+            &inp,
+            &transport,
+            Some(&CancelOnQa),
+            &NoCache,
+            &cancel,
+            &mut |p| {
+                if phases.last() != Some(&p.phase) {
+                    phases.push(p.phase);
+                }
+            },
+        )
+        .await;
+        assert!(out.cancelled);
+        assert!(out.incomplete);
+        assert!(out.escalation.is_none());
+        assert!(!phases.contains(&Phase::Escalation));
+        assert_eq!(transport.calls_with_purpose("escalation"), 0);
     }
 }

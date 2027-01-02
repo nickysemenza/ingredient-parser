@@ -282,6 +282,13 @@ pub(crate) fn extract_brand(surface: &str) -> Option<String> {
     None
 }
 
+/// True when `surface` is *solely* a recognized brand name (e.g. `"Hellmann's"`,
+/// `"Best Foods"`), with no trailing food noun attached.
+fn is_standalone_brand(surface: &str) -> bool {
+    let norm = normalize_punctuation(surface).to_lowercase();
+    KNOWN_BRANDS.iter().any(|&(key, _)| norm == key)
+}
+
 /// Strip a recognized brand prefix from a lowercased normalized name if a
 /// meaningful food name remains after it.
 fn strip_brand_prefix(lower: &str) -> &str {
@@ -460,7 +467,7 @@ pub(crate) fn infer_density_qualifier(
 /// Scan a short phrase for a density qualifier token (e.g. `"finely chopped"` ->
 /// `Some(DensityQualifier::Chopped)`).
 pub(crate) fn find_density_qualifier_in_text(text: &str) -> Option<DensityQualifier> {
-    // Priority scan: specific packing/state cues before generic cut forms.
+    // Left-to-right token scan returning the first recognized density qualifier.
     let lower = normalize_punctuation(text).to_lowercase();
     for word in lower.split(|c: char| !c.is_alphanumeric() && c != '-') {
         if let Some(q) = DensityQualifier::from_keyword(word) {
@@ -606,7 +613,6 @@ const SINGULARIZE_EXCEPTIONS: &[&str] = &[
     "species",
     "allspice",
     "anise",
-    "peppercorns", // handled below -> peppercorn
 ];
 
 /// Deterministically normalize a raw or surface ingredient name into a clean
@@ -695,8 +701,10 @@ fn normalize_punctuation(input: &str) -> String {
     out
 }
 
-fn has_word_or_phrase(haystack: &str, needle: &str) -> bool {
-    let mut start = 0;
+fn find_word_phrase(haystack: &str, needle: &str, mut start: usize) -> Option<usize> {
+    if needle.is_empty() {
+        return None;
+    }
     while let Some(rel) = haystack[start..].find(needle) {
         let pos = start + rel;
         let end = pos + needle.len();
@@ -711,41 +719,27 @@ fn has_word_or_phrase(haystack: &str, needle: &str) -> bool {
                 .next()
                 .is_some_and(|c| c.is_alphanumeric() || c == '-');
         if before_ok && after_ok {
-            return true;
+            return Some(pos);
         }
-        start = pos + needle.chars().next().map_or(1, char::len_utf8);
+        start = pos + haystack[pos..].chars().next().map_or(1, char::len_utf8);
     }
-    false
+    None
+}
+
+fn has_word_or_phrase(haystack: &str, needle: &str) -> bool {
+    find_word_phrase(haystack, needle, 0).is_some()
 }
 
 fn replace_word_phrase(haystack: &str, from: &str, to: &str) -> String {
-    if !haystack.contains(from) {
+    if from.is_empty() || !haystack.contains(from) {
         return haystack.to_string();
     }
     let mut out = String::with_capacity(haystack.len() + to.len());
     let mut cursor = 0;
-    while let Some(rel) = haystack[cursor..].find(from) {
-        let pos = cursor + rel;
-        let end = pos + from.len();
-        let before_ok = pos == 0
-            || !haystack[..pos]
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_alphanumeric() || c == '-');
-        let after_ok = end == haystack.len()
-            || !haystack[end..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_alphanumeric() || c == '-');
-        if before_ok && after_ok {
-            out.push_str(&haystack[cursor..pos]);
-            out.push_str(to);
-            cursor = end;
-        } else {
-            let step = haystack[pos..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&haystack[cursor..pos + step]);
-            cursor = pos + step;
-        }
+    while let Some(pos) = find_word_phrase(haystack, from, cursor) {
+        out.push_str(&haystack[cursor..pos]);
+        out.push_str(to);
+        cursor = pos + from.len();
     }
     out.push_str(&haystack[cursor..]);
     out
@@ -801,29 +795,12 @@ fn singularize_food_word(word: &str) -> String {
     if word.len() <= 2 {
         return word.to_string();
     }
-    // Check explicit exceptions (excluding "peppercorns" which we do want singular).
-    if SINGULARIZE_EXCEPTIONS.contains(&word) && word != "peppercorns" {
+    if SINGULARIZE_EXCEPTIONS.contains(&word) {
         return word.to_string();
     }
     // Words ending in `'s` possessive are not plurals.
     if word.ends_with("'s") {
         return word.to_string();
-    }
-    // Specific culinary words ending in `-s` that shouldn't lose `s` or have
-    // irregular singulars.
-    match word {
-        "chiles" => return "chile".to_string(),
-        "peaches" => return "peach".to_string(),
-        "radishes" => return "radish".to_string(),
-        "squashes" => return "squash".to_string(),
-        "olives" => return "olive".to_string(),
-        "cloves" => return "clove".to_string(),
-        "chives" => return "chives".to_string(),
-        "jalapeños" => return "jalapeño".to_string(),
-        "poblanos" => return "poblano".to_string(),
-        "serranos" => return "serrano".to_string(),
-        "habaneros" => return "habanero".to_string(),
-        _ => {}
     }
     singular(word).into_owned()
 }
@@ -1017,17 +994,11 @@ fn extract_shared_right_tail(right_words: &[&str]) -> Option<String> {
     }
 
     // Check if the right side starts with a recognized brand (e.g. "Best Foods mayonnaise").
-    let right_joined = right_words.join(" ");
-    let right_lower = normalize_punctuation(&right_joined).to_lowercase();
-    for &(brand_key, _) in KNOWN_BRANDS {
-        if let Some(rest) = right_lower.strip_prefix(brand_key)
-            && rest.starts_with(char::is_whitespace)
-        {
-            let brand_word_count = brand_key.split_whitespace().count();
-            if brand_word_count < right_words.len() {
-                return Some(right_words[brand_word_count..].join(" "));
-            }
-        }
+    let right_lower = normalize_punctuation(&right_words.join(" ")).to_lowercase();
+    let stripped = strip_brand_prefix(&right_lower);
+    let tail_words = stripped.split_whitespace().count();
+    if stripped.len() != right_lower.len() && tail_words < right_words.len() {
+        return Some(right_words[right_words.len() - tail_words..].join(" "));
     }
 
     // Skip any leading prep words on the right ("melted" in "melted coconut oil").
@@ -1103,8 +1074,8 @@ fn is_shared_head_left(left: &str, right_words: &[&str]) -> bool {
         return false;
     }
     // Single-word left is a known color/flavor/form/variety/oil/stock/brand modifier
-    // OR left is a recognized brand (e.g. "Hellmann's").
-    if extract_brand(left).is_some() {
+    // OR left is a standalone recognized brand (e.g. "Hellmann's", not "Kerrygold butter").
+    if is_standalone_brand(left) {
         return true;
     }
     is_shared_head_modifier(&lower)
@@ -1525,5 +1496,28 @@ mod tests {
         assert_eq!(rel, ItemsRelation::Single);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].canonical_name, "potato");
+    }
+
+    #[test]
+    fn brand_plus_food_alternative_does_not_graft_right_head_noun() {
+        for (input, left, right) in [
+            (
+                "Kerrygold butter or olive oil",
+                "Kerrygold butter",
+                "olive oil",
+            ),
+            ("Maldon salt or coconut oil", "Maldon salt", "coconut oil"),
+            ("Heinz ketchup or hot sauce", "Heinz ketchup", "hot sauce"),
+            (
+                "Hellmann's or Best Foods mayonnaise",
+                "Hellmann's mayonnaise",
+                "Best Foods mayonnaise",
+            ),
+        ] {
+            let (items, rel) = build_items_and_relation(input, &[], None);
+            assert_eq!(rel, ItemsRelation::Alternate, "input: {input}");
+            let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+            assert_eq!(names, vec![left, right], "input: {input}");
+        }
     }
 }

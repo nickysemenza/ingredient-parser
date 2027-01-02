@@ -276,7 +276,6 @@ impl Oracle {
         let mut drafts: Vec<Draft> = Vec::new();
         let mut captions = Vec::new();
         let mut chapter_headings = Vec::new();
-        let mut ignored = Vec::new();
         let mut last_title_local: Option<usize> = None;
         for local in 0..chunk.lines() {
             let line = &book.lines[chunk.global(local)];
@@ -333,7 +332,6 @@ impl Oracle {
                         ..Default::default()
                     });
                 } else {
-                    ignored.push(local);
                     continue;
                 }
             }
@@ -341,7 +339,7 @@ impl Oracle {
                 continue;
             };
             if draft.ignore {
-                ignored.push(local);
+                continue;
             } else if draft.heading {
                 draft.description.push(local);
             } else if has(classes, r.title) && starts(r.yield_prefixes) || has(classes, r.yield_) {
@@ -365,15 +363,12 @@ impl Oracle {
                 draft.notes.push(local);
             } else if has(classes, r.equipment) {
                 draft.equipment.push(local);
-            } else {
-                ignored.push(local);
             }
         }
 
         let mut items = Vec::new();
         for mut d in drafts {
             if d.ignore {
-                ignored.extend(d.title.iter().copied());
                 continue;
             }
             if d.heading && d.content_lines() == 0 {
@@ -424,7 +419,6 @@ impl Oracle {
                 "sections": sections,
             }));
         }
-        let _ = ignored; // Unlisted lines default to ignored in v2.
         json!({
             "items": items,
             "captions": crate::contract::LineSelection::from_indices(&captions),

@@ -186,7 +186,12 @@ pub fn scrape(body: &str, url: &str) -> Result<ScrapedRecipe, ScrapeError> {
     // Prefer LD+JSON, enriching flattened ingredient lists with DOM group
     // headings (WPRM / Tasty / Mediavine) when available. Fall back to
     // structured HTML extractors on *any* LD+JSON failure.
-    let from_ld = match extract_ld(&dom) {
+    //
+    // `scrape_from_ld_blocks` already runs `clean_text()` once before DOM
+    // enrichment (so decoded HowToSection names match decoded DOM headings),
+    // while DOM extractors receive already-decoded text from `html5ever` (and
+    // `scrape_next_data` cleans its own raw `<script>` JSON).
+    let from_ld = match extract_ld(&dom, url) {
         Ok(ld_blocks) => scrape_from_ld_blocks(&ld_blocks, url).map(|mut recipe| {
             enrich_sections_from_dom(&dom, &mut recipe);
             recipe
@@ -194,14 +199,9 @@ pub fn scrape(body: &str, url: &str) -> Result<ScrapedRecipe, ScrapeError> {
         Err(e) => Err(e),
     };
 
-    let res = from_ld.or_else(|ld_err| {
+    from_ld.or_else(|ld_err| {
         info!("ld+json scrape failed ({ld_err}); falling back to HTML");
         scrape_from_html(&dom, url)
-    });
-
-    res.map(|mut r| {
-        r.clean_text();
-        r
     })
 }
 
@@ -267,5 +267,87 @@ mod tests {
         assert_eq!(scraped.category, meta.category);
         assert_eq!(scraped.notes, meta.notes);
         assert_eq!(scraped.equipment, meta.equipment);
+    }
+
+    #[test]
+    fn json_ld_cleans_once_before_dom_enrichment_without_overdecoding_dom() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<head>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Recipe",
+  "name": "Mac &amp;amp;amp;lt;Cheese&amp;amp;amp;gt;",
+  "recipeIngredient": ["1 lb elbow pasta", "2 cups cheddar"],
+  "recipeInstructions": [
+    {
+      "@type": "HowToSection",
+      "name": "Mac &amp; Cheese",
+      "itemListElement": [{ "@type": "HowToStep", "text": "Combine pasta and sauce." }]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+  <div class="wprm-recipe-container">
+    <div class="wprm-recipe-ingredient-group">
+      <h4 class="wprm-recipe-group-name">Mac &amp; Cheese</h4>
+      <ul>
+        <li class="wprm-recipe-ingredient">1 lb elbow pasta &amp;lt;fresh&amp;gt;</li>
+        <li class="wprm-recipe-ingredient">2 cups cheddar</li>
+      </ul>
+    </div>
+  </div>
+</body>
+</html>"#;
+
+        let recipe = scrape(html, "https://example.com/mac").unwrap();
+        // JSON-LD clean_text runs once (capped at 3 passes), not twice (6 passes).
+        assert_eq!(recipe.name, "Mac &amp;lt;Cheese&amp;gt;");
+        // JSON-LD HowToSection name was decoded before enrich_sections_from_dom,
+        // so it matched the decoded WPRM DOM heading.
+        assert_eq!(recipe.sections.len(), 1);
+        assert_eq!(recipe.sections[0].name.as_deref(), Some("Mac & Cheese"));
+        // DOM-enriched ingredient text was already decoded by html5ever and
+        // must not be decoded a second time into `<fresh>`.
+        assert_eq!(
+            recipe.sections[0].ingredients,
+            vec!["1 lb elbow pasta &lt;fresh&gt;", "2 cups cheddar"]
+        );
+    }
+
+    #[test]
+    fn html_extractors_do_not_overdecode_dom_entities_and_decode_title() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<head><title>Mac &amp; Cheese &amp;lt;Baked&amp;gt;</title></head>
+<body>
+  <div class="wprm-recipe-container">
+    <div class="wprm-recipe-ingredient-group">
+      <ul>
+        <li class="wprm-recipe-ingredient">1 cup milk &amp;lt;whole&amp;gt;</li>
+      </ul>
+    </div>
+    <div class="wprm-recipe-instruction-group">
+      <ol>
+        <li class="wprm-recipe-instruction"><div class="wprm-recipe-instruction-text">Bake &amp;lt;30 min&amp;gt;.</div></li>
+      </ol>
+    </div>
+  </div>
+</body>
+</html>"#;
+
+        let recipe = scrape(html, "https://example.com/wprm-entities").unwrap();
+        assert_eq!(recipe.name, "Mac & Cheese &lt;Baked&gt;");
+        assert_eq!(
+            recipe.ingredients().collect::<Vec<_>>(),
+            vec!["1 cup milk &lt;whole&gt;"]
+        );
+        assert_eq!(
+            recipe.instructions().collect::<Vec<_>>(),
+            vec!["Bake &lt;30 min&gt;."]
+        );
     }
 }

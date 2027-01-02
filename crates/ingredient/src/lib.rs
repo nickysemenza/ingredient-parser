@@ -873,27 +873,6 @@ impl IngredientParser {
         }
     }
 
-    /// Parse a string containing one or more measurements, e.g. `12 grams` or
-    /// `120 grams / 1 cup`.
-    ///
-    /// Returns the parsed [`Measure`]s, or an error if no measurement is found.
-    ///
-    /// ```
-    /// use ingredient::{IngredientParser,unit::Measure};
-    /// let ip = IngredientParser::new();
-    /// assert_eq!(
-    ///    ip.parse_amount("120 grams").unwrap(),
-    ///    vec![Measure::new("grams",120.0)]
-    ///  );
-    /// assert_eq!(
-    ///    ip.parse_amount("120 grams / 1 cup").unwrap(),
-    ///    vec![Measure::new("grams",120.0),Measure::new("cup", 1.0)]
-    ///  );
-    /// assert_eq!(
-    ///    ip.parse_amount("120 grams / 1 cup / 1 whole").unwrap(),
-    ///    vec![Measure::new("grams",120.0),Measure::new("cup", 1.0),Measure::new("whole", 1.0)]
-    ///  );
-    /// ```
     /// Parse a bare quantity: the inverse of [`util::format_quantity_ascii`].
     ///
     /// Accepts whole numbers, decimals (including a decimal comma), fractions,
@@ -931,6 +910,27 @@ impl IngredientParser {
         }
     }
 
+    /// Parse a string containing one or more measurements, e.g. `12 grams` or
+    /// `120 grams / 1 cup`.
+    ///
+    /// Returns the parsed [`Measure`]s, or an error if no measurement is found.
+    ///
+    /// ```
+    /// use ingredient::{IngredientParser,unit::Measure};
+    /// let ip = IngredientParser::new();
+    /// assert_eq!(
+    ///    ip.parse_amount("120 grams").unwrap(),
+    ///    vec![Measure::new("grams",120.0)]
+    ///  );
+    /// assert_eq!(
+    ///    ip.parse_amount("120 grams / 1 cup").unwrap(),
+    ///    vec![Measure::new("grams",120.0),Measure::new("cup", 1.0)]
+    ///  );
+    /// assert_eq!(
+    ///    ip.parse_amount("120 grams / 1 cup / 1 whole").unwrap(),
+    ///    vec![Measure::new("grams",120.0),Measure::new("cup", 1.0),Measure::new("whole", 1.0)]
+    ///  );
+    /// ```
     #[tracing::instrument(name = "parse_amount", level = "trace", skip_all)]
     pub fn parse_amount(&self, input: &str) -> IngredientResult<Vec<Measure>> {
         let mp = MeasurementParser::new(&self.units, MeasurementMode::IngredientList);

@@ -1,12 +1,14 @@
 import { Image as ImageIcon, Link2, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type Chapter, type ImageRef, type Item, type Recipe, type RecipeRef, type SourceLine, type Step } from "../../api";
+import { api, type Chapter, type ImageRef, type Item, type Recipe, type RecipeRef, type Step } from "../../api";
+import { CONFIDENCE } from "../../components/ingredient";
 import { Split } from "../../components/layout";
 import { Badge, Input, Segmented, Spinner, Tip, type Tone } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { ingredientDisplayName } from "../../lib/ingredient";
 import { InspectPane } from "../parser/InspectPane";
 import { findItem, flattenChapters, formatQuantity, formatSpan } from "./format";
+import { SourceLines } from "./parts";
 
 const KIND: Record<Item["kind"], Tone> = { recipe: "accent", technique: "violet", essay: "neutral" };
 
@@ -108,8 +110,6 @@ function Photo({ image, source, onNeed }: { image: ImageRef; source: string | un
   );
 }
 
-const confidenceTone: Record<string, Tone> = { high: "ok", medium: "neutral", low: "bad" };
-
 function RecipeBody({ recipe, titleOf, inspecting, onInspect, onJump }: { recipe: Recipe; titleOf: (id: string) => string | undefined; inspecting: string | null; onInspect: (raw: string) => void; onJump: (id: string) => void }) {
   const times = recipe.meta.times;
   const timings = (["active", "total", "prep", "cook"] as const).flatMap((k) => (times?.[k] ? [`${k} ${times[k]}`] : []));
@@ -154,7 +154,7 @@ function RecipeBody({ recipe, titleOf, inspecting, onInspect, onJump }: { recipe
                       {quantity && <span className="shrink-0 text-[12px] text-amount tabular-nums">{quantity}</span>}
                       {line.parsed.modifier && <span className="truncate text-[12px] text-violet">{line.parsed.modifier}</span>}
                     </span>
-                    <Badge tone={confidenceTone[line.confidence]}>{line.confidence}</Badge>
+                    <Badge tone={CONFIDENCE[line.confidence]}>{line.confidence}</Badge>
                   </button>
                   {line.refs.map((r, n) => (
                     <RefChip key={n} reference={r} title={titleOf(r.target_id)} onJump={onJump} />
@@ -201,35 +201,6 @@ function Steps({ steps, titleOf, onJump }: { steps: Step[]; titleOf?: (id: strin
   );
 }
 
-/** The book's own lines for an item, so a reviewer can check the extraction
- *  against its source. */
-function SourceView({ bookPath, item }: { bookPath: string; item: Item }) {
-  const [lines, setLines] = useState<SourceLine[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.source(bookPath, item.span.start, item.span.end).then(
-      (value) => live && setLines(value),
-      (e: unknown) => live && setError(String(e)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [bookPath, item.span.start, item.span.end]);
-  if (error) return <p className="text-bad">{error}</p>;
-  if (!lines) return <Spinner />;
-  return (
-    <pre aria-label="Source lines" className="overflow-auto rounded-panel border border-line bg-evidence p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap">
-      {lines.map((line) => (
-        <div key={line.line} className="flex">
-          <span className="mr-4 w-12 shrink-0 text-right text-faint select-none tabular-nums">{line.line}</span>
-          <span>{line.text}</span>
-        </div>
-      ))}
-    </pre>
-  );
-}
-
 /** The selected item, and the ingredient inspector it can open. */
 export function ItemView({ item, chapters, bookPath, onJump }: { item: Item; chapters: Chapter[]; bookPath: string | null; onJump: (id: string) => void }) {
   const [photos, setPhotos] = useState<Record<string, string>>({});
@@ -250,7 +221,16 @@ export function ItemView({ item, chapters, bookPath, onJump }: { item: Item; cha
     [bookPath],
   );
   let body: ReactNode;
-  if (view === "Source" && bookPath) body = <SourceView bookPath={bookPath} item={item} />;
+  if (view === "Source" && bookPath)
+    body = (
+      <SourceLines
+        path={bookPath}
+        start={item.span.start}
+        end={item.span.end}
+        label="Source lines"
+        className="overflow-auto rounded-panel border border-line bg-evidence p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap"
+      />
+    );
   else if (item.kind === "recipe") body = <RecipeBody recipe={item} titleOf={titleOf} inspecting={inspecting} onInspect={setInspecting} onJump={onJump} />;
   else
     body = (

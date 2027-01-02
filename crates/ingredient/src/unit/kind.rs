@@ -3,9 +3,6 @@ use std::{borrow::Cow, fmt, str::FromStr};
 
 use super::Unit;
 
-// NOTE: not `#[non_exhaustive]`, unlike `Unit` (todo 009). The blocker was the
-// removed `ingredient-wasm` crate, which constructed `MeasureKind::Nutrient(_)`
-// externally; nothing outside this crate does now, so it can be added.
 #[derive(Clone, PartialEq, PartialOrd, Debug, Serialize, Deserialize)]
 pub enum MeasureKind {
     Weight,

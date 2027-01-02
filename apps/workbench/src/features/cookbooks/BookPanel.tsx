@@ -15,7 +15,7 @@ import {
 import { Badge, Button, Facts, Select, Spinner, type Tone } from "../../components/ui";
 import { CatalogPanel } from "./Catalog";
 import { formatCost, formatCostRange, formatCount, formatDuration, formatDurationRange, formatEta } from "./format";
-import { Card, Cover, Notes, plural, RunList, subscription } from "./parts";
+import { Card, CLI_MODELS, Cover, Notes, plural, RunList, subscription } from "./parts";
 
 const VERDICT: Record<string, Tone> = { cookbook: "ok", not_cookbook: "bad", ambiguous: "warn" };
 const BACKENDS = [
@@ -23,13 +23,6 @@ const BACKENDS = [
   ["claude-cli", "Claude Code subscription"],
   ["codex-cli", "Codex subscription"],
 ] as const;
-const MODELS: Record<string, [string, string][]> = {
-  "claude-cli": [["opus", "Opus"]],
-  "codex-cli": [
-    ["gpt-5.6-sol", "Sol"],
-    ["gpt-6-astra", "Astra"],
-  ],
-};
 
 export function ExtractionProgress({ progress, onCancel }: { progress: Progress | null; onCancel: () => void }) {
   const fraction = progress && progress.total ? progress.done / progress.total : 0;
@@ -122,7 +115,7 @@ function Extract({
       <div className="flex flex-wrap items-center gap-3">
         <Select aria-label="Backend" disabled={extracting} value={backend} onChange={(e) => {
           setBackend(e.target.value);
-          setModel(MODELS[e.target.value]?.[0][0] ?? "opus");
+          setModel(CLI_MODELS.find((m) => m.backend === e.target.value)?.id ?? "opus");
         }}>
           {BACKENDS.map(([value, label]) => (
             <option key={value} value={value}>
@@ -132,9 +125,9 @@ function Extract({
         </Select>
         {backend !== "gateway" && (
           <Select aria-label="Model" disabled={extracting} value={model} onChange={(e) => setModel(e.target.value)}>
-            {MODELS[backend].map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
+            {CLI_MODELS.filter((m) => m.backend === backend).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
               </option>
             ))}
           </Select>

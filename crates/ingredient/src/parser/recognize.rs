@@ -276,12 +276,7 @@ impl IngredientParser {
                     // names with "of"/"from" (e.g. "cream of tartar", "heart of
                     // palm") from being captured.
                     let tail = &trimmed[after..];
-                    let starts_number = tail
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
-                        || crate::parser::text_number(tail).is_ok();
-                    starts_number.then_some(after)
+                    crate::parser::starts_quantity(tail).then_some(after)
                 })
             })
             .min()?;
@@ -330,10 +325,7 @@ fn starts_with_explicit_quantity(input: &str) -> bool {
         Ok((after, ())) => after,
         Err(_) => input,
     };
-    rest.chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
-        || crate::parser::text_number(rest).is_ok()
+    crate::parser::starts_quantity(rest)
 }
 
 fn is_descriptive_unit(unit: &unit::Unit) -> bool {

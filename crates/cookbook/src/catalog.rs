@@ -120,17 +120,31 @@ pub fn latest(book: &Book) -> Result<Option<Catalog>, String> {
     lookup(book, false)
 }
 fn lookup(book: &Book, finished_only: bool) -> Result<Option<Catalog>, String> {
-    let dir = root()
-        .map_err(|e| e.to_string())?
-        .join(&book.source().sha256);
+    let dir = root().map_err(|e| e.to_string())?;
+    lookup_in(book, &dir, finished_only)
+}
+fn lookup_in(
+    book: &Book,
+    directory: &Path,
+    finished_only: bool,
+) -> Result<Option<Catalog>, String> {
+    let dir = directory.join(&book.source().sha256);
     if !dir.exists() {
         return Ok(None);
     }
     let mut catalogs: Vec<Catalog> = std::fs::read_dir(dir)
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
-        .filter_map(|p| std::fs::read(p.path()).ok())
-        .filter_map(|b| serde_json::from_slice(&b).ok())
+        .filter_map(|p| {
+            let path = p.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?;
+            let catalog: Catalog = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+            // Ignore archived force-rebuild backups (`{id}-{micros}.json`).
+            (stem == catalog.id).then_some(catalog)
+        })
         .collect();
     catalogs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     let fingerprint = fingerprint(book);
@@ -290,8 +304,13 @@ fn reconcile(catalog: &mut Catalog, book: &Book) {
         catalog.concerns.extend(window.map.concerns.clone());
         for entry in &window.map.entries {
             if let Some(existing) = entries.get_mut(&entry.title_line) {
+                let chapter_conflict = matches!(
+                    (existing.chapter_line, entry.chapter_line),
+                    (Some(a), Some(b)) if a != b
+                );
                 if existing.kind != entry.kind
                     || existing.parent_title_line != entry.parent_title_line
+                    || chapter_conflict
                 {
                     existing.uncertain = true;
                     catalog.concerns.push(format!(
@@ -299,13 +318,22 @@ fn reconcile(catalog: &mut Catalog, book: &Book) {
                         entry.title_line
                     ));
                 }
+                if existing.chapter_line.is_none() {
+                    existing.chapter_line = entry.chapter_line;
+                }
                 existing.start = existing.start.min(entry.start);
                 existing.end = existing.end.max(entry.end);
                 existing.uncertain |= entry.uncertain;
                 existing.continues_before &= entry.continues_before;
                 existing.continues_after &= entry.continues_after;
+                existing.reference_lines.extend(&entry.reference_lines);
+                existing.reference_lines.sort_unstable();
+                existing.reference_lines.dedup();
             } else {
-                entries.insert(entry.title_line, entry.clone());
+                let mut entry = entry.clone();
+                entry.reference_lines.sort_unstable();
+                entry.reference_lines.dedup();
+                entries.insert(entry.title_line, entry);
             }
         }
     }
@@ -545,9 +573,6 @@ pub fn apply(book: &mut Book) -> Result<Option<String>, String> {
     let Some(catalog) = lookup(book, true)? else {
         return Ok(None);
     };
-    if !matches!(catalog.status.as_str(), "complete" | "uncertain") {
-        return Ok(None);
-    }
     book.catalog_id = Some(catalog.id.clone());
     book.catalog_entries = catalog.entries.clone();
     // Repartition within the same size bound. Never skip a source line.
@@ -759,5 +784,126 @@ mod tests {
         let before = fingerprint(&book);
         book.lines.lines[0].clean.text.push_str(" changed");
         assert_ne!(fingerprint(&book), before);
+    }
+
+    #[tokio::test]
+    async fn lookup_ignores_archived_catalog_backups_after_forced_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = fixture();
+        let options = CatalogOptions::default();
+        let ok_reader = Reader {
+            calls: AtomicUsize::new(0),
+            fail_at: usize::MAX,
+        };
+        build_in(
+            &book,
+            &options,
+            &ok_reader,
+            &crate::cache::NoCache,
+            &CancelToken::new(),
+            dir.path(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert!(lookup_in(&book, dir.path(), true).unwrap().is_some());
+
+        // Forced rebuild fails: old finished catalog is archived to `{id}-{micros}.json`,
+        // active catalog is `"failed"`.
+        let force_options = CatalogOptions {
+            force: true,
+            ..Default::default()
+        };
+        let failing_reader = Reader {
+            calls: AtomicUsize::new(0),
+            fail_at: 0,
+        };
+        assert!(
+            build_in(
+                &book,
+                &force_options,
+                &failing_reader,
+                &crate::cache::NoCache,
+                &CancelToken::new(),
+                dir.path(),
+                |_| {},
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            lookup_in(&book, dir.path(), true).unwrap().is_none(),
+            "finished lookup must not fall back to archived backup"
+        );
+        let latest = lookup_in(&book, dir.path(), false).unwrap().unwrap();
+        assert_eq!(latest.status, "failed");
+    }
+
+    #[test]
+    fn reconcile_merges_reference_lines_and_detects_chapter_line_conflicts() {
+        let book = fixture();
+        let mk_entry = |chapter_line, reference_lines| Entry {
+            kind: Kind::Recipe,
+            title_line: 3,
+            start: 3,
+            end: 6,
+            parent_title_line: None,
+            chapter_line,
+            continues_before: false,
+            continues_after: false,
+            reference_lines,
+            layout: String::new(),
+            uncertain: false,
+        };
+        let mk_window = |entry| WindowRecord {
+            start: 0,
+            end: 10,
+            map: WindowMap {
+                entries: vec![entry],
+                concerns: vec![],
+            },
+            audited: false,
+            actual_model: None,
+            audit_model: None,
+            usage: Default::default(),
+            wall_ms: 0,
+        };
+        let mut catalog = Catalog {
+            id: "k".into(),
+            contract: CONTRACT.into(),
+            source_sha: book.source().sha256.clone(),
+            fingerprint: fingerprint(&book),
+            title: book.source().title.clone(),
+            reader: "test".into(),
+            auditor: None,
+            status: "building".into(),
+            error: None,
+            updated_at: String::new(),
+            windows: vec![
+                mk_window(mk_entry(None, vec![5])),
+                mk_window(mk_entry(Some(1), vec![4, 5])),
+            ],
+            entries: vec![],
+            concerns: vec![],
+        };
+        reconcile(&mut catalog, &book);
+        assert_eq!(catalog.entries.len(), 1);
+        assert_eq!(catalog.entries[0].reference_lines, [4, 5]);
+        assert_eq!(catalog.entries[0].chapter_line, Some(1));
+        assert!(!catalog.entries[0].uncertain);
+
+        // Conflicting chapter_line across windows flags uncertainty.
+        catalog
+            .windows
+            .push(mk_window(mk_entry(Some(2), vec![5, 7])));
+        reconcile(&mut catalog, &book);
+        assert_eq!(catalog.entries[0].reference_lines, [4, 5, 7]);
+        assert!(catalog.entries[0].uncertain);
+        assert!(
+            catalog
+                .concerns
+                .iter()
+                .any(|c| c.contains("Conflicting interpretations at line 3"))
+        );
     }
 }

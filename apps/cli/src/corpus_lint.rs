@@ -5,11 +5,11 @@
 //! - **sanity** (default): every non-comment line must parse as JSON; prints the
 //!   row count. Cheap guard against a malformed corpus edit.
 //! - **`--report-stages`**: parse every row through the *traced* path, bucket the
-//!   fired normalize rewrites / matched recognizer / fired refine passes, and
-//!   print per-stage rows-per-pass tables. A closing section lists any pass in the
-//!   parser's static universe (from [`ingredient::trace::pipeline_stage_names`])
-//!   that fired on *zero* corpus rows — a possible dead pass to investigate in
-//!   Phase 2. Report-only: always exits 0.
+//!   fired normalize rewrites / matched recognizer / segment decisions / fired
+//!   refine passes, and print per-stage rows-per-pass tables. A closing section
+//!   lists any pass in the parser's static universe (from
+//!   [`ingredient::trace::pipeline_stage_names`]) that fired on *zero* corpus rows
+//!   — a possible dead pass. Report-only: malformed rows warn rather than failing.
 
 use std::collections::BTreeMap;
 
@@ -111,7 +111,7 @@ fn stage_table(title: &str, universe: &[&str], counts: &FireCounts, total: usize
     format!("{title}\n{}", b.build().with(Style::rounded()))
 }
 
-/// Passes in `universe` that fired on zero rows — possible dead passs.
+/// Passes in `universe` that fired on zero rows — possible dead passes.
 fn zero_coverage<'a>(universe: &[&'a str], counts: &FireCounts) -> Vec<&'a str> {
     universe
         .iter()
@@ -135,6 +135,7 @@ pub fn render_report(cov: &StageCoverage) -> String {
     // Writing into a String is infallible, so the `let _ =` discards a Result
     // that cannot be Err rather than unwrapping (denied by the workspace lints).
     let _ = writeln!(out, "Pass-coverage report over {total} corpus row(s)\n");
+    let mut dead: Vec<(&str, &str)> = Vec::new();
     for (name, universe_names, counts) in [
         ("normalize", universe.normalize, &cov.normalize),
         ("recognize", universe.recognizers, &cov.recognize),
@@ -146,27 +147,12 @@ pub fn render_report(cov: &StageCoverage) -> String {
             "{}\n",
             stage_table(name, universe_names, counts, total)
         );
+        dead.extend(
+            zero_coverage(universe_names, counts)
+                .into_iter()
+                .map(|n| (name, n)),
+        );
     }
-
-    let dead: Vec<(&str, &str)> = zero_coverage(universe.normalize, &cov.normalize)
-        .into_iter()
-        .map(|n| ("normalize", n))
-        .chain(
-            zero_coverage(universe.recognizers, &cov.recognize)
-                .into_iter()
-                .map(|n| ("recognize", n)),
-        )
-        .chain(
-            zero_coverage(universe.segment, &cov.segment)
-                .into_iter()
-                .map(|n| ("segment", n)),
-        )
-        .chain(
-            zero_coverage(universe.refine, &cov.refine)
-                .into_iter()
-                .map(|n| ("refine", n)),
-        )
-        .collect();
 
     let _ = writeln!(out, "ZERO CORPUS COVERAGE (possible dead pass)");
     if dead.is_empty() {

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import type { Confidence, IngredientRow, Inspection, Segment, SegmentField, Stages, TraceNode } from "../api";
 import { copyText } from "../api/platform";
 import { cn } from "../lib/cn";
-import { ingredientCanonicalName, ingredientDisplayName } from "../lib/ingredient";
+import { ingredientCanonicalName, ingredientDisplayName, relationLabel } from "../lib/ingredient";
 import { ActionMenu, Badge, IconButton, JsonView, Tabs, type Tone } from "./ui";
 
 const FIELD_CLASS: Record<SegmentField, string> = {
@@ -53,7 +53,7 @@ export function FieldLegend({ segments }: { segments?: Segment[] }) {
   );
 }
 
-const CONFIDENCE: Record<Confidence, Tone> = { high: "ok", medium: "neutral", low: "bad" };
+export const CONFIDENCE: Record<Confidence, Tone> = { high: "ok", medium: "neutral", low: "bad" };
 
 export function ConfidenceBadge({ row }: { row: Pick<IngredientRow, "confidence" | "reviewReasons"> }) {
   const reasons = row.reviewReasons.map((r) => r.message).join("\n");
@@ -83,12 +83,6 @@ export function Amounts({ amounts, className }: { amounts: string[]; className?:
 }
 
 const humanize = (value: string) => value.replaceAll("_", " ");
-
-function relationLabel(relation: IngredientRow["ingredient"]["items_relation"]): string {
-  if (relation === "alternate") return "Alternates";
-  if (relation === "compound") return "Compound";
-  return "Items";
-}
 
 /** The structured result of one line. */
 export function ResultSummary({ row }: { row: IngredientRow }) {
@@ -282,7 +276,7 @@ export function StagePipeline({ stages }: { stages: Stages | null }) {
         ) : stages.grammar.outcome === "fell_back" ? (
           <p className="text-warn">The grammar failed; the whole line became the name.</p>
         ) : (
-          <p className="text-faint">Skipped.</p>
+          <p className="text-faint">Not recorded.</p>
         )}
       </Step>
       <Step title="Segment" fired={stages.segment.length > 0}>

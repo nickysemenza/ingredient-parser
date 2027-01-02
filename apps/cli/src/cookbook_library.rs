@@ -10,11 +10,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::cookbook::{label_for, open};
 use cookbook::cache::ChunkCache;
 use cookbook::classify::{Classification, classify_structure, classify_with_executor};
 use cookbook::library::{LibraryReport, RowStatus, ShaCache, build_report, scan};
 use cookbook::native::runs;
-use cookbook::{Book, CancelToken, ExtractOptions, Progress};
+use cookbook::{CancelToken, ExtractOptions, Progress};
 use futures::StreamExt;
 use rand::seq::SliceRandom;
 
@@ -60,7 +61,7 @@ pub struct SweepOutcome {
 
 pub async fn sweep(
     args: SweepArgs<'_>,
-    transport: &(impl cookbook::executor::ModelExecutor + Sync),
+    transport: Option<&(impl cookbook::executor::ModelExecutor + Sync)>,
     cache: &(impl ChunkCache + Sync),
 ) -> anyhow::Result<SweepOutcome> {
     let mut shas = ShaCache::open_default();
@@ -91,8 +92,7 @@ pub async fn sweep(
             .books
             .par_iter()
             .map(|book| {
-                let bytes = std::fs::read(&book.path)?;
-                let opened = Book::open(bytes, label_for(&book.path))?;
+                let opened = open(&book.path, &label_for(&book.path))?;
                 let source = opened.source();
                 Ok(Structural {
                     classification: classify_structure(&opened).classification,
@@ -126,9 +126,9 @@ pub async fn sweep(
             }
         };
         if !args.dry_run
+            && let Some(transport) = transport
             && classification == Classification::Ambiguous
-            && let Ok(bytes) = std::fs::read(&book.path)
-            && let Ok(opened) = Book::open(bytes, label_for(&book.path))
+            && let Ok(opened) = open(&book.path, &label_for(&book.path))
         {
             classification = classify_with_executor(&opened, classifier, transport, cache, &cancel)
                 .await?
@@ -223,8 +223,7 @@ pub async fn sweep(
     let mut projected = (0.0f64, 0.0f64);
     let mut estimates: HashMap<String, (f64, f64, usize)> = HashMap::new();
     for c in &pending {
-        let bytes = std::fs::read(&c.path)?;
-        let book = Book::open(bytes, label_for(&c.path))?;
+        let book = open(&c.path, &label_for(&c.path))?;
         let estimate = book.estimate(&args.options, cache)?;
         projected.0 += estimate.cost_usd_low;
         projected.1 += estimate.cost_usd_high;
@@ -268,6 +267,7 @@ pub async fn sweep(
     }
 
     // 4. Extract, a few books at once, under the cost ceiling.
+    let transport = transport.context("library extraction requires a transport")?;
     let spent = Mutex::new(Spend::default());
     let total = pending.len();
     let counter = Mutex::new(0usize);
@@ -330,15 +330,16 @@ pub async fn sweep(
                 "[start {n}/{total}] {} · {} chunks · est ${:.2}–${:.2}",
                 c.title, estimate.2, estimate.0, estimate.1
             );
-            let opened = std::fs::read(&c.path)
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| {
-                    Book::open(bytes, label_for(&c.path)).map_err(|e| e.to_string())
-                });
-            let mut book = match opened {
+            let mut book = match open(&c.path, &label_for(&c.path)) {
                 Ok(b) => b,
                 Err(error) => {
-                    return (c.sha256, RowStatus::Failed { error }, 0.0);
+                    return (
+                        c.sha256,
+                        RowStatus::Failed {
+                            error: format!("{error:#}"),
+                        },
+                        0.0,
+                    );
                 }
             };
             let progress = |p: Progress| {
@@ -515,11 +516,6 @@ fn sample_across_authors(
     }
     let rest: Vec<Candidate> = groups.into_iter().flatten().collect();
     (chosen, rest)
-}
-
-fn label_for(path: &Path) -> String {
-    path.file_stem()
-        .map_or_default(|s| s.to_string_lossy().into_owned())
 }
 
 /// Write `<stem>.json` and `<stem>.md`; returns the two paths.

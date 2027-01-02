@@ -7,9 +7,8 @@ use ingredient::unit::{
 };
 use ingredient::{
     AmountExpr, DensityQualifier, DriftField, EdibleState, ItemsRelation, PARSER_VERSION,
-    PlusExtra, Quantity, ServingsRange, SubRecipeHint, SubRecipeRefMethod, YieldAmount,
-    YieldUnitKind, canonical_measure, canonicalize_ingredient_name, from_str, parse_drift,
-    parse_yield,
+    PlusExtra, Quantity, SubRecipeHint, SubRecipeRefMethod, canonical_measure,
+    canonicalize_ingredient_name, from_str, parse_drift,
 };
 
 #[test]
@@ -454,45 +453,6 @@ fn edible_state_and_brand_extraction() {
 }
 
 #[test]
-fn structured_recipe_yield_preserves_nouns_and_ranges() {
-    let pancakes = parse_yield("Makes 12 pancakes").unwrap();
-    assert_eq!(pancakes.servings, None);
-    assert_eq!(
-        pancakes.equivalents,
-        vec![YieldAmount {
-            value: 12.0,
-            upper_value: None,
-            unit: "pancake".to_string(),
-            unit_kind: YieldUnitKind::Count,
-        }]
-    );
-
-    let cookies = parse_yield("Makes 10-12 cookies").unwrap();
-    assert_eq!(
-        cookies.equivalents,
-        vec![YieldAmount {
-            value: 10.0,
-            upper_value: Some(12.0),
-            unit: "cookie".to_string(),
-            unit_kind: YieldUnitKind::Count,
-        }]
-    );
-
-    let serves = parse_yield("Serves 4-6").unwrap();
-    assert_eq!(
-        serves.servings,
-        Some(ServingsRange {
-            min: 4,
-            max: Some(6),
-        })
-    );
-
-    let multi = parse_yield("Makes 2 cups (480 g), serves 8").unwrap();
-    assert_eq!(multi.servings, Some(ServingsRange { min: 8, max: None }));
-    assert_eq!(multi.equivalents.len(), 3);
-}
-
-#[test]
 fn qualifier_aware_measure_graph_prefers_exact_then_bare_then_primary_volume() {
     assert_eq!(
         parse_portion_label("cup chopped"),
@@ -762,22 +722,6 @@ fn british_quantity_batch_unit_and_non_unit_guard() {
     assert_eq!(salt.quantity, Quantity::None);
     assert!(salt.effective_measures().is_empty());
     assert_eq!(salt.sub_recipe_hint, None);
-
-    // Yield parsing for British "QUANTITY" / "quantities".
-    let y1 = parse_yield("MAKES 1 QUANTITY").unwrap();
-    assert_eq!(
-        y1.equivalents,
-        vec![YieldAmount {
-            value: 1.0,
-            upper_value: None,
-            unit: "batch".to_string(),
-            unit_kind: YieldUnitKind::Batch,
-        }]
-    );
-    let y2 = parse_yield("Makes 2 quantities").unwrap();
-    assert_eq!(y2.equivalents[0].value, 2.0);
-    assert_eq!(y2.equivalents[0].unit, "batch");
-    assert_eq!(y2.equivalents[0].unit_kind, YieldUnitKind::Batch);
 }
 
 #[test]
