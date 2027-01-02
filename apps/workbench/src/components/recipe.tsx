@@ -5,9 +5,8 @@ import { useEffect, useState } from "react";
 import type { RichChunk } from "../api";
 import { cn } from "../lib/cn";
 import { SCALE_PRESETS } from "../lib/examples";
+import { formatMeasure, formatNumber } from "../lib/ingredient";
 import { Tip } from "./ui";
-
-const formatValue = (value: number) => (Number.isInteger(value) ? String(value) : String(+value.toFixed(3)));
 
 export function RichText({ chunks, className }: { chunks: RichChunk[]; className?: string }) {
   return (
@@ -20,12 +19,7 @@ export function RichText({ chunks, className }: { chunks: RichChunk[]; className
             {chunk.text}
           </span>
         ) : (
-          <Tip
-            key={i}
-            label={chunk.amounts
-              .map((m) => `${formatValue(m.value)}${m.upper_value !== undefined ? `–${formatValue(m.upper_value)}` : ""} ${m.unit}`)
-              .join(" · ")}
-          >
+          <Tip key={i} label={chunk.amounts.map(formatMeasure).join(" · ")}>
             <span data-kind="measure" className="rounded-sm bg-amount/12 px-0.5 font-medium text-amount tabular-nums">
               {chunk.text}
             </span>
@@ -36,7 +30,7 @@ export function RichText({ chunks, className }: { chunks: RichChunk[]; className
   );
 }
 
-const label = (factor: number) => (factor === 0.5 ? "½×" : `${formatValue(factor)}×`);
+const label = (factor: number) => (factor === 0.5 ? "½×" : `${formatNumber(factor)}×`);
 
 /** Choose how much to make: presets plus a free value. */
 export function ScaleControl({
@@ -48,12 +42,12 @@ export function ScaleControl({
   onChange: (value: number) => void;
   disabled?: boolean;
 }) {
-  const [text, setText] = useState(formatValue(value));
-  useEffect(() => setText(formatValue(value)), [value]);
+  const [text, setText] = useState(formatNumber(value));
+  useEffect(() => setText(formatNumber(value)), [value]);
   const commit = (raw: string) => {
     const next = Number(raw);
     if (Number.isFinite(next) && next >= 0.01 && next <= 100) onChange(next);
-    else setText(formatValue(value));
+    else setText(formatNumber(value));
   };
   const step = (delta: number) => onChange(Math.max(0.25, Math.min(100, Math.round((value + delta) * 4) / 4)));
   return (

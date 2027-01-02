@@ -57,8 +57,7 @@ crate::lazy_regex!(
 );
 
 crate::lazy_regex!(
-    /// Matches a mixed cross-reference + "optional" parenthetical, reduced to
-    /// "(optional)" by `split_crossref_optional`.
+    /// Matches a mixed cross-reference + "optional" parenthetical.
     pub(crate) CROSS_REF_OPTIONAL,
     r"(?i)\(\s*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below))(?:[\s,;]*(?:to|or|and)?[\s,;]*(?:(?:see\s+)?(?:this page|page\s+\d+)|see\s+(?:here|above|below)))*[\s,;]+optional\s*\)"
 );
@@ -78,9 +77,16 @@ crate::lazy_regex!(
 
 // --- Inner-content predicates ------------------------------------------------
 
-/// The inner is *entirely* a cross-reference (page refs + connectors). Anchored
-/// so the whole inner must match, mirroring `strip_cross_reference`'s scope: a
-/// paren mixing a page ref with real content is not a cross-reference.
+/// Check that `regex` matches the entire parenthesized `inner` (not a nested
+/// substring inside it).
+fn matches_whole_paren(regex: &regex::Regex, inner: &str) -> bool {
+    let wrapped = format!("({inner})");
+    regex
+        .find(&wrapped)
+        .is_some_and(|m| m.as_str().trim() == wrapped)
+}
+
+/// The inner is *entirely* a cross-reference (page refs + connectors).
 pub(crate) fn is_cross_reference(inner: &str) -> bool {
     if matches!(
         inner.trim().to_ascii_lowercase().as_str(),
@@ -88,32 +94,23 @@ pub(crate) fn is_cross_reference(inner: &str) -> bool {
     ) {
         return true;
     }
-    // CROSS_REF matches "(...)"; wrap the inner so the anchored regex sees the
-    // parens it expects, and require the whole span to be consumed.
-    let wrapped = format!("({inner})");
-    CROSS_REF
-        .find(&wrapped)
-        .is_some_and(|m| m.as_str().trim() == wrapped)
+    matches_whole_paren(&CROSS_REF, inner)
 }
 
 /// The inner is exactly a "(see) note(s)" reference.
 pub(crate) fn is_note_reference(inner: &str) -> bool {
-    let wrapped = format!("({inner})");
-    NOTE_REF
-        .find(&wrapped)
-        .is_some_and(|m| m.as_str().trim() == wrapped)
+    matches_whole_paren(&NOTE_REF, inner)
 }
 
 /// The inner contains a "minus" arithmetic-equivalence.
 pub(crate) fn is_minus_equivalence(inner: &str) -> bool {
-    let wrapped = format!("({inner})");
-    MINUS_PAREN.is_match(&wrapped)
+    matches_whole_paren(&MINUS_PAREN, inner)
 }
 
 /// The inner is exactly "optional" (case-insensitive).
 pub(crate) fn is_optional(inner: &str) -> bool {
     inner.trim().eq_ignore_ascii_case("optional")
-        || CROSS_REF_OPTIONAL.is_match(&format!("({inner})"))
+        || matches_whole_paren(&CROSS_REF_OPTIONAL, inner)
         || optional_note(inner).is_some()
 }
 
@@ -184,7 +181,7 @@ pub(crate) fn extract_sub_recipe_ref(inner: &str) -> Option<(Option<u32>, SubRec
     }
 
     if is_cross_reference(trimmed)
-        || CROSS_REF_OPTIONAL.is_match(&format!("({trimmed})"))
+        || matches_whole_paren(&CROSS_REF_OPTIONAL, trimmed)
         || optional_note(trimmed).is_some_and(is_cross_reference)
     {
         return Some((None, SubRecipeRefMethod::ThisPage));
@@ -202,7 +199,7 @@ pub(crate) fn amount_exprs(
     inner: &str,
     units: &std::collections::HashSet<String>,
 ) -> Vec<AmountExpr> {
-    let mut text = inner.trim();
+    let text = inner.trim();
     if text
         .split_whitespace()
         .next_back()
@@ -210,20 +207,8 @@ pub(crate) fn amount_exprs(
     {
         return Vec::new();
     }
-    for prefix in ["about ", "approximately ", "roughly ", "around "] {
-        if text
-            .get(..prefix.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-        {
-            text = text[prefix.len()..].trim_start();
-        }
-    }
-    if !(text
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
-        || crate::parser::text_number(text).is_ok())
-    {
+    let text = crate::parser::strip_approx_prefix(text);
+    if !crate::parser::starts_quantity(text) {
         return Vec::new();
     }
     let parser = MeasurementParser::new(units, MeasurementMode::IngredientList);

@@ -429,11 +429,9 @@ fn test_parse_amount_rejects_garbage(parser: IngredientParser) {
 
 #[test]
 fn test_rich_text_ignores_spelled_numbers() {
-    // Rich (instruction-prose) mode must not read text numbers like "one" as a
-    // quantity, so the prose passes through as a single text span.
     let rich_parser = RichParser::new(Vec::<String>::new());
     let result = rich_parser.parse("add one cup of flour").unwrap();
-    assert!(!result.is_empty());
+    assert_eq!(result, vec![text("add one cup of flour")]);
 }
 
 // ============================================================================

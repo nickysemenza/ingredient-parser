@@ -45,19 +45,11 @@ pub fn parse_unit_mapping(input: &str) -> IngredientResult<ParsedUnitMapping> {
 
     // Try conversion format: "4 lb = $5"
     if let Some((left, right)) = mapping_part.split_once('=') {
-        let a = parse_amount_string(left.trim()).map_err(|reason| {
-            IngredientError::AmountParseError {
-                input: left.trim().to_string(),
-                reason,
-            }
-        })?;
-        let b = parse_amount_string(right.trim()).map_err(|reason| {
-            IngredientError::AmountParseError {
-                input: right.trim().to_string(),
-                reason,
-            }
-        })?;
-        return Ok(ParsedUnitMapping { a, b, source });
+        return Ok(ParsedUnitMapping {
+            a: parse_side(left)?,
+            b: parse_side(right)?,
+            source,
+        });
     }
 
     // Try price-per format: "$5/4lb"
@@ -90,34 +82,22 @@ fn extract_source(input: &str) -> (&str, Option<String>) {
     (input, None)
 }
 
+fn parse_side(part: &str) -> IngredientResult<Measure> {
+    let trimmed = part.trim();
+    parse_amount_string(trimmed).map_err(|reason| IngredientError::AmountParseError {
+        input: trimmed.to_string(),
+        reason,
+    })
+}
+
 /// Try to parse price-per format: "$5/4lb" or "$5/4 lb"
 /// Returns None if not in price-per format, Some(Result) if it looks like price-per
 fn try_parse_price_per(input: &str) -> Option<IngredientResult<(Measure, Measure)>> {
-    // Must start with $ and contain /
-    if !input.starts_with('$') || !input.contains('/') {
+    if !input.starts_with('$') {
         return None;
     }
-
-    // Split on / to get price and amount parts
-    let slash_pos = input.find('/')?;
-    let price_str = &input[..slash_pos];
-    let amount_str = &input[slash_pos + 1..];
-
-    Some((|| {
-        let price = parse_amount_string(price_str.trim()).map_err(|reason| {
-            IngredientError::AmountParseError {
-                input: price_str.trim().to_string(),
-                reason,
-            }
-        })?;
-        let amount = parse_amount_string(amount_str.trim()).map_err(|reason| {
-            IngredientError::AmountParseError {
-                input: amount_str.trim().to_string(),
-                reason,
-            }
-        })?;
-        Ok((price, amount))
-    })())
+    let (price_str, amount_str) = input.split_once('/')?;
+    Some(parse_side(price_str).and_then(|price| Ok((price, parse_side(amount_str)?))))
 }
 
 #[cfg(test)]

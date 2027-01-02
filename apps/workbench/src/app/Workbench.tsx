@@ -5,7 +5,7 @@ import { engine, isDesktop, message } from "../api";
 import { confirmAction, onMenu, quitApp, setCloseBlocked, syncWindow } from "../api/platform";
 import { Kbd, Spinner, Tip } from "../components/ui";
 import { cn } from "../lib/cn";
-import { OPEN_BOOK, useCommands } from "./commands";
+import { requestOpenBook, useCommands } from "./commands";
 import { Palette, openPalette } from "./Palette";
 import { navigate, type Workspace } from "./router";
 import { useReports } from "./status";
@@ -100,7 +100,7 @@ export function Workbench({ workspace }: { workspace: Workspace }) {
       if (id === "parser" || id === "cookbooks") navigate(id);
       if (id === "open") {
         navigate("cookbooks");
-        setTimeout(() => window.dispatchEvent(new Event(OPEN_BOOK)));
+        requestOpenBook();
       }
       if (id === "quit" && !asking) {
         asking = true;

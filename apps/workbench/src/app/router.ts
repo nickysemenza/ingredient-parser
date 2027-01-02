@@ -55,6 +55,15 @@ export function param(name: string): string | null {
   return isDesktop ? null : new URLSearchParams(location.search).get(name);
 }
 
+/** Reactive query parameter on the web; `null` on the desktop. */
+export function useParam(name: string): string | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => param(name),
+    () => null,
+  );
+}
+
 /** Replace query parameters without adding history entries. */
 export function setParams(values: Record<string, string | null>) {
   if (isDesktop) return;
@@ -64,5 +73,9 @@ export function setParams(values: Record<string, string | null>) {
     else params.set(key, value);
   }
   const search = params.toString();
-  history.replaceState(null, "", location.pathname + (search ? `?${search}` : ""));
+  const next = location.pathname + (search ? `?${search}` : "");
+  if (next !== location.pathname + location.search) {
+    history.replaceState(null, "", next);
+    notify();
+  }
 }

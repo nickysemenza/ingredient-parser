@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use recipe::{ServingsRange, YieldAmount, YieldUnitKind};
+use recipe::{YieldAmount, YieldUnitKind};
 use scraper::{Html, Selector};
 use serde_json::{Map, Value};
 use tracing::{error, info};
@@ -178,9 +178,30 @@ pub(crate) fn humanize_minutes(total: u32) -> String {
 }
 
 /// Both forms of one duration string: the display prose and the sortable minute count.
-pub(crate) fn scraped_time_str(raw: Option<&str>) -> (Option<String>, Option<u32>) {
+fn scraped_time_str(raw: Option<&str>) -> (Option<String>, Option<u32>) {
     let minutes = raw.and_then(parse_duration_minutes);
     (minutes.map(humanize_minutes), minutes)
+}
+
+/// Build an optional [`RecipeTimes`] from raw prep, cook, and total time strings.
+pub(crate) fn scraped_times(
+    prep_raw: Option<&str>,
+    cook_raw: Option<&str>,
+    total_raw: Option<&str>,
+) -> Option<RecipeTimes> {
+    let (prep, prep_minutes) = scraped_time_str(prep_raw);
+    let (cook, cook_minutes) = scraped_time_str(cook_raw);
+    let (total, total_minutes) = scraped_time_str(total_raw);
+    let times = RecipeTimes {
+        prep,
+        cook,
+        total,
+        prep_minutes,
+        cook_minutes,
+        total_minutes,
+        ..Default::default()
+    };
+    (!times.is_empty()).then_some(times)
 }
 
 /// Parse a yield string into a structured v2 [`RecipeYield`] (via
@@ -296,23 +317,7 @@ fn extract_yield_from_quantitative_object(
         return (None, None);
     }
 
-    let (mut recipe_yield, servings) = parse_yield_string(&combined);
-    // Ensure ServingsRange stays consistent if a range was provided
-    if let Some(y) = recipe_yield.as_mut()
-        && y.servings.is_none()
-        && let Some(first) = y.equivalents.first()
-        && first.unit_kind == YieldUnitKind::Serving
-        && first.value.is_finite()
-        && (1.0..100_000.0).contains(&first.value)
-    {
-        let min = first.value.round() as u32;
-        let max = first
-            .upper_value
-            .filter(|u| u.is_finite() && (1.0..100_000.0).contains(u))
-            .map(|u| u.round() as u32);
-        y.servings = Some(ServingsRange { min, max });
-    }
-    (recipe_yield, servings)
+    parse_yield_string(&combined)
 }
 
 fn value_as_number_string(v: &Value) -> Option<String> {
@@ -329,7 +334,12 @@ fn value_as_number_string(v: &Value) -> Option<String> {
 /// Extract equipment names from schema.org HowTo `tool`, which may be a bare
 /// string, an array of strings, or `{ "name": ... }` / `@id` objects. The
 /// generic placeholder "n/a" some sites emit is dropped.
-fn extract_tool_names(value: &Value, index: &IdIndex<'_>, depth: usize) -> Vec<String> {
+fn extract_tool_names<'a>(
+    value: &'a Value,
+    index: &IdIndex<'a>,
+    visited: &mut HashSet<&'a str>,
+    depth: usize,
+) -> Vec<String> {
     if depth > MAX_DEPTH {
         return Vec::new();
     }
@@ -350,30 +360,31 @@ fn extract_tool_names(value: &Value, index: &IdIndex<'_>, depth: usize) -> Vec<S
                 }
             }
             if let Some(id) = obj.get("@id").and_then(Value::as_str)
+                && visited.insert(id)
                 && let Some(target) = index.get(id)
             {
-                return extract_tool_names(target, index, depth + 1);
+                return extract_tool_names(target, index, visited, depth + 1);
             }
             Vec::new()
         }
         Value::Array(items) => items
             .iter()
-            .flat_map(|item| extract_tool_names(item, index, depth + 1))
+            .flat_map(|item| extract_tool_names(item, index, visited, depth + 1))
             .collect(),
         _ => Vec::new(),
     }
 }
 
-/// Check whether a string represents schema.org `Recipe` (case-insensitive,
-/// supporting prefixed or full URL forms like `schema:Recipe` or
-/// `https://schema.org/Recipe`).
-fn is_recipe_type_str(s: &str) -> bool {
+/// Check whether a string represents schema.org type `expected`
+/// (case-insensitive, supporting prefixed or full URL forms like
+/// `schema:Recipe` or `https://schema.org/Recipe`).
+fn type_str_matches(s: &str, expected: &str) -> bool {
     let t = s.trim();
-    t.eq_ignore_ascii_case("recipe")
+    t.eq_ignore_ascii_case(expected)
         || t.rsplit_once('/')
-            .is_some_and(|(_, tail)| tail.eq_ignore_ascii_case("recipe"))
+            .is_some_and(|(_, tail)| tail.eq_ignore_ascii_case(expected))
         || t.rsplit_once(':')
-            .is_some_and(|(_, tail)| tail.eq_ignore_ascii_case("recipe"))
+            .is_some_and(|(_, tail)| tail.eq_ignore_ascii_case(expected))
 }
 
 /// Check whether an `@type` value contains `"Recipe"`.
@@ -381,13 +392,13 @@ fn is_recipe_type_str(s: &str) -> bool {
 /// a Recipe, and `None` if `@type` is absent or non-string.
 fn type_matches_recipe(value: &Value) -> Option<bool> {
     match value {
-        Value::String(s) => Some(is_recipe_type_str(s)),
+        Value::String(s) => Some(type_str_matches(s, "recipe")),
         Value::Array(arr) => {
             let mut saw_string = false;
             for item in arr {
                 if let Value::String(s) = item {
                     saw_string = true;
-                    if is_recipe_type_str(s) {
+                    if type_str_matches(s, "recipe") {
                         return Some(true);
                     }
                 }
@@ -399,17 +410,11 @@ fn type_matches_recipe(value: &Value) -> Option<bool> {
 }
 
 fn type_matches_name(value: &Value, expected: &str) -> bool {
-    let matches_one = |s: &str| {
-        let t = s.trim();
-        t.eq_ignore_ascii_case(expected)
-            || t.rsplit_once('/')
-                .is_some_and(|(_, tail)| tail.eq_ignore_ascii_case(expected))
-            || t.rsplit_once(':')
-                .is_some_and(|(_, tail)| tail.eq_ignore_ascii_case(expected))
-    };
     match value {
-        Value::String(s) => matches_one(s),
-        Value::Array(arr) => arr.iter().any(|v| v.as_str().is_some_and(matches_one)),
+        Value::String(s) => type_str_matches(s, expected),
+        Value::Array(arr) => arr
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| type_str_matches(s, expected))),
         _ => false,
     }
 }
@@ -536,17 +541,10 @@ fn collect_recipe_candidates<'a>(
     }
 }
 
-pub(crate) fn find_recipe_in_values<'a>(
-    values: &'a [Value],
-    index: &IdIndex<'a>,
+fn pick_best_recipe_candidate<'a>(
+    typed: &[&'a Map<String, Value>],
+    untyped: &[&'a Map<String, Value>],
 ) -> Option<&'a Map<String, Value>> {
-    let mut typed = Vec::new();
-    let mut untyped = Vec::new();
-    let mut visited = HashSet::new();
-    for val in values {
-        collect_recipe_candidates(val, index, 0, &mut visited, &mut typed, &mut untyped);
-    }
-
     if !typed.is_empty() {
         return typed
             .iter()
@@ -559,6 +557,99 @@ pub(crate) fn find_recipe_in_values<'a>(
         .copied()
         .find(|obj| has_recipe_body(obj))
         .or_else(|| untyped.first().copied())
+}
+
+fn find_recipe_in_values<'a>(
+    values: &'a [Value],
+    index: &IdIndex<'a>,
+) -> Option<&'a Map<String, Value>> {
+    let mut typed = Vec::new();
+    let mut untyped = Vec::new();
+    let mut visited = HashSet::new();
+    for val in values {
+        collect_recipe_candidates(val, index, 0, &mut visited, &mut typed, &mut untyped);
+    }
+    pick_best_recipe_candidate(&typed, &untyped)
+}
+
+fn collect_schema_recipes_in_tree<'a>(
+    value: &'a Value,
+    index: &IdIndex<'a>,
+    depth: usize,
+    visited_ids: &mut HashSet<&'a str>,
+    typed: &mut Vec<&'a Map<String, Value>>,
+    untyped: &mut Vec<&'a Map<String, Value>>,
+) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    match value {
+        Value::Array(arr) => {
+            for item in arr {
+                collect_schema_recipes_in_tree(item, index, depth + 1, visited_ids, typed, untyped);
+            }
+        }
+        Value::Object(obj) if let Some(id) = is_pure_id_ref(obj) => {
+            if visited_ids.insert(id)
+                && let Some(target) = index.get(id)
+            {
+                collect_schema_recipes_in_tree(
+                    target,
+                    index,
+                    depth + 1,
+                    visited_ids,
+                    typed,
+                    untyped,
+                );
+            }
+        }
+        Value::Object(obj) => {
+            match obj
+                .get("@type")
+                .or_else(|| obj.get("type"))
+                .and_then(type_matches_recipe)
+            {
+                Some(true) => {
+                    typed.push(obj);
+                    return;
+                }
+                None => {
+                    let has_name = obj.get("name").is_some() || obj.get("headline").is_some();
+                    let has_schema_keys = obj.contains_key("recipeIngredient")
+                        || obj.contains_key("recipeInstructions");
+                    if has_name && has_schema_keys {
+                        untyped.push(obj);
+                    }
+                }
+                Some(false) => {}
+            }
+
+            for child in obj.values() {
+                collect_schema_recipes_in_tree(
+                    child,
+                    index,
+                    depth + 1,
+                    visited_ids,
+                    typed,
+                    untyped,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Search an arbitrary JSON tree (such as Next.js `__NEXT_DATA__` with
+/// `props.pageProps`) for an embedded schema.org Recipe object.
+pub(crate) fn find_schema_recipe_in_tree<'a>(
+    root: &'a Value,
+    index: &IdIndex<'a>,
+) -> Option<&'a Map<String, Value>> {
+    let mut typed = Vec::new();
+    let mut untyped = Vec::new();
+    let mut visited = HashSet::new();
+    collect_schema_recipes_in_tree(root, index, 0, &mut visited, &mut typed, &mut untyped);
+    pick_best_recipe_candidate(&typed, &untyped)
 }
 
 fn extract_first_string(value: &Value) -> Option<String> {
@@ -655,22 +746,23 @@ fn extract_author(
     }
 }
 
+pub(crate) fn push_keywords_csv(out: &mut Vec<String>, raw: &str) {
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if !trimmed.is_empty() && !out.iter().any(|k| k.eq_ignore_ascii_case(trimmed)) {
+            out.push(trimmed.to_string());
+        }
+    }
+}
+
 fn extract_keywords(value: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut push_piece = |raw: &str| {
-        for part in raw.split(',') {
-            let trimmed = part.trim();
-            if !trimmed.is_empty() && !out.iter().any(|k| k.eq_ignore_ascii_case(trimmed)) {
-                out.push(trimmed.to_string());
-            }
-        }
-    };
     match value {
-        Value::String(s) => push_piece(s),
+        Value::String(s) => push_keywords_csv(&mut out, s),
         Value::Array(arr) => {
             for item in arr {
                 if let Some(s) = extract_first_string(item) {
-                    push_piece(&s);
+                    push_keywords_csv(&mut out, &s);
                 }
             }
         }
@@ -828,7 +920,7 @@ fn replace_br_tags(s: &str) -> String {
     out
 }
 
-fn collapse_ws(s: &str) -> String {
+pub(crate) fn collapse_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -864,7 +956,13 @@ fn push_loose_steps(groups: &mut Vec<InstructionGroup>, steps: Vec<String>) {
 }
 
 /// Collect flat step strings from inside a `HowToSection` or nested `HowToStep`.
-fn collect_flat_steps(value: &Value, index: &IdIndex<'_>, out: &mut Vec<String>, depth: usize) {
+fn collect_flat_steps<'a>(
+    value: &'a Value,
+    index: &IdIndex<'a>,
+    visited: &mut HashSet<&'a str>,
+    out: &mut Vec<String>,
+    depth: usize,
+) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -872,12 +970,14 @@ fn collect_flat_steps(value: &Value, index: &IdIndex<'_>, out: &mut Vec<String>,
         Value::String(s) => out.extend(split_instruction_string(s)),
         Value::Array(arr) => {
             for item in arr {
-                collect_flat_steps(item, index, out, depth + 1);
+                collect_flat_steps(item, index, visited, out, depth + 1);
             }
         }
         Value::Object(obj) if let Some(id) = is_pure_id_ref(obj) => {
-            if let Some(target) = index.get(id) {
-                collect_flat_steps(target, index, out, depth + 1);
+            if visited.insert(id)
+                && let Some(target) = index.get(id)
+            {
+                collect_flat_steps(target, index, visited, out, depth + 1);
             }
         }
         Value::Object(obj) => {
@@ -893,8 +993,11 @@ fn collect_flat_steps(value: &Value, index: &IdIndex<'_>, out: &mut Vec<String>,
                 return;
             }
             if let Some(children) = obj.get("itemListElement").or_else(|| obj.get("steps")) {
+                if let Some(id) = obj.get("@id").and_then(Value::as_str) {
+                    visited.insert(id);
+                }
                 let before = out.len();
-                collect_flat_steps(children, index, out, depth + 1);
+                collect_flat_steps(children, index, visited, out, depth + 1);
                 if out.len() > before {
                     return;
                 }
@@ -910,9 +1013,10 @@ fn collect_flat_steps(value: &Value, index: &IdIndex<'_>, out: &mut Vec<String>,
     }
 }
 
-fn walk_instructions(
-    value: &Value,
-    index: &IdIndex<'_>,
+fn walk_instructions<'a>(
+    value: &'a Value,
+    index: &IdIndex<'a>,
+    visited: &mut HashSet<&'a str>,
     groups: &mut Vec<InstructionGroup>,
     notes: &mut Vec<String>,
     depth: usize,
@@ -926,12 +1030,14 @@ fn walk_instructions(
         }
         Value::Array(arr) => {
             for item in arr {
-                walk_instructions(item, index, groups, notes, depth + 1);
+                walk_instructions(item, index, visited, groups, notes, depth + 1);
             }
         }
         Value::Object(obj) if let Some(id) = is_pure_id_ref(obj) => {
-            if let Some(target) = index.get(id) {
-                walk_instructions(target, index, groups, notes, depth + 1);
+            if visited.insert(id)
+                && let Some(target) = index.get(id)
+            {
+                walk_instructions(target, index, visited, groups, notes, depth + 1);
             }
         }
         Value::Object(obj) => {
@@ -946,13 +1052,16 @@ fn walk_instructions(
                         .is_some_and(|t| type_matches_name(t, "HowToStep")));
 
             if is_howto_section {
+                if let Some(id) = obj.get("@id").and_then(Value::as_str) {
+                    visited.insert(id);
+                }
                 let section_name = obj
                     .get("name")
                     .and_then(extract_first_string)
                     .filter(|s| !s.is_empty());
                 let mut section_steps = Vec::new();
                 if let Some(children) = obj.get("itemListElement").or_else(|| obj.get("steps")) {
-                    collect_flat_steps(children, index, &mut section_steps, depth + 1);
+                    collect_flat_steps(children, index, visited, &mut section_steps, depth + 1);
                 }
                 if section_steps.is_empty() {
                     return;
@@ -970,7 +1079,7 @@ fn walk_instructions(
 
             // HowToStep / HowToDirection / HowToTip / bare step object.
             let mut steps = Vec::new();
-            collect_flat_steps(value, index, &mut steps, depth + 1);
+            collect_flat_steps(value, index, visited, &mut steps, depth + 1);
             push_loose_steps(groups, steps);
         }
         _ => {}
@@ -980,9 +1089,9 @@ fn walk_instructions(
 /// Normalize a JSON-LD Recipe object (as a `serde_json::Map`) into a
 /// [`ScrapedRecipe`], preserving `HowToSection` names as distinct
 /// [`RecipeSection`]s.
-pub(crate) fn normalize_recipe_object(
-    obj: &Map<String, Value>,
-    index: &IdIndex<'_>,
+pub(crate) fn normalize_recipe_object<'a>(
+    obj: &'a Map<String, Value>,
+    index: &IdIndex<'a>,
     url: &str,
 ) -> ScrapedRecipe {
     let name = obj
@@ -1008,20 +1117,11 @@ pub(crate) fn normalize_recipe_object(
         .get("cookTime")
         .or_else(|| obj.get("performTime"))
         .and_then(extract_first_string);
-
-    let (total, total_minutes) = scraped_time_str(total_raw.as_deref());
-    let (prep, prep_minutes) = scraped_time_str(prep_raw.as_deref());
-    let (cook, cook_minutes) = scraped_time_str(cook_raw.as_deref());
-    let times = RecipeTimes {
-        active: None,
-        total,
-        prep,
-        cook,
-        active_minutes: None,
-        total_minutes,
-        prep_minutes,
-        cook_minutes,
-    };
+    let times = scraped_times(
+        prep_raw.as_deref(),
+        cook_raw.as_deref(),
+        total_raw.as_deref(),
+    );
 
     let category = obj.get("recipeCategory").and_then(extract_first_string);
     let cuisine = obj.get("recipeCuisine").and_then(extract_first_string);
@@ -1031,9 +1131,10 @@ pub(crate) fn normalize_recipe_object(
         .get("author")
         .and_then(|v| extract_author(v, index, &mut author_visited, 0));
 
+    let mut tool_visited = HashSet::new();
     let equipment = obj
         .get("tool")
-        .map_or_default(|v| extract_tool_names(v, index, 0));
+        .map_or_default(|v| extract_tool_names(v, index, &mut tool_visited, 0));
 
     let ingredients = obj
         .get("recipeIngredient")
@@ -1042,8 +1143,16 @@ pub(crate) fn normalize_recipe_object(
 
     let mut inst_groups = Vec::new();
     let mut notes = Vec::new();
+    let mut inst_visited = HashSet::new();
     if let Some(inst_val) = obj.get("recipeInstructions") {
-        walk_instructions(inst_val, index, &mut inst_groups, &mut notes, 0);
+        walk_instructions(
+            inst_val,
+            index,
+            &mut inst_visited,
+            &mut inst_groups,
+            &mut notes,
+            0,
+        );
     }
     inst_groups.retain(|g| !g.steps.is_empty());
 
@@ -1057,7 +1166,7 @@ pub(crate) fn normalize_recipe_object(
         recipe_yield,
         servings,
         description,
-        times: if times.is_empty() { None } else { Some(times) },
+        times,
         category,
         cuisine,
         keywords,
@@ -1118,7 +1227,7 @@ fn assemble_sections(
 }
 
 /// Extract all `<script type="application/ld+json">` payloads from an HTML document.
-pub(crate) fn extract_ld(dom: &Html) -> Result<Vec<String>, ScrapeError> {
+pub(crate) fn extract_ld(dom: &Html, url: &str) -> Result<Vec<String>, ScrapeError> {
     let selector =
         Selector::parse("script[type]").map_err(|e| ScrapeError::Parse(format!("{e:?}")))?;
 
@@ -1135,9 +1244,7 @@ pub(crate) fn extract_ld(dom: &Html) -> Result<Vec<String>, ScrapeError> {
         .collect();
 
     if json_chunks.is_empty() {
-        Err(ScrapeError::NoLDJSON(
-            dom.root_element().html().chars().take(40).collect(),
-        ))
+        Err(ScrapeError::NoLDJSON(url.to_string()))
     } else {
         Ok(json_chunks)
     }
@@ -1269,6 +1376,7 @@ pub fn scrape_from_ld_json(json: &str, url: &str) -> Result<ScrapedRecipe, Scrap
 #[cfg(test)]
 mod tests {
     use super::*;
+    use recipe::ServingsRange;
     use rstest::rstest;
     use serde_json::json;
 
@@ -1599,8 +1707,9 @@ mod tests {
             "Rolling pin"
         ]);
         let index = IdIndex::new();
+        let mut visited = HashSet::new();
         assert_eq!(
-            extract_tool_names(&tool, &index, 0),
+            extract_tool_names(&tool, &index, &mut visited, 0),
             vec!["Stand mixer", "Rolling pin"]
         );
     }
@@ -1730,6 +1839,81 @@ mod tests {
             let recipe = scrape_from_ld_json(raw, "https://example.com").unwrap();
             assert!(!recipe.name.is_empty());
             assert!(recipe.ingredients().count() > 0);
+        }
+    }
+
+    #[test]
+    fn test_cyclic_id_branching_instructions_and_tools_do_not_blow_up() {
+        // Branching self-cycle in HowToStep, branching mutual cycle across
+        // @graph nodes, cyclic HowToSection, and cyclic HowToTool must all
+        // terminate immediately without exponential calls or OOM.
+        let json = r##"{
+            "@context": "https://schema.org",
+            "@graph": [
+                {
+                    "@id": "#step-loop",
+                    "@type": "HowToStep",
+                    "name": "Cyclic step fallback",
+                    "itemListElement": [{ "@id": "#step-loop" }, { "@id": "#step-loop" }]
+                },
+                {
+                    "@id": "#a",
+                    "name": "Node A",
+                    "itemListElement": [{ "@id": "#b" }, { "@id": "#b" }]
+                },
+                {
+                    "@id": "#b",
+                    "name": "Node B",
+                    "itemListElement": [{ "@id": "#a" }, { "@id": "#a" }]
+                },
+                {
+                    "@id": "#sec-loop",
+                    "@type": "HowToSection",
+                    "name": "Cyclic Section",
+                    "itemListElement": [{ "@id": "#sec-loop" }, { "@id": "#sec-loop" }]
+                },
+                {
+                    "@id": "#valid-step",
+                    "@type": "HowToStep",
+                    "text": "Bake until golden."
+                },
+                {
+                    "@id": "#tool-loop",
+                    "@type": "HowToTool"
+                },
+                {
+                    "@type": "Recipe",
+                    "name": "Cyclic Graph Recipe",
+                    "tool": [{ "@id": "#tool-loop" }, { "@id": "#tool-loop" }, "Skillet"],
+                    "recipeIngredient": ["1 cup flour"],
+                    "recipeInstructions": [
+                        { "@id": "#step-loop" },
+                        { "@id": "#a" },
+                        { "@id": "#sec-loop" },
+                        { "@id": "#valid-step" }
+                    ]
+                }
+            ]
+        }"##;
+
+        let recipe = scrape_from_ld_json(json, "https://example.com/cyclic").unwrap();
+        assert_eq!(recipe.name, "Cyclic Graph Recipe");
+        assert_eq!(recipe.equipment, vec!["Skillet"]);
+        let steps: Vec<&str> = recipe.instructions().collect();
+        assert!(steps.contains(&"Bake until golden."), "got: {steps:?}");
+        assert!(
+            steps.len() <= 4,
+            "must not duplicate cyclic steps: {steps:?}"
+        );
+    }
+
+    #[test]
+    fn test_extract_ld_missing_reports_url() {
+        let dom = Html::parse_document("<html><body><p>No schema here</p></body></html>");
+        let err = extract_ld(&dom, "https://example.com/plain").unwrap_err();
+        match err {
+            ScrapeError::NoLDJSON(msg) => assert_eq!(msg, "https://example.com/plain"),
+            other => panic!("expected NoLDJSON, got {other:?}"),
         }
     }
 }

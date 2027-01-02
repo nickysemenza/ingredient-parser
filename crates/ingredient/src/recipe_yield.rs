@@ -225,12 +225,6 @@ fn parse_yield_clause(
     equivalents: &mut Vec<YieldAmount>,
     servings: &mut Option<ServingsRange>,
 ) {
-    let lower = clause.to_ascii_lowercase();
-    let clause_implies_servings = lower.contains("serv")
-        || lower.contains("portion")
-        || lower.contains("people")
-        || lower.contains("person");
-
     // Extract any parenthesized equivalent amounts first (e.g. "(480 g)", "(about 2 cups)"),
     // leaving descriptive parens like "(9-inch)" out of equivalents.
     let mut paren_equivalents: Vec<YieldAmount> = Vec::new();
@@ -261,8 +255,7 @@ fn parse_yield_clause(
                 rest = after_dozen.trim();
             }
 
-            let (unit_str, unit_kind) =
-                classify_yield_unit(measure.unit(), rest, clause_implies_servings);
+            let (unit_str, unit_kind) = classify_yield_unit(measure.unit(), rest);
 
             if unit_kind == YieldUnitKind::Serving && servings.is_none() {
                 *servings = servings_range_from_f64(value, upper_value);
@@ -311,9 +304,8 @@ fn strip_and_collect_yield_parens(clause: &str, out: &mut Vec<YieldAmount>) -> S
             && let Ok((rest, measures)) = mp.parse_measurement_list(inner_trimmed)
         {
             let rest = rest.trim();
-            let implies_serv = inner.to_ascii_lowercase().contains("serv");
             for m in measures {
-                let (unit, unit_kind) = classify_yield_unit(m.unit(), rest, implies_serv);
+                let (unit, unit_kind) = classify_yield_unit(m.unit(), rest);
                 // Only hoist paren measurements that carry a real unit or explicit serving.
                 if unit_kind != YieldUnitKind::Other || !rest.is_empty() {
                     out.push(YieldAmount {
@@ -425,17 +417,13 @@ fn starts_with_yield_number(s: &str) -> bool {
     // Reject indefinite phrases like "a lot" / "a couple" / "a bunch" that are
     // not quantitative yields.
     let lower = s.to_ascii_lowercase();
-    if lower.starts_with("a lot") || lower.starts_with("a bunch") {
+    if lower.starts_with("a lot") || lower.starts_with("a couple") || lower.starts_with("a bunch") {
         return false;
     }
     crate::parser::text_number(s).is_ok()
 }
 
-fn classify_yield_unit(
-    parsed_unit: &Unit,
-    trailing: &str,
-    clause_implies_servings: bool,
-) -> (String, YieldUnitKind) {
+fn classify_yield_unit(parsed_unit: &Unit, trailing: &str) -> (String, YieldUnitKind) {
     match parsed_unit {
         u if matches!(u.kind(), MeasureKind::Weight) => {
             (u.to_str().into_owned(), YieldUnitKind::Weight)
@@ -462,7 +450,6 @@ fn classify_yield_unit(
         Unit::Whole | Unit::Each => {
             // No trailing noun: if the clause said "Serves 4-6" or it was a bare
             // number ("12" / "4"), treat as servings.
-            let _ = clause_implies_servings;
             ("serving".to_string(), YieldUnitKind::Serving)
         }
         other => (other.to_str().into_owned(), YieldUnitKind::Other),
@@ -557,7 +544,7 @@ fn servings_range_from_f64(value: f64, upper: Option<f64>) -> Option<ServingsRan
 }
 
 fn to_serving_u32(v: f64) -> Option<u32> {
-    (v.is_finite() && (0.0..100_000.0).contains(&v) && v >= 1.0).then_some(v.round() as u32)
+    (v.is_finite() && (1.0..100_000.0).contains(&v)).then_some(v.round() as u32)
 }
 
 #[cfg(test)]
@@ -802,5 +789,11 @@ mod tests {
                 "yield ({value}, {upper:?}, {unit:?}) x {factor}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_indefinite_a_couple_yield() {
+        assert_eq!(parse_yield("Makes a couple of cookies"), None);
+        assert_eq!(parse_yield("Makes a couple cookies"), None);
     }
 }

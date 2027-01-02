@@ -151,14 +151,10 @@ pub fn chunk_range(
         // but never past the next heading (that one starts something else).
         if book.lines[i].clean.heading.is_some()
             && let Some(run) = book.next_solid_run(i + 1, SOLID_RUN_WINDOW.min(range_end - i - 1))
+            && !(i + 1..run).any(|j| book.lines[j].clean.heading.is_some())
         {
-            let next_heading = (i + 1..run)
-                .find(|&j| book.lines[j].clean.heading.is_some())
-                .unwrap_or(run);
-            if next_heading >= run {
-                for p in &mut protected[i + 1..=run] {
-                    *p = true;
-                }
+            for p in &mut protected[i + 1..=run] {
+                *p = true;
             }
         }
     }
@@ -323,10 +319,7 @@ mod tests {
             doc(
                 1,
                 "p2.html",
-                &format!(
-                    "<p>serves 4 to 8</p><p>A headnote paragraph.</p>{}",
-                    &recipe_html("Recipe B body", 6, 3)[..0]
-                ),
+                "<p>serves 4 to 8</p><p>A headnote paragraph.</p>",
             ),
             doc(2, "p3.html", &recipe_html("Recipe C", 6, 3)),
         ];
@@ -341,8 +334,8 @@ mod tests {
             .take_while(|&i| book.text(i) != "Recipe B")
             .map(|i| book.text(i).len() + 1)
             .sum();
-        // Budget reached exactly at "Recipe B" (a title-like line with an
-        // ingredient run soon after) → clean TitleLike break there.
+        // Budget reached exactly at "Recipe B" (a heading with an ingredient
+        // run soon after) → clean Heading break there.
         let chunks = chunk(
             &book,
             &ChunkOptions {

@@ -247,11 +247,8 @@ impl BookLines {
 
     /// The first line of the page after the one containing `page`, if any.
     pub fn next_page_line(&self, page: u32) -> Option<usize> {
-        self.pages.range(page + 1..).next().map(|(_, &line)| line)
-    }
-
-    pub fn has_pages(&self) -> bool {
-        !self.pages.is_empty()
+        let next = page.checked_add(1)?;
+        self.pages.range(next..).next().map(|(_, &line)| line)
     }
 
     /// `(page, first line)` for every printed page the book marks.
@@ -259,7 +256,7 @@ impl BookLines {
         self.pages.iter().map(|(p, l)| (*p, *l)).collect()
     }
 
-    /// [`looks_like_title`] with context: a line directly after a
+    /// Whether `idx` reads as a title in context: a line directly after a
     /// quantity-like line is inside an ingredient list ("Kosher salt" after
     /// "¼ cup olive oil"), never a title.
     pub fn title_like(&self, idx: usize) -> bool {
@@ -292,7 +289,7 @@ impl BookLines {
         any_quantity
     }
 
-    /// Cached [`looks_like_quantity_line`].
+    /// Cached [`looks_like_quantity_text`] for line `idx`.
     pub fn quantity_like(&self, idx: usize) -> bool {
         self.quantity.get(idx).copied().unwrap_or(false)
     }
@@ -341,16 +338,52 @@ pub fn looks_like_yield(text: &str) -> bool {
     if !keyword {
         return false;
     }
+    if upper.chars().any(|c| c.is_ascii_digit()) || upper.starts_with("YIELD:") {
+        return true;
+    }
     // "yields of the recipes below" is prose; a yield says how many.
     const NUMBER_WORDS: &[&str] = &[
-        "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "EIGHT", "TEN", "TWELVE", "DOZEN", "A ",
+        "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "EIGHT", "TEN", "TWELVE", "DOZEN",
     ];
-    upper.chars().any(|c| c.is_ascii_digit())
-        || upper
-            .split(|c: char| !c.is_alphanumeric())
-            .skip(1)
-            .any(|w| NUMBER_WORDS.contains(&w))
-        || upper.starts_with("YIELD:")
+    let words: Vec<&str> = upper
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().skip(1).any(|w| NUMBER_WORDS.contains(w)) || has_indefinite_yield(&words)
+}
+
+/// Match concise digit-less yields using `"a"` (e.g. `"Makes a loaf"`,
+/// `"Serves a crowd"`, `"Makes a small batch"`) without matching prose like
+/// `"Makes a great side"`.
+fn has_indefinite_yield(words: &[&str]) -> bool {
+    const YIELD_UNITS: &[&str] = &[
+        "BATCH", "BOTTLE", "BOULE", "BOWL", "CAKE", "COUPLE", "CROWD", "CRUST", "CUP", "DOUGH",
+        "FEW", "GALETTE", "GALLON", "HANDFUL", "JAR", "KILO", "LITER", "LITRE", "LOAF", "OUNCE",
+        "PAIR", "PAN", "PIE", "PINT", "PITCHER", "PIZZA", "PLATTER", "PORTION", "POT", "POUND",
+        "QUART", "QUICHE", "ROUND", "SERVING", "SHEET", "SKILLET", "TART", "TERRINE", "TIN",
+        "TRAY",
+    ];
+    const SIZE_MODS: &[&str] = &[
+        "BIG", "DEEP", "FAMILY", "FULL", "GENEROUS", "HALF", "HEFTY", "LARGE", "LITTLE", "MEDIUM",
+        "MODEST", "REGULAR", "ROUND", "SCANT", "SINGLE", "SMALL", "SQUARE", "STANDARD", "WHOLE",
+    ];
+    if words.len() > 6 {
+        return false;
+    }
+    let after_kw = match words.get(1).copied() {
+        Some("ABOUT" | "APPROXIMATELY" | "ROUGHLY") => &words[2..],
+        _ => &words[1..],
+    };
+    if after_kw.first().copied() != Some("A") {
+        return false;
+    }
+    match after_kw.get(1).copied() {
+        Some(unit) if YIELD_UNITS.contains(&unit) => true,
+        Some(m) if SIZE_MODS.contains(&m) => {
+            after_kw.get(2).is_some_and(|u| YIELD_UNITS.contains(u))
+        }
+        _ => false,
+    }
 }
 
 /// Leader characters that introduce list lines, never titles.
@@ -358,10 +391,6 @@ const LEADERS: &str = "•·*-–—▪◦";
 
 /// A short line that reads as a recipe title: a heading, or plain text that is
 /// not a quantity, not a sentence, not a `Section:` label, and not a caption.
-pub fn looks_like_title(line: &Line) -> bool {
-    looks_like_title_with(line, looks_like_quantity_line(line))
-}
-
 fn looks_like_title_with(line: &Line, quantity_like: bool) -> bool {
     let c = &line.clean;
     if c.in_figure || c.transformed {
@@ -398,10 +427,6 @@ fn looks_like_title_with(line: &Line, quantity_like: bool) -> bool {
 
 /// A line that reads as an ingredient: short, not a sentence, and either
 /// starting with a quantity or parsing to one with high confidence.
-pub fn looks_like_quantity_line(line: &Line) -> bool {
-    looks_like_quantity_text(line.text())
-}
-
 pub fn looks_like_quantity_text(text: &str) -> bool {
     let t = text
         .trim()
@@ -529,6 +554,7 @@ mod tests {
         // From the nav page list: page 326 begins where c07 begins.
         assert_eq!(b.page_line(326), Some(5));
         assert_eq!(b.next_page_line(79), Some(5));
+        assert_eq!(b.next_page_line(u32::MAX), None);
         assert_eq!(b.nav_targets, [(0, 0), (1, 0), (2, 5)]);
     }
 
@@ -541,11 +567,17 @@ mod tests {
         assert!(b.ingredient_run_start(6));
         assert_eq!(b.next_ingredient_run(0, 10), Some(2));
         assert_eq!(b.next_ingredient_run(5, 25), Some(6));
-        assert!(looks_like_title(&b.lines[0]));
-        assert!(!looks_like_title(&b.lines[1]), "Serves 8 is a yield");
-        assert!(!looks_like_title(&b.lines[2]));
-        assert!(!looks_like_title(&b.lines[4]), "a sentence");
-        assert!(looks_like_title(&b.lines[8]));
+        assert!(looks_like_title_with(&b.lines[0], b.quantity_like(0)));
+        assert!(
+            !looks_like_title_with(&b.lines[1], b.quantity_like(1)),
+            "Serves 8 is a yield"
+        );
+        assert!(!looks_like_title_with(&b.lines[2], b.quantity_like(2)));
+        assert!(
+            !looks_like_title_with(&b.lines[4], b.quantity_like(4)),
+            "a sentence"
+        );
+        assert!(looks_like_title_with(&b.lines[8], b.quantity_like(8)));
         // …but it follows "50 g sugar" directly, so in context it is a list line.
         assert!(!b.title_like(8));
     }
@@ -577,5 +609,22 @@ mod tests {
     #[case::long(&"2 cups ".repeat(30), false)]
     fn quantity_lines(#[case] text: &str, #[case] expected: bool) {
         assert_eq!(looks_like_quantity_text(text), expected, "{text}");
+    }
+
+    #[rstest]
+    #[case::serves_digit("SERVES 4", true)]
+    #[case::makes_digit("Makes 12 cookies", true)]
+    #[case::yield_colon("Yield: a small bowl", true)]
+    #[case::makes_a_loaf("Makes a loaf", true)]
+    #[case::serves_a_crowd("Serves a crowd", true)]
+    #[case::makes_a_small_batch("Makes a small batch", true)]
+    #[case::makes_about_a_quart("Makes about a quart", true)]
+    #[case::prose_great_side("Makes a great side", false)]
+    #[case::prose_weeknight_dinner("Makes a wonderful weeknight dinner", false)]
+    #[case::prose_big_difference("Makes a big difference", false)]
+    #[case::prose_dual_purpose("Serves a dual purpose", false)]
+    #[case::prose_yields_of("Yields of the recipes below vary", false)]
+    fn yield_lines(#[case] text: &str, #[case] expected: bool) {
+        assert_eq!(looks_like_yield(text), expected, "{text}");
     }
 }

@@ -77,11 +77,7 @@ pub fn export(run: &Path, source: &Path, out: Option<&Path>) -> Result<BundleExp
         }
         digest.update(&buffer[..count]);
     }
-    let sha = digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let sha = crate::epub::open::finish_sha256_hex(digest);
     if sha != extraction.cookbook.source.sha256 || sha != extraction.report.book.sha256 {
         return Err(Error::Config(
             "Source EPUB hash does not match the saved extraction".into(),

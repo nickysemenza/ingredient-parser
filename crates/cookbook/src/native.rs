@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -27,6 +26,15 @@ pub fn gateway_config_path() -> Option<PathBuf> {
         .map(|b| b.config_dir().join("ingredient-parser").join("gateway.env"))
 }
 
+fn parse_env_value(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (k, v) = line.split_once('=')?;
+        (k.trim() == name)
+            .then(|| v.trim().trim_matches(['"', '\'']).to_string())
+            .filter(|v| !v.is_empty())
+    })
+}
+
 /// A variable from the process environment, else from `gateway.env`.
 fn config_value(name: &str) -> Option<String> {
     if let Ok(v) = std::env::var(name)
@@ -36,12 +44,7 @@ fn config_value(name: &str) -> Option<String> {
     }
     let path = gateway_config_path()?;
     let text = std::fs::read_to_string(path).ok()?;
-    text.lines().find_map(|line| {
-        let (k, v) = line.split_once('=')?;
-        (k.trim() == name)
-            .then(|| v.trim().trim_matches(['"', '\'']).to_string())
-            .filter(|v| !v.is_empty())
-    })
+    parse_env_value(&text, name)
 }
 
 /// Sends gateway requests with reqwest, adding the base URL and the
@@ -183,11 +186,11 @@ impl ChunkCache for FsChunkCache {
         if std::fs::create_dir_all(parent).is_err() {
             return;
         }
-        let tmp = parent.join(format!(".{key}.{}.tmp", std::process::id()));
         if let Ok(text) = serde_json::to_string(call)
-            && std::fs::write(&tmp, text).is_ok()
+            && let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent)
+            && std::io::Write::write_all(tmp.as_file_mut(), text.as_bytes()).is_ok()
         {
-            let _ = std::fs::rename(&tmp, &path);
+            let _ = tmp.persist(&path);
         }
     }
 }
@@ -203,32 +206,6 @@ pub struct DumpedCall {
     pub latency_ms: u64,
 }
 
-/// Wraps a transport and writes every request and response to
-/// `<dir>/calls/<seq>--<chunk>--<model>.json` for offline replay.
-pub struct DumpTransport<T> {
-    inner: T,
-    dir: PathBuf,
-    seq: AtomicUsize,
-    started: std::time::Instant,
-}
-
-impl<T> DumpTransport<T> {
-    pub fn new(inner: T, dir: impl Into<PathBuf>) -> std::io::Result<Self> {
-        let dir = dir.into();
-        std::fs::create_dir_all(dir.join("calls"))?;
-        Ok(Self {
-            inner,
-            dir,
-            seq: AtomicUsize::new(0),
-            started: std::time::Instant::now(),
-        })
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-}
-
 fn slug(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -239,56 +216,6 @@ fn slug(s: &str) -> String {
             }
         })
         .collect()
-}
-
-impl<T: Transport> Transport for DumpTransport<T> {
-    async fn send(
-        &self,
-        request: HttpRequest,
-        cancel: &CancelToken,
-    ) -> Result<HttpResponse, TransportError> {
-        let seq = self.seq.fetch_add(1, Ordering::SeqCst);
-        let started_ms = self.started.elapsed().as_millis() as u64;
-        let result = self.inner.send(request.clone(), cancel).await;
-        let latency_ms = self.started.elapsed().as_millis() as u64 - started_ms;
-        let (model, chunk) = request_tags(&request);
-        let record = DumpedCall {
-            seq,
-            request,
-            response: result.as_ref().ok().cloned(),
-            error: result.as_ref().err().map(ToString::to_string),
-            started_ms,
-            latency_ms,
-        };
-        let path = self.dir.join("calls").join(format!(
-            "{seq:04}--{}--{}.json",
-            slug(&chunk),
-            slug(&model)
-        ));
-        if let Ok(text) = serde_json::to_string_pretty(&record) {
-            let _ = std::fs::write(path, text);
-        }
-        result
-    }
-
-    async fn sleep(&self, ms: u64) {
-        self.inner.sleep(ms).await;
-    }
-}
-
-fn request_tags(request: &HttpRequest) -> (String, String) {
-    let meta = request
-        .headers
-        .iter()
-        .find(|(n, _)| n == "cf-aig-metadata")
-        .and_then(|(_, v)| serde_json::from_str::<serde_json::Value>(v).ok());
-    let get = |k: &str| {
-        meta.as_ref()
-            .and_then(|m| m[k].as_str())
-            .unwrap_or("unknown")
-            .to_string()
-    };
-    (get("model"), get("chunk"))
 }
 
 /// Answers from a dump directory, keyed by request body, so a pipeline can be
@@ -350,7 +277,6 @@ impl Transport for ReplayTransport {
 /// The flat run store: one `Extraction` JSON per run.
 pub mod runs {
     use super::*;
-    use crate::model::Item;
 
     pub const RUNS_DIR_VAR: &str = "COOKBOOK_RUNS_DIR";
 
@@ -388,8 +314,8 @@ pub mod runs {
     /// Write a run to `<root>/<title-slug>--<run_id>.json` (or `out`). A run
     /// saved into the store is added to its index.
     pub fn save(extraction: &Extraction, out: Option<&Path>) -> Result<PathBuf> {
-        let (path, indexed) = match out {
-            Some(p) => (p.to_path_buf(), false),
+        let (path, index_root) = match out {
+            Some(p) => (p.to_path_buf(), None),
             None => {
                 let root = root()
                     .ok_or_else(|| Error::Config("no data directory for this platform".into()))?;
@@ -402,7 +328,7 @@ pub mod runs {
                 };
                 (
                     root.join(format!("{title}--{}.json", extraction.report.run_id)),
-                    true,
+                    Some(root),
                 )
             }
         };
@@ -410,7 +336,7 @@ pub mod runs {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&path, serde_json::to_string_pretty(extraction)?)?;
-        if indexed && let Some(root) = root() {
+        if let Some(root) = index_root {
             let _lock = lock_index(&root)?;
             let mut index = read_index(&root).unwrap_or_default();
             let summary = summarize(&path, extraction);
@@ -518,19 +444,6 @@ pub mod runs {
     pub fn latest_for_sha(sha256: &str) -> Result<Option<RunSummary>> {
         Ok(for_sha(sha256)?.into_iter().next())
     }
-
-    /// Recipes and techniques, flattened, for quick listings.
-    pub fn titles(extraction: &Extraction) -> Vec<(&str, &str)> {
-        extraction
-            .cookbook
-            .items()
-            .map(|i| match i {
-                Item::Recipe(_) => ("recipe", i.title()),
-                Item::Technique(_) => ("technique", i.title()),
-                Item::Essay(_) => ("essay", i.title()),
-            })
-            .collect()
-    }
 }
 
 #[cfg(test)]
@@ -561,33 +474,70 @@ mod tests {
         assert_eq!(cache.get("abcdef"), Some(call));
     }
 
-    #[tokio::test]
-    async fn dump_then_replay_answers_identical_requests() {
+    #[test]
+    fn fs_cache_handles_concurrent_writes_to_same_key() {
         let dir = tempfile::tempdir().unwrap();
-        let scripted = crate::test_support::ScriptedTransport::new(|req, _| {
-            Ok(HttpResponse {
-                status: 200,
-                headers: vec![],
-                body: req.body["n"].to_string(),
+        let cache = std::sync::Arc::new(FsChunkCache::new(dir.path()));
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let cache = std::sync::Arc::clone(&cache);
+                std::thread::spawn(move || {
+                    for j in 0..10 {
+                        let call = CachedCall {
+                            key: "samekey".into(),
+                            model: format!("m-{i}-{j}"),
+                            contract: "v1".into(),
+                            response: HttpResponse {
+                                status: 200,
+                                headers: vec![],
+                                body: format!("{{\"i\":{i},\"j\":{j}}}"),
+                            }
+                            .into(),
+                            usage: Usage::default(),
+                            recorded_at: "now".into(),
+                        };
+                        cache.put("samekey", &call);
+                    }
+                })
             })
-        });
-        let dump = DumpTransport::new(scripted, dir.path()).unwrap();
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let got = cache.get("samekey").expect("valid cached entry after race");
+        assert_eq!(got.key, "samekey");
+    }
+
+    #[tokio::test]
+    async fn replay_answers_recorded_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls_dir = dir.path().join("calls");
+        std::fs::create_dir_all(&calls_dir).unwrap();
         let req = |n: u32| HttpRequest {
             path: "/x".into(),
-            headers: vec![(
-                "cf-aig-metadata".into(),
-                format!("{{\"model\":\"m\",\"chunk\":\"k{n:03}\"}}"),
-            )],
+            headers: vec![],
             body: serde_json::json!({"n": n}),
         };
+        for (seq, n) in [(0, 1u32), (1, 2u32)] {
+            let record = DumpedCall {
+                seq,
+                request: req(n),
+                response: Some(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: n.to_string(),
+                }),
+                error: None,
+                started_ms: 0,
+                latency_ms: 1,
+            };
+            std::fs::write(
+                calls_dir.join(format!("{seq:04}.json")),
+                serde_json::to_string(&record).unwrap(),
+            )
+            .unwrap();
+        }
         let cancel = CancelToken::new();
-        assert_eq!(dump.send(req(1), &cancel).await.unwrap().body, "1");
-        assert_eq!(dump.send(req(2), &cancel).await.unwrap().body, "2");
-        let files: Vec<String> = std::fs::read_dir(dir.path().join("calls"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert!(files.iter().any(|f| f == "0000--k001--m.json"), "{files:?}");
         let replay = ReplayTransport::load(dir.path()).unwrap();
         assert_eq!(replay.len(), 2);
         assert_eq!(replay.send(req(2), &cancel).await.unwrap().body, "2");
@@ -596,22 +546,18 @@ mod tests {
     }
 
     #[test]
-    fn config_falls_back_to_gateway_env_file() {
-        // Only the parse path is testable without touching the real config
-        // dir; exercise it through a temp file with the same format.
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("gateway.env");
-        std::fs::write(&file, "# comment\nAI_GATEWAY_API_KEY = \"secret\"\nCLOUDFLARE_AI_GATEWAY_BASE_URL=https://g/v1/a/b/\n").unwrap();
-        let text = std::fs::read_to_string(&file).unwrap();
-        let value = |name: &str| {
-            text.lines().find_map(|line| {
-                let (k, v) = line.split_once('=')?;
-                (k.trim() == name).then(|| v.trim().trim_matches(['"', '\'']).to_string())
-            })
-        };
-        assert_eq!(value("AI_GATEWAY_API_KEY").as_deref(), Some("secret"));
-        let t =
-            ReqwestTransport::new(value("CLOUDFLARE_AI_GATEWAY_BASE_URL").unwrap(), "k").unwrap();
+    fn parse_env_value_and_reqwest_base_stripping() {
+        let text = "# comment\nEMPTY=\"\"\nAI_GATEWAY_API_KEY = \"secret\"\nCLOUDFLARE_AI_GATEWAY_BASE_URL=https://g/v1/a/b/\n";
+        assert_eq!(parse_env_value(text, "EMPTY"), None);
+        assert_eq!(
+            parse_env_value(text, "AI_GATEWAY_API_KEY").as_deref(),
+            Some("secret")
+        );
+        let t = ReqwestTransport::new(
+            parse_env_value(text, "CLOUDFLARE_AI_GATEWAY_BASE_URL").unwrap(),
+            "k",
+        )
+        .unwrap();
         assert_eq!(t.base(), "https://g/v1/a/b");
     }
 

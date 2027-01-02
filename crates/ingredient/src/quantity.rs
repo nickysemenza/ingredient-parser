@@ -73,15 +73,12 @@ impl fmt::Display for QuantityTerm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.per_unit {
             Some(pu) => {
-                if *self.measure.unit() == Unit::Whole {
-                    write!(f, "{} ({pu})", self.measure)
+                let measure = self.measure.denormalize();
+                if *measure.unit() == Unit::Whole {
+                    write!(f, "{measure} ({pu})")
                 } else {
-                    write!(
-                        f,
-                        "{} ({pu}) {}",
-                        crate::util::format_quantity(self.measure.value()),
-                        self.measure.unit_as_string()
-                    )
+                    measure.write_numeric_range(f)?;
+                    write!(f, " ({pu}) {}", measure.unit_as_string())
                 }
             }
             None => write!(f, "{}", self.measure),
@@ -163,9 +160,7 @@ impl AmountExpr {
             }
         }
         for total in per_unit_totals {
-            if !folded.contains(&total) {
-                folded.push(total);
-            }
+            fold_additive(&mut folded, total);
         }
         folded
     }
@@ -661,5 +656,47 @@ mod tests {
             incompat.effective_measures(),
             vec![Measure::new("cup", 1.0), Measure::new("g", 100.0)]
         );
+    }
+
+    #[test]
+    fn effective_measures_sums_matching_per_unit_totals_into_folded_terms() {
+        let same_vol = AmountExpr::sum(vec![
+            QuantityTerm::new(Measure::new("cup", 1.0)),
+            QuantityTerm::with_per_unit(Measure::new("carton", 1.0), Measure::new("cup", 1.0)),
+        ]);
+        let eff = same_vol.effective_measures();
+        assert_eq!(eff.len(), 2);
+        assert_eq!(eff[0].to_string(), "2 cups");
+        assert_eq!(eff[1], Measure::new("carton", 1.0));
+
+        let mixed_weight = Quantity::from_equivalents(
+            vec![AmountExpr::sum(vec![
+                QuantityTerm::new(Measure::new("g", 200.0)),
+                QuantityTerm::with_per_unit(Measure::new("can", 1.0), Measure::new("oz", 14.5)),
+            ])],
+            false,
+            None,
+        );
+        let grams = mixed_weight.canonical_weight_grams().unwrap();
+        let expected = 200.0 + 14.5 * 28.3495;
+        assert!(
+            (grams - expected).abs() < 1e-3,
+            "got {grams}, want {expected}"
+        );
+    }
+
+    #[test]
+    fn quantity_term_display_preserves_ranges_with_per_unit() {
+        let ranged = QuantityTerm::with_per_unit(
+            Measure::with_range("can", 2.0, 3.0),
+            Measure::new("oz", 14.5),
+        );
+        assert_eq!(ranged.to_string(), "2 - 3 (14½ oz) cans");
+
+        let up_to = QuantityTerm::with_per_unit(
+            Measure::with_range("can", 0.0, 3.0),
+            Measure::new("oz", 14.5),
+        );
+        assert_eq!(up_to.to_string(), "3 (14½ oz) cans");
     }
 }

@@ -166,13 +166,3 @@ export function VirtualList<T>({
     </div>
   );
 }
-
-/** The heading row of a pane. */
-export function PaneHeader({ title, children, className }: { title: ReactNode; children?: ReactNode; className?: string }) {
-  return (
-    <header className={cn("flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line px-4", className)}>
-      <h2 className="min-w-0 truncate text-[12.5px] font-semibold text-fg">{title}</h2>
-      {children && <div className="flex shrink-0 items-center gap-1.5">{children}</div>}
-    </header>
-  );
-}

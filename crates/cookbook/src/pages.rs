@@ -110,11 +110,7 @@ pub fn pages_sha256(pages: &[PageInput], metadata: &BookMetadataInput) -> String
             hasher.update(b"\0");
         }
     }
-    hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    crate::epub::open::finish_sha256_hex(hasher)
 }
 
 /// Clean one [`PageInput`] into [`CleanLine`]s plus its [`PageImage`] record.

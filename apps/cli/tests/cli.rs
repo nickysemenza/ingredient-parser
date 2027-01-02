@@ -275,9 +275,16 @@ fn legacy_commands_are_removed() {
         "corpus-table",
         "parse-rich-text",
     ] {
+        let output = food_cli().arg(command).output().unwrap();
         assert_eq!(
-            food_cli().arg(command).output().unwrap().status.code(),
-            Some(2)
+            output.status.code(),
+            Some(2),
+            "expected exit 2 for legacy command {command:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("unrecognized subcommand"),
+            "expected unrecognized subcommand for {command:?}, got stderr: {stderr}"
         );
     }
 }
@@ -505,4 +512,149 @@ fn emitted_corpus_rows_score_exact() {
         emitted += 1;
     }
     assert!(emitted > 400, "only {emitted} rows emitted");
+}
+
+#[test]
+fn cookbook_replay_honors_use_catalog() {
+    let dir = std::env::temp_dir().join(format!(
+        "food-cli-replay-use-catalog-test-{}",
+        std::process::id()
+    ));
+    let _cleanup = std::mem::DropGuard::new(dir.clone(), |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let dump_dir = dir.join("my-dump");
+    let runs_dir = dir.join("runs");
+    std::fs::create_dir_all(&dump_dir).unwrap();
+    std::fs::create_dir_all(&runs_dir).unwrap();
+
+    let bytes = cookbook_fixtures::cookbook_epub().unwrap();
+    let book_path = dump_dir.join("book.epub");
+    std::fs::write(&book_path, &bytes).unwrap();
+
+    let book = cookbook::Book::open(bytes, "my-dump").unwrap();
+    let catalog_id = "test-catalog";
+    let catalog_dir = dir.join("catalogs").join(&book.source().sha256);
+    std::fs::create_dir_all(&catalog_dir).unwrap();
+    let catalog = cookbook::catalog::Catalog {
+        id: catalog_id.to_string(),
+        contract: cookbook::catalog::CONTRACT.to_string(),
+        source_sha: book.source().sha256.clone(),
+        fingerprint: cookbook::catalog::fingerprint(&book),
+        title: book.source().title.clone(),
+        reader: "claude-cli/opus".to_string(),
+        auditor: None,
+        status: "complete".to_string(),
+        error: None,
+        updated_at: "2026-01-01T00:00:00Z".to_string(),
+        windows: Vec::new(),
+        entries: Vec::new(),
+        concerns: Vec::new(),
+    };
+    std::fs::write(
+        catalog_dir.join(format!("{catalog_id}.json")),
+        serde_json::to_string_pretty(&catalog).unwrap(),
+    )
+    .unwrap();
+
+    let out_with = dir.join("out-with-catalog.json");
+    let with_catalog = food_cli()
+        .env("COOKBOOK_RUNS_DIR", &runs_dir)
+        .args(["cookbook", "replay", "--dump"])
+        .arg(&dump_dir)
+        .args(["--use-catalog", "--out"])
+        .arg(&out_with)
+        .args(["--format", "json"])
+        .output()
+        .unwrap();
+    let stderr_with = String::from_utf8_lossy(&with_catalog.stderr);
+    assert!(
+        stderr_with.contains("catalog: test-catalog"),
+        "expected replay --use-catalog to apply catalog, stderr: {stderr_with}"
+    );
+    let saved_with: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_with).unwrap()).unwrap();
+    assert_eq!(saved_with["report"]["catalog_id"], catalog_id);
+
+    let out_without = dir.join("out-without-catalog.json");
+    let without_catalog = food_cli()
+        .env("COOKBOOK_RUNS_DIR", &runs_dir)
+        .args(["cookbook", "replay", "--dump"])
+        .arg(&dump_dir)
+        .args(["--out"])
+        .arg(&out_without)
+        .args(["--format", "json"])
+        .output()
+        .unwrap();
+    let stderr_without = String::from_utf8_lossy(&without_catalog.stderr);
+    assert!(
+        !stderr_without.contains("catalog:"),
+        "did not expect catalog lookup without --use-catalog, stderr: {stderr_without}"
+    );
+    let saved_without: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_without).unwrap()).unwrap();
+    assert!(saved_without["report"]["catalog_id"].is_null());
+}
+
+#[test]
+fn cookbook_catalog_max_books_applies_after_skipping_non_cookbooks() {
+    let dir = std::env::temp_dir().join(format!(
+        "food-cli-catalog-max-books-test-{}",
+        std::process::id()
+    ));
+    let _cleanup = std::mem::DropGuard::new(dir.clone(), |path| {
+        let _ = std::fs::remove_dir_all(path);
+    });
+    let library_dir = dir.join("library");
+    let runs_dir = dir.join("runs");
+    std::fs::create_dir_all(&library_dir).unwrap();
+    std::fs::create_dir_all(&runs_dir).unwrap();
+
+    let novel = cookbook_fixtures::EpubBuilder::new("Just a Novel")
+        .author("Fiction Author")
+        .subject("Fiction")
+        .doc(
+            "ch01.xhtml",
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>\
+             <h1>Chapter One</h1>\
+             <p>It was a quiet evening by the harbor and nobody mentioned food at all.</p>\
+             <p>The rain tapped gently against the windowpane while the train departed.</p>\
+             </body></html>",
+        )
+        .nav_entry("Chapter One", "ch01.xhtml", 1)
+        .build()
+        .unwrap();
+    // Lexicographically first so it would consume `--max-books 1` if applied before filtering.
+    std::fs::write(library_dir.join("00-novel.epub"), novel).unwrap();
+    std::fs::write(
+        library_dir.join("01-split.epub"),
+        cookbook_fixtures::split_spine().unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        library_dir.join("02-dessert.epub"),
+        cookbook_fixtures::epub3_nav_pagebreaks().unwrap(),
+    )
+    .unwrap();
+
+    let output = food_cli()
+        .env("COOKBOOK_RUNS_DIR", &runs_dir)
+        .args(["cookbook", "catalog"])
+        .arg(&library_dir)
+        .args(["--dry-run", "--max-books", "1", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let results: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let arr = results.as_array().expect("catalog --format json array");
+    assert_eq!(
+        arr.len(),
+        1,
+        "expected 1 cookbook after skipping novel: {arr:?}"
+    );
+    assert_eq!(arr[0]["book"]["title"], "Nothing Special");
 }

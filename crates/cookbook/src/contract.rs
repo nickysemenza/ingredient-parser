@@ -151,14 +151,6 @@ impl LineSelection {
         self.0.is_empty()
     }
 
-    /// Validate every span against `line_count` without expanding.
-    pub fn validate_bounds(&self, line_count: usize, field: &str) -> Result<(), Invalid> {
-        for &span in &self.0 {
-            span.validate_bounds(line_count, field)?;
-        }
-        Ok(())
-    }
-
     /// Validate and expand every span into exact sorted, deduplicated line indices.
     pub fn expand(&self, line_count: usize, field: &str) -> Result<Vec<usize>, Invalid> {
         let mut out = Vec::new();
@@ -532,8 +524,6 @@ pub struct Lowered {
     pub captions: Vec<usize>,
     pub chapter_headings: Vec<usize>,
     pub ignored: Vec<usize>,
-    /// Lines the model left out that were quietly added to `ignored`.
-    pub auto_ignored: Vec<usize>,
 }
 
 /// An answer that cannot be lowered. The message is written for the model: it
@@ -599,50 +589,6 @@ fn title_from_prose(text: &str) -> String {
     short
 }
 
-/// Page furniture the models rightly skip: dot leaders and rules, one or
-/// two characters, a bare time ("10 minutes", "1 hr"), a table cell of
-/// symbols and a number ("* 6 * PLACE").
-#[cfg(test)]
-fn is_furniture(text: &str) -> bool {
-    let t = text.trim();
-    let alnum = t.chars().filter(|c| c.is_alphanumeric()).count();
-    if alnum <= 2 {
-        return true;
-    }
-    static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"(?i)^(about\s+)?\d+([–-]\d+)?\s*(minutes?|mins?|hours?|hrs?|h|min|seconds?)\b[^.]{0,24}$",
-        )
-        .unwrap_or_else(|e| unreachable!("{e}"))
-    });
-    // A bare timing or yield label whose value sits on the next line.
-    const LABEL_WORDS: &[&str] = &[
-        "preparation",
-        "prep",
-        "cooking",
-        "cook",
-        "marinating",
-        "chilling",
-        "resting",
-        "freezing",
-        "soaking",
-        "proving",
-        "proofing",
-        "baking",
-        "rising",
-        "difficulty",
-        "time",
-        "total",
-        "serves",
-        "makes",
-        "yield",
-    ];
-    let lower = t.trim_end_matches(':').to_ascii_lowercase();
-    TIME.is_match(t)
-        || LABEL_WORDS.contains(&lower.as_str())
-        || (t.starts_with('*') && t.split_whitespace().count() <= 4)
-}
-
 fn expand_item(item: PayloadItem, n: usize) -> Result<ExpandedItem, Invalid> {
     let mut sections = Vec::with_capacity(item.sections.len());
     for s in item.sections {
@@ -699,9 +645,6 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
         sorted
             .into_iter()
             .map(|i| {
-                if i >= n {
-                    return Err(Invalid(format!("line {i} is out of range (0..{n}) in {field}")));
-                }
                 if let Some(&(previous, previous_owner)) = used.get(&i) {
                     if previous == field && previous_owner == owner {
                         // The same line listed twice under one field of one
@@ -754,13 +697,6 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
                 .join(" ");
             (text, lines.into_iter().map(|t| t.line).collect(), false)
         };
-        for &i in item.variation_of.iter() {
-            if i >= n {
-                return Err(Invalid(format!(
-                    "variation_of line {i} is out of range (0..{n})"
-                )));
-            }
-        }
         move_combined_metadata_to_notes(&mut item);
         dedupe_within_item(&mut item);
         normalize_sections(&mut item);
@@ -927,7 +863,6 @@ pub fn lower(chunk: &Chunk, book: &BookLines, payload: Value) -> Result<Lowered,
         captions,
         chapter_headings,
         ignored,
-        auto_ignored: Vec::new(),
     })
 }
 
@@ -1259,9 +1194,7 @@ fn fill_time_minutes(times: &mut RecipeTimes) {
         (&times.cook, &mut times.cook_minutes),
     ];
     for (text, minutes) in pairs {
-        if minutes.is_none() {
-            *minutes = text.as_deref().and_then(parse_freeform_duration);
-        }
+        *minutes = text.as_deref().and_then(parse_freeform_duration);
     }
 }
 
@@ -1455,21 +1388,6 @@ mod tests {
         );
     }
 
-    #[rstest]
-    #[case(". . . . . .", true)]
-    #[case("10 minutes", true)]
-    #[case("About 1 hr", true)]
-    #[case("* 6 * PLACE", true)]
-    #[case("—", true)]
-    #[case("preparation", true)]
-    #[case("Cooking:", true)]
-    #[case("3 minutes (per batch)", true)]
-    #[case("Salt", false)]
-    #[case("10 minutes of whisking later, the sauce is glossy.", false)]
-    fn furniture_is_recognised(#[case] text: &str, #[case] expected: bool) {
-        assert_eq!(is_furniture(text), expected, "{text:?}");
-    }
-
     #[test]
     fn index_lists_accept_strings_and_whole_floats() {
         let (book, chunk) = book_and_chunk(SOUP, 0);
@@ -1493,7 +1411,6 @@ mod tests {
         let payload = json!({"items":[{"title":[[0,1]],"sections":[{"ingredients":[[2,2],[4,4]],"steps":[[5,5]]}]}]});
         let lowered = lower(&chunk, &book, payload).unwrap();
         assert_eq!(lowered.ignored, [3, 6]);
-        assert!(lowered.auto_ignored.is_empty());
     }
 
     #[test]
@@ -1513,10 +1430,14 @@ mod tests {
         let item = lower(&chunk, &book, payload).unwrap().items.remove(0);
         assert_eq!(item.ingredient_count(), 2);
         assert_eq!(item.step_count(), 1);
-        let schema = tool_schema().to_string();
+        let item_props = &tool_schema()["properties"]["items"]["items"]["properties"];
         assert!(
-            !schema.contains("\"steps\":{\"type\":\"array\"},\"title\""),
-            "item-level fields stay out of the schema"
+            item_props.get("ingredients").is_none(),
+            "item-level ingredients stay out of the schema"
+        );
+        assert!(
+            item_props.get("steps").is_none(),
+            "item-level steps stay out of the schema"
         );
     }
 

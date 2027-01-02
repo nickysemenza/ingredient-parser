@@ -29,59 +29,13 @@ fn is_footnote_marker(c: char) -> bool {
     )
 }
 
-/// Replace non-breaking spaces (common in PDF/EPUB-extracted text) with ASCII
-/// spaces so the grammar's space handling works.
-fn strip_nbsp(input: &str) -> Cow<'_, str> {
-    rewrite_text(RewriteId::Nbsp, input)
-}
-
-/// Drop footnote markers (e.g. "rye flour ①" → "rye flour ").
-fn strip_footnote_markers(input: &str) -> Cow<'_, str> {
-    rewrite_text(RewriteId::FootnoteMarkers, input)
-}
-
-/// Strip a trailing footnote marker — an ASCII asterisk or dagger left at the
-/// end of a line ("shredded zucchini (see note)*" → "shredded zucchini (see
-/// note)"). Anchored to the end so a mid-name asterisk is untouched; the Unicode
-/// circled-digit markers are handled by `strip_footnote_markers`.
-fn strip_trailing_footnote_markers(input: &str) -> Cow<'_, str> {
-    rewrite_text(RewriteId::TrailingFootnoteMarkers, input)
-}
-
-/// Strip a leading list-bullet glyph — an en/em-dash, bullet, middot, or
-/// asterisk followed by whitespace — that some cookbooks (e.g. hotpot ingredient
-/// lists in *The Food of Sichuan*) prefix to each ingredient line. Left in place
-/// it lands at the head of the name ("– shiitake mushrooms"). The trailing
-/// whitespace requirement keeps a hyphenated/negative leading token untouched.
-fn strip_leading_bullet(input: &str) -> Cow<'_, str> {
-    rewrite_text(RewriteId::LeadingBullet, input)
-}
-
-/// Collapse a redundant paren layer that wraps an *entire* parenthetical
-/// ("ground pork ((450g))" → "ground pork (450g)"). WP Recipe Maker wraps each
-/// ingredient's notes field in parens, so an authored "(450g)" arrives doubled
-/// in the page's `recipeIngredient` JSON-LD. Left in place, the paren classifier
-/// sees "(450g)" and cannot read it as a measurement, optional marker, or note
-/// reference. Only a layer that closes at the very end of its outer span is
-/// redundant: "((a) or (b))" keeps its inner parens.
-fn collapse_doubled_parens(input: &str) -> Cow<'_, str> {
-    rewrite_text(RewriteId::CollapseDoubledParens, input)
-}
-
 /// Edits removing every redundant wrapper layer in `input`, in ascending byte
 /// order. Each top-level span is peeled while its trimmed inner text is itself
 /// one balanced parenthetical.
 fn doubled_paren_edits(input: &str) -> Vec<Edit> {
     let mut edits = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(rel_open) = input.get(cursor..).and_then(|rest| rest.find('(')) {
-        let open = cursor + rel_open;
-        // Unbalanced from `open` on ends the scan, as in `paren::spans`.
-        let Some(rel_close) = matching_close_paren(&input[open..]) else {
-            break;
-        };
-        let close = open + rel_close;
-        cursor = close + 1;
+    for span in crate::parser::paren::spans(input) {
+        let (open, close) = (span.range.start, span.range.end - 1);
         // Peel inner layers from the outside in.
         let mut inner_start = open + 1;
         let mut inner_end = close;
@@ -111,18 +65,6 @@ fn doubled_paren_edits(input: &str) -> Vec<Edit> {
     edits
 }
 
-/// Drop trailing pipe-delimited percentage columns a rendered cookbook table
-/// appends ("WATER (850 g) | BAKER’S %: 85%" → "WATER (850 g)").
-fn strip_bakers_percent_columns(input: &str) -> Cow<'_, str> {
-    rewrite_text(RewriteId::BakersPercentColumns, input)
-}
-
-/// Separate a whole number glued onto a fraction by flattened EPUB
-/// superscript markup ("11/2 cups" → "1 1/2 cups").
-fn unglue_mixed_fractions(input: &str) -> Cow<'_, str> {
-    rewrite_text(RewriteId::GluedMixedFractions, input)
-}
-
 type Rewrite = fn(&str) -> Cow<'_, str>;
 
 crate::define_stage_pipeline! {
@@ -131,28 +73,36 @@ crate::define_stage_pipeline! {
     const REWRITES: &[RewriteEntry],
     type Rewrite = Rewrite,
     trace: pub(crate) REWRITE_TRACE_NAMES,
-    (Nbsp, "strip_nbsp", strip_nbsp),
-    (LeadingBullet, "strip_leading_bullet", strip_leading_bullet),
+    (Nbsp, "strip_nbsp", |s| rewrite_text(RewriteId::Nbsp, s)),
+    (
+        LeadingBullet,
+        "strip_leading_bullet",
+        |s| rewrite_text(RewriteId::LeadingBullet, s)
+    ),
     (
         CollapseDoubledParens,
         "collapse_doubled_parens",
-        collapse_doubled_parens
+        |s| rewrite_text(RewriteId::CollapseDoubledParens, s)
     ),
-    (FootnoteMarkers, "strip_footnote_markers", strip_footnote_markers),
+    (
+        FootnoteMarkers,
+        "strip_footnote_markers",
+        |s| rewrite_text(RewriteId::FootnoteMarkers, s)
+    ),
     (
         TrailingFootnoteMarkers,
         "strip_trailing_footnote_markers",
-        strip_trailing_footnote_markers
+        |s| rewrite_text(RewriteId::TrailingFootnoteMarkers, s)
     ),
     (
         BakersPercentColumns,
         "strip_bakers_percent_columns",
-        strip_bakers_percent_columns
+        |s| rewrite_text(RewriteId::BakersPercentColumns, s)
     ),
     (
         GluedMixedFractions,
         "unglue_mixed_fractions",
-        unglue_mixed_fractions
+        |s| rewrite_text(RewriteId::GluedMixedFractions, s)
     ),
 }
 
@@ -235,6 +185,7 @@ fn deletions(regex: &regex::Regex, input: &str) -> Vec<Edit> {
 /// actual changed region is replaced or deleted.
 fn rewrite_edits(id: RewriteId, input: &str) -> Vec<Edit> {
     match id {
+        // Replace non-breaking spaces (PDF/EPUB text) with ASCII spaces.
         RewriteId::Nbsp => input
             .char_indices()
             .filter(|&(_, c)| c == '\u{a0}')
@@ -246,11 +197,13 @@ fn rewrite_edits(id: RewriteId, input: &str) -> Vec<Edit> {
                 replacement: " ".to_string(),
             })
             .collect(),
+        // Drop circled-digit footnote markers (e.g. "rye flour ①" → "rye flour ").
         RewriteId::FootnoteMarkers => input
             .char_indices()
             .filter(|&(_, c)| is_footnote_marker(c))
             .map(|(start, c)| delete(start..start + c.len_utf8()))
             .collect(),
+        // Strip leading list-bullet glyphs followed by whitespace.
         RewriteId::LeadingBullet => {
             crate::lazy_regex!(
                 LEADING_BULLET,
@@ -258,12 +211,17 @@ fn rewrite_edits(id: RewriteId, input: &str) -> Vec<Edit> {
             );
             deletions(&LEADING_BULLET, input)
         }
+        // Strip trailing ASCII asterisk/dagger footnote markers (Unicode circled
+        // markers are handled by `RewriteId::FootnoteMarkers`).
         RewriteId::TrailingFootnoteMarkers => {
             crate::lazy_regex!(TRAILING_MARK, r"\s*[*\u{2020}\u{2021}]+\s*$");
             deletions(&TRAILING_MARK, input)
         }
+        // Collapse redundant outer paren layers wrapping a whole parenthetical.
         RewriteId::CollapseDoubledParens => doubled_paren_edits(input),
+        // Drop trailing pipe-delimited baker's-percentage table columns.
         RewriteId::BakersPercentColumns => extraction::bakers_percent_column_edits(input),
+        // Separate a whole number glued onto a fraction by flattened EPUB markup.
         RewriteId::GluedMixedFractions => extraction::glued_fraction_edits(input),
     }
 }

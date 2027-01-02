@@ -35,20 +35,7 @@ pub(super) fn optional_article(input: &str) -> Res<&str, Option<&str>> {
 /// description).
 pub(super) fn find_matching_paren(input: &str) -> Option<usize> {
     let open = input.find('(')?;
-    let mut depth = 0usize;
-    for (index, character) in input[open..].char_indices() {
-        match character {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(open + index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    crate::parser::token::matching_close_paren(&input[open..]).map(|rel| open + rel)
 }
 
 /// Check if a bare number looks like a step number in instructions.
@@ -57,11 +44,9 @@ pub(super) fn find_matching_paren(input: &str) -> Option<usize> {
 /// a capitalized word (likely an instruction verb like "Bring", "Set", "Add").
 pub(super) fn looks_like_step_number(input: &str) -> bool {
     let trimmed = input.trim_start();
-    if trimmed.is_empty() {
+    let Some(first_char) = trimmed.chars().next() else {
         return false;
-    }
-
-    let first_char = trimmed.chars().next().unwrap_or(' ');
+    };
     if !first_char.is_ascii_uppercase() {
         return false;
     }

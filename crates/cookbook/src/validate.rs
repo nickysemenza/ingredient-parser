@@ -8,24 +8,12 @@
 use std::fmt;
 
 use crate::chunk::Chunk;
-use crate::contract::{Invalid, Kind, LineSpan, Lowered};
+use crate::contract::{Kind, Lowered};
 use crate::lines::{BookLines, looks_like_quantity_text, looks_like_yield};
 use crate::report::Flag;
 
-/// Validate that a single chunk-local [`LineSpan`] is non-reversed and falls
-/// strictly within `0..line_count`.
-pub fn validate_span(span: LineSpan, line_count: usize, field: &str) -> Result<(), Invalid> {
-    span.validate_bounds(line_count, field)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HardFault {
-    /// A line index lies outside the chunk's `[start, end)` bounds.
-    LineOutOfRange {
-        line: usize,
-        start: usize,
-        end: usize,
-    },
     /// A title line sits in a figure or caption.
     TitleIsCaption { local: usize, title: String },
     /// `kind: recipe` with no ingredient lines.
@@ -38,8 +26,6 @@ pub enum HardFault {
     TitleIsLabel { local: usize, title: String },
     /// A title that is a paragraph, not a name.
     TitleIsProse { local: usize, title: String },
-    /// Every "ingredient line" is a sentence: a procedure, not a list.
-    IngredientsAreProse { title: String },
     /// A title that names an ingredient group ("For the sauce").
     TitleIsSectionHeading { local: usize, title: String },
     /// A title line that is itself an ingredient line ("Salt" inside a list).
@@ -168,39 +154,32 @@ static PAGE_NUMBER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new
     regex::Regex::new(r"\bpage\s*\d{1,4}\b").unwrap_or_else(|e| unreachable!("{e}"))
 });
 
-/// Labels that head notes, never chapters: the subset of [`LABELS`] an
-/// essay must not be titled by.
-const NOTE_LABELS: &[&str] = &[
-    "do ahead",
-    "do-ahead",
-    "make ahead",
-    "note",
-    "notes",
-    "tip",
-    "tips",
-    "chef's tip",
-    "chef’s tip",
-    "cook's tip",
-    "cook’s tip",
-    "variation",
-    "variations",
-    "ingredients",
-    "method",
-    "directions",
-    "instructions",
-    "serves",
-    "makes",
-    "yield",
-    "yields",
+/// Labels in [`LABELS`] that may still legitimately title an essay or chapter
+/// (e.g. a chapter on "Equipment" or "Wine").
+const ESSAY_ALLOWED_LABELS: &[&str] = &[
+    "special equipment",
+    "equipment",
+    "wine",
+    "wine pairing",
+    "pairing",
+    "to drink",
+    "serve with",
 ];
+
+fn matches_label(lower: &str, label: &str) -> bool {
+    lower == label
+        || lower
+            .strip_prefix(label)
+            .is_some_and(|rest| rest.starts_with(':'))
+}
 
 /// `Do Ahead`, `NOTE: …`, `Serves 4`: a note label, with or without payload.
 fn is_note_label(text: &str) -> bool {
     let lower = text.trim().trim_end_matches(':').to_lowercase();
-    NOTE_LABELS.contains(&lower.as_str())
-        || NOTE_LABELS
-            .iter()
-            .any(|l| lower.starts_with(&format!("{l}:")))
+    LABELS
+        .iter()
+        .filter(|l| !ESSAY_ALLOWED_LABELS.contains(l))
+        .any(|l| matches_label(&lower, l))
         || looks_like_yield(text)
 }
 
@@ -208,8 +187,7 @@ fn is_note_label(text: &str) -> bool {
 /// with its payload on the same line.
 pub fn is_label(text: &str) -> bool {
     let lower = text.trim().trim_end_matches(':').to_lowercase();
-    LABELS.contains(&lower.as_str())
-        || LABELS.iter().any(|l| lower.starts_with(&format!("{l}:")))
+    LABELS.iter().any(|l| matches_label(&lower, l))
         || PREFIX_LABELS
             .iter()
             .any(|l| lower.starts_with(l) && lower[l.len()..].starts_with([' ', ':', '.']))
@@ -256,10 +234,6 @@ fn is_metadata_label(text: &str) -> bool {
 impl fmt::Display for HardFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            HardFault::LineOutOfRange { line, start, end } => write!(
-                f,
-                "line {line} is outside this chunk's range ({start}..{end}); select only valid chunk-local spans"
-            ),
             HardFault::TitleIsCaption { local, title } => write!(
                 f,
                 "line {local} ({title:?}) is a photo caption, not a title; put it in photos or captions and select the item's real title line"
@@ -287,10 +261,6 @@ impl fmt::Display for HardFault {
             HardFault::NotARecipeWithIngredients { title, quantities } => write!(
                 f,
                 "item {title:?} is not marked recipe, yet {quantities} of its lines are quantities (an ingredient list, possibly a table); make it a recipe with those lines in sections.ingredients"
-            ),
-            HardFault::IngredientsAreProse { title } => write!(
-                f,
-                "item {title:?} lists only paragraphs as ingredient lines; a recipe needs a printed ingredient list, so mark this item technique or essay and put the paragraphs in steps or description"
             ),
             HardFault::TitleIsTableRow { local, title } => write!(
                 f,
@@ -342,56 +312,26 @@ const IGNORED_QUANTITY_LINES: usize = 4;
 
 pub fn validate(chunk: &Chunk, book: &BookLines, lowered: &Lowered) -> Validation {
     let mut v = Validation::default();
-
-    for &line in lowered
-        .captions
-        .iter()
-        .chain(&lowered.chapter_headings)
-        .chain(&lowered.ignored)
-        .chain(lowered.items.iter().flat_map(|item| {
-            item.title_lines
-                .iter()
-                .chain(item.description.iter().map(|t| &t.line))
-                .chain(item.notes.iter().map(|t| &t.line))
-                .chain(item.equipment.iter().map(|t| &t.line))
-                .chain(item.category.iter().map(|t| &t.line))
-                .chain(item.page.iter().map(|t| &t.line))
-                .chain(item.photos.iter())
-                .chain(item.sections.iter().flat_map(|s| {
-                    s.name_lines
-                        .iter()
-                        .chain(s.ingredients.iter().map(|t| &t.line))
-                        .chain(s.steps.iter().map(|t| &t.line))
-                }))
-        }))
-    {
-        if !chunk.contains(line) {
-            v.hard.push(HardFault::LineOutOfRange {
-                line,
-                start: chunk.start,
-                end: chunk.end,
-            });
-        }
-    }
+    let local_of = |line: usize| line.saturating_sub(chunk.start);
 
     for (index, item) in lowered.items.iter().enumerate() {
         for &line in &item.title_lines {
             if book.lines.get(line).is_some_and(|l| l.clean.in_figure) {
                 v.hard.push(HardFault::TitleIsCaption {
-                    local: line - chunk.start,
+                    local: local_of(line),
                     title: item.title.clone(),
                 });
                 v.soft.push(Flag::CaptionAsTitle { line });
             }
-            if book.lines.get(line).is_some_and(|l| l.clean.transformed) {
+            if book.lines.get(line).is_some_and(|l| l.clean.is_table_row()) {
                 v.hard.push(HardFault::TitleIsTableRow {
-                    local: line - chunk.start,
+                    local: local_of(line),
                     title: item.title.clone(),
                 });
             }
             if title_line_is_ingredient(book, line, &item.title) {
                 v.hard.push(HardFault::TitleIsIngredient {
-                    local: line - chunk.start,
+                    local: local_of(line),
                     title: item.title.clone(),
                 });
             }
@@ -408,21 +348,13 @@ pub fn validate(chunk: &Chunk, book: &BookLines, lowered: &Lowered) -> Validatio
             )
         {
             v.hard.push(HardFault::TitleIsGroupHeading {
-                local: item
-                    .title_lines
-                    .first()
-                    .map(|l| l - chunk.start)
-                    .unwrap_or(0),
+                local: item.title_lines.first().copied().map_or(0, local_of),
                 title: item.title.clone(),
             });
         }
         if !item.continues && is_reference_line(&item.title) {
             v.hard.push(HardFault::TitleIsReference {
-                local: item
-                    .title_lines
-                    .first()
-                    .map(|l| l - chunk.start)
-                    .unwrap_or(0),
+                local: item.title_lines.first().copied().map_or(0, local_of),
                 title: item.title.clone(),
             });
         }
@@ -437,17 +369,13 @@ pub fn validate(chunk: &Chunk, book: &BookLines, lowered: &Lowered) -> Validatio
             && let Some(&line) = item.title_lines.iter().find(|&&l| is_prose(book.text(l)))
         {
             v.hard.push(HardFault::TitleIsProse {
-                local: line - chunk.start,
+                local: local_of(line),
                 title: item.title.clone(),
             });
         }
         if !item.continues && is_section_heading(&item.title) {
             v.hard.push(HardFault::TitleIsSectionHeading {
-                local: item
-                    .title_lines
-                    .first()
-                    .map(|l| l - chunk.start)
-                    .unwrap_or(0),
+                local: item.title_lines.first().copied().map_or(0, local_of),
                 title: item.title.clone(),
             });
         }
@@ -463,11 +391,7 @@ pub fn validate(chunk: &Chunk, book: &BookLines, lowered: &Lowered) -> Validatio
             })
         {
             v.hard.push(HardFault::TitleIsLabel {
-                local: item
-                    .title_lines
-                    .first()
-                    .map(|l| l - chunk.start)
-                    .unwrap_or(0),
+                local: item.title_lines.first().copied().map_or(0, local_of),
                 title: item.title.clone(),
             });
         }
@@ -545,12 +469,6 @@ pub fn validate(chunk: &Chunk, book: &BookLines, lowered: &Lowered) -> Validatio
                 lines: ingredient_lines.len(),
             });
         }
-    }
-
-    if !lowered.auto_ignored.is_empty() {
-        v.soft.push(Flag::UnassignedLines {
-            count: lowered.auto_ignored.len(),
-        });
     }
 
     // Soft: quantity-like lines the model threw away.
@@ -934,6 +852,59 @@ mod tests {
         assert!(
             last.soft.is_empty(),
             "the last item may continue into the next chunk"
+        );
+    }
+
+    #[test]
+    fn manually_constructed_lowered_before_chunk_start_does_not_underflow() {
+        use crate::contract::{ChunkItem, ChunkSection, Text};
+
+        let (book, mut chunk) = book_and_chunk(
+            "<figure><figcaption>Caption Title</figcaption></figure>\
+             <p>Line 1</p><p>Line 2</p><p>Line 3</p><p>2 cups flour</p><p>Bake.</p>",
+        );
+        chunk.start = 3;
+        let lowered = Lowered {
+            items: vec![ChunkItem {
+                kind: Kind::Recipe,
+                title: "Caption Title".into(),
+                title_lines: vec![0],
+                continues: false,
+                variation_of: vec![],
+                description: vec![],
+                recipe_yield: None,
+                times: None,
+                equipment: vec![],
+                category: None,
+                page: None,
+                sections: vec![ChunkSection {
+                    name: None,
+                    name_lines: vec![],
+                    ingredients: vec![Text {
+                        line: 4,
+                        text: "2 cups flour".into(),
+                    }],
+                    steps: vec![Text {
+                        line: 5,
+                        text: "Bake.".into(),
+                    }],
+                }],
+                notes: vec![],
+                photos: vec![],
+                first: 0,
+                last: 5,
+            }],
+            captions: vec![],
+            chapter_headings: vec![],
+            ignored: vec![],
+        };
+        let v = validate(&chunk, &book, &lowered);
+        assert_eq!(
+            v.hard,
+            [HardFault::TitleIsCaption {
+                local: 0,
+                title: "Caption Title".into(),
+            }]
         );
     }
 }

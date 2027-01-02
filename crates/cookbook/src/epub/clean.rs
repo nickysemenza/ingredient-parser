@@ -46,13 +46,52 @@ pub struct CleanLine {
     /// A printed page number, from an `epub:type="pagebreak"` /
     /// `role="doc-pagebreak"` marker at or just before this line.
     pub pagebreak: Option<String>,
-    /// A rendered table row rather than authored text.
+    /// Synthesized line rather than verbatim authored text (a rendered table
+    /// row or a bullet-split list item).
     pub transformed: bool,
     /// Compact semantic markup hint for the extraction model (e.g. `h1`..`h6`,
     /// `li`, `aside`, `table`, `figcaption`, `caption`, or a normalized CSS
     /// class hint such as `recipe-title`, `ingredient`, `headnote`, `sidebar`,
     /// `yield`, `step`). `None` for plain paragraphs.
     pub tag: Option<String>,
+}
+
+impl CleanLine {
+    /// Whether this line was rendered from a `<table>` row (as opposed to a
+    /// bullet-split paragraph, which also sets `transformed`).
+    pub fn is_table_row(&self) -> bool {
+        self.transformed && self.block_tag == "tr"
+    }
+}
+
+/// Depth-counted byte ranges for nested regions (`figure`, `aside`, `sidebar`).
+#[derive(Default)]
+struct RangeTracker {
+    depth: usize,
+    start: usize,
+    ranges: Vec<(usize, usize)>,
+}
+
+impl RangeTracker {
+    fn open(&mut self, offset: usize) {
+        if self.depth == 0 {
+            self.start = offset;
+        }
+        self.depth += 1;
+    }
+
+    fn close(&mut self, offset: usize) {
+        self.depth = self.depth.saturating_sub(1);
+        if self.depth == 0 {
+            self.ranges.push((self.start, offset));
+        }
+    }
+
+    fn contains(&self, start: usize, end: usize) -> bool {
+        self.ranges
+            .iter()
+            .any(|&(s, e)| s <= start && end <= e.max(s))
+    }
 }
 
 /// Pending image candidates collected inside a `<picture>` element.
@@ -73,6 +112,51 @@ impl PictureState {
             return Some((self.offset, best));
         }
         self.img.map(|img| (self.offset, img))
+    }
+}
+
+fn handle_media_open(
+    name: &str,
+    e: &scraper::node::Element,
+    doc_path: &str,
+    offset: usize,
+    picture: &mut Option<PictureState>,
+    emit: impl FnOnce(ImageRef),
+) {
+    match name {
+        "picture" => {
+            *picture = Some(PictureState {
+                offset,
+                ..PictureState::default()
+            });
+        }
+        "source" => {
+            if let Some(pic) = picture
+                && let Some(img) = image_from_source(e, doc_path)
+            {
+                pic.sources.push(img);
+            }
+        }
+        "img" => {
+            let alt = non_empty_attr(e, "alt");
+            let img = image_from_img(e, doc_path);
+            if let Some(pic) = picture {
+                if pic.img_alt.is_none() {
+                    pic.img_alt = alt;
+                }
+                if pic.img.is_none() {
+                    pic.img = img;
+                }
+            } else if let Some(img) = img {
+                emit(img);
+            }
+        }
+        "image" => {
+            if let Some(img) = image_from_svg_image(e, doc_path) {
+                emit(img);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -100,34 +184,7 @@ pub fn extract_document_images(xhtml: &str, doc_path: &str) -> Vec<ImageRef> {
                 if skip_depth > 0 {
                     continue;
                 }
-                match name {
-                    "picture" => {
-                        picture = Some(PictureState::default());
-                    }
-                    "source" if let Some(pic) = &mut picture => {
-                        if let Some(img) = image_from_source(e, doc_path) {
-                            pic.sources.push(img);
-                        }
-                    }
-                    "img" => {
-                        let alt = non_empty_attr(e, "alt");
-                        let img = image_from_img(e, doc_path);
-                        if let Some(pic) = &mut picture {
-                            if pic.img_alt.is_none() {
-                                pic.img_alt = alt;
-                            }
-                            if pic.img.is_none() {
-                                pic.img = img;
-                            }
-                        } else if let Some(img) = img {
-                            out.push(img);
-                        }
-                    }
-                    "image" if let Some(img) = image_from_svg_image(e, doc_path) => {
-                        out.push(img);
-                    }
-                    _ => {}
-                }
+                handle_media_open(name, e, doc_path, 0, &mut picture, |img| out.push(img));
             }
             Edge::Close(node) => {
                 let Node::Element(e) = node.value() else {
@@ -170,28 +227,13 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
     let mut links: Vec<(usize, String, String)> = Vec::new();
     let mut images: Vec<(usize, ImageRef)> = Vec::new();
     // Byte ranges of `buf` written while inside figure, aside, or sidebar elements.
-    let mut figure_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut figure_depth = 0usize;
-    let mut figure_start = 0usize;
-    let mut aside_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut aside_depth = 0usize;
-    let mut aside_start = 0usize;
-    let mut sidebar_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut sidebar_depth = 0usize;
-    let mut sidebar_start = 0usize;
+    let mut figure = RangeTracker::default();
+    let mut aside = RangeTracker::default();
+    let mut sidebar = RangeTracker::default();
     let mut skip_depth = 0usize;
     let mut open_anchor: Option<(usize, String)> = None;
-    let mut table_depth = 0usize;
     let mut table_stack: Vec<TableState> = Vec::new();
-    let mut row_cells: Vec<(String, bool)> = Vec::new();
-    let mut in_cell = false;
-    let mut in_caption = false;
     let mut transformed_ranges: Vec<(usize, usize)> = Vec::new();
-    // Links and images met inside the current table row; they attach to the
-    // row's rendered line once it exists.
-    let mut row_links: Vec<(String, String)> = Vec::new();
-    let mut row_images: Vec<ImageRef> = Vec::new();
-    let mut row_open_anchor: Option<(String, String)> = None;
     let mut picture: Option<PictureState> = None;
 
     for edge in dom.tree.root().traverse() {
@@ -227,12 +269,13 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                     if name == "sup" && element.is_some_and(is_fraction_numerator) {
                         // `1<sup>1</sup>/<sub>2</sub>` is a mixed number:
                         // keep the whole apart from the numerator (`1 1/2`).
-                        let active = if table_depth == 0 || in_caption {
-                            Some(&mut buf)
-                        } else if in_cell {
-                            row_cells.last_mut().map(|(cell, _)| cell)
-                        } else {
-                            None
+                        let active = match table_stack.last_mut() {
+                            None => Some(&mut buf),
+                            Some(table) if table.in_caption => Some(&mut buf),
+                            Some(table) if table.in_cell => {
+                                table.row_cells.last_mut().map(|(cell, _)| cell)
+                            }
+                            Some(_) => None,
                         };
                         if let Some(text) = active
                             && text.ends_with(|c: char| c.is_ascii_digit())
@@ -241,86 +284,53 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                         }
                     }
                     if is_figure(e) {
-                        if figure_depth == 0 {
-                            figure_start = buf.len();
-                        }
-                        figure_depth += 1;
+                        figure.open(buf.len());
                     }
                     if name == "aside" {
-                        if aside_depth == 0 {
-                            aside_start = buf.len();
-                        }
-                        aside_depth += 1;
+                        aside.open(buf.len());
                     }
                     if is_sidebar_container(e) {
-                        if sidebar_depth == 0 {
-                            sidebar_start = buf.len();
-                        }
-                        sidebar_depth += 1;
+                        sidebar.open(buf.len());
                     }
                     match name {
                         "table" => {
                             buf.push(SEP);
-                            table_depth += 1;
                             table_stack.push(TableState::default());
                         }
-                        "thead"
-                            if table_depth > 0
-                                && let Some(table) = table_stack.last_mut() =>
-                        {
+                        "thead" if let Some(table) = table_stack.last_mut() => {
                             table.in_thead = true;
                         }
-                        "tr" if table_depth > 0 => {
-                            row_cells.clear();
-                            in_cell = false;
-                            blocks.push((buf.len(), "tr".into(), classes_of(e), None));
+                        "tr" if let Some(table) = table_stack.last_mut() => {
+                            table.row_cells.clear();
+                            table.in_cell = false;
+                            table.row_classes = classes_of(e);
                         }
-                        "td" | "th" if table_depth > 0 => {
-                            row_cells.push((String::new(), name == "th"));
-                            in_cell = true;
+                        "td" | "th" if let Some(table) = table_stack.last_mut() => {
+                            table.row_cells.push((String::new(), name == "th"));
+                            table.in_cell = true;
                         }
-                        "a" if table_depth > 0
+                        "a" if let Some(table) = table_stack.last_mut()
                             && let Some(href) = e.attr("href")
                             && is_internal_href(href) =>
                         {
-                            row_open_anchor = Some((href.trim().to_string(), String::new()));
+                            table.row_open_anchor = Some((href.trim().to_string(), String::new()));
                         }
-                        "picture" => {
-                            picture = Some(PictureState {
-                                offset: buf.len(),
-                                ..PictureState::default()
+                        "picture" | "source" | "img" | "image" => {
+                            let offset = buf.len();
+                            handle_media_open(name, e, doc_path, offset, &mut picture, |img| {
+                                if let Some(table) = table_stack.last_mut() {
+                                    table.row_images.push(img);
+                                } else {
+                                    images.push((offset, img));
+                                }
                             });
                         }
-                        "source" if let Some(pic) = &mut picture => {
-                            if let Some(img) = image_from_source(e, doc_path) {
-                                pic.sources.push(img);
-                            }
-                        }
-                        "img" if table_depth > 0 => {
-                            let alt = non_empty_attr(e, "alt");
-                            let img = image_from_img(e, doc_path);
-                            if let Some(pic) = &mut picture {
-                                if pic.img_alt.is_none() {
-                                    pic.img_alt = alt;
-                                }
-                                if pic.img.is_none() {
-                                    pic.img = img;
-                                }
-                            } else if let Some(img) = img {
-                                row_images.push(img);
-                            }
-                        }
-                        "image"
-                            if table_depth > 0
-                                && let Some(img) = image_from_svg_image(e, doc_path) =>
-                        {
-                            row_images.push(img);
-                        }
-                        "caption" if table_depth > 0 => {
+                        "caption" if let Some(table) = table_stack.last_mut() => {
                             buf.push(SEP);
-                            in_caption = true;
+                            blocks.push((buf.len(), "caption".into(), classes_of(e), None));
+                            table.in_caption = true;
                         }
-                        _ if table_depth == 0 => {
+                        _ if table_stack.is_empty() => {
                             if is_line_boundary(e) {
                                 buf.push(SEP);
                                 blocks.push((
@@ -336,41 +346,20 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                             {
                                 open_anchor = Some((buf.len(), href.trim().to_string()));
                             }
-                            // <img> is void (no Close edge): capture it here.
-                            if name == "img" {
-                                let alt = non_empty_attr(e, "alt");
-                                let img = image_from_img(e, doc_path);
-                                if let Some(pic) = &mut picture {
-                                    if pic.img_alt.is_none() {
-                                        pic.img_alt = alt;
-                                    }
-                                    if pic.img.is_none() {
-                                        pic.img = img;
-                                    }
-                                } else if let Some(img) = img {
-                                    images.push((buf.len(), img));
-                                }
-                            }
-                            // SVG <image href/xlink:href>.
-                            if name == "image"
-                                && let Some(img) = image_from_svg_image(e, doc_path)
-                            {
-                                images.push((buf.len(), img));
-                            }
                         }
                         _ => {}
                     }
                 }
                 Node::Text(t) if skip_depth == 0 => {
-                    if table_depth > 0 {
-                        if in_cell {
-                            if let Some((cell, _)) = row_cells.last_mut() {
+                    if let Some(table) = table_stack.last_mut() {
+                        if table.in_cell {
+                            if let Some((cell, _)) = table.row_cells.last_mut() {
                                 cell.push_str(t);
                             }
-                            if let Some((_, text)) = &mut row_open_anchor {
+                            if let Some((_, text)) = &mut table.row_open_anchor {
                                 text.push_str(t);
                             }
-                        } else if in_caption {
+                        } else if table.in_caption {
                             buf.push_str(t);
                         }
                         // Text between cells/rows (source indentation) is dropped.
@@ -397,77 +386,74 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                     continue;
                 }
                 if is_figure(e) {
-                    figure_depth = figure_depth.saturating_sub(1);
-                    if figure_depth == 0 {
-                        figure_ranges.push((figure_start, buf.len()));
-                    }
+                    figure.close(buf.len());
                 }
                 if name == "aside" {
-                    aside_depth = aside_depth.saturating_sub(1);
-                    if aside_depth == 0 {
-                        aside_ranges.push((aside_start, buf.len()));
-                    }
+                    aside.close(buf.len());
                 }
                 if is_sidebar_container(e) {
-                    sidebar_depth = sidebar_depth.saturating_sub(1);
-                    if sidebar_depth == 0 {
-                        sidebar_ranges.push((sidebar_start, buf.len()));
-                    }
+                    sidebar.close(buf.len());
                 }
                 match name {
                     "picture"
                         if let Some(pic) = picture.take()
                             && let Some((offset, img)) = pic.finish() =>
                     {
-                        if table_depth > 0 {
-                            row_images.push(img);
+                        if let Some(table) = table_stack.last_mut() {
+                            table.row_images.push(img);
                         } else {
                             images.push((offset, img));
                         }
                     }
-                    "table" if table_depth > 0 => {
-                        table_depth -= 1;
+                    "table" if !table_stack.is_empty() => {
                         table_stack.pop();
                         buf.push(SEP);
                     }
-                    "thead"
-                        if table_depth > 0
-                            && let Some(table) = table_stack.last_mut() =>
-                    {
+                    "thead" if let Some(table) = table_stack.last_mut() => {
                         table.in_thead = false;
                     }
-                    "td" | "th" if table_depth > 0 => in_cell = false,
-                    "a" if table_depth > 0
-                        && let Some((href, text)) = row_open_anchor.take() =>
-                    {
-                        row_links.push((href, text));
+                    "td" | "th" if let Some(table) = table_stack.last_mut() => {
+                        table.in_cell = false;
                     }
-                    "tr" if table_depth > 0 => {
-                        let rendered = render_table_row(&row_cells, table_stack.last_mut());
+                    "a" if let Some(table) = table_stack.last_mut()
+                        && let Some((href, text)) = table.row_open_anchor.take() =>
+                    {
+                        table.row_links.push((href, text));
+                    }
+                    "tr" if let Some(table) = table_stack.last_mut() => {
+                        let raw_cells = std::mem::take(&mut table.row_cells);
+                        let rendered = render_table_row(&raw_cells, table);
                         if !rendered.is_empty() {
                             buf.push(SEP);
                             let start = buf.len();
+                            blocks.push((
+                                start,
+                                "tr".into(),
+                                std::mem::take(&mut table.row_classes),
+                                None,
+                            ));
                             buf.push_str(&rendered);
                             transformed_ranges.push((start, buf.len()));
-                            for (href, text) in row_links.drain(..) {
+                            for (href, text) in table.row_links.drain(..) {
                                 links.push((start, href, text));
                             }
-                            for img in row_images.drain(..) {
+                            for img in table.row_images.drain(..) {
                                 images.push((start, img));
                             }
                             buf.push(SEP);
+                        } else {
+                            table.row_classes.clear();
                         }
-                        row_cells.clear();
-                        row_links.clear();
-                        row_images.clear();
-                        row_open_anchor = None;
-                        in_cell = false;
+                        table.row_links.clear();
+                        table.row_images.clear();
+                        table.row_open_anchor = None;
+                        table.in_cell = false;
                     }
-                    "caption" if table_depth > 0 => {
+                    "caption" if let Some(table) = table_stack.last_mut() => {
                         buf.push(SEP);
-                        in_caption = false;
+                        table.in_caption = false;
                     }
-                    _ if table_depth == 0 => {
+                    _ if table_stack.is_empty() => {
                         if name == "a"
                             && let Some((start, href)) = open_anchor.take()
                         {
@@ -512,15 +498,9 @@ pub fn clean_document(xhtml: &str, doc_path: &str) -> Vec<CleanLine> {
                     })
                 })
                 .collect();
-            let in_figure = figure_ranges
-                .iter()
-                .any(|&(s, e)| s <= line_start && line_end <= e.max(s));
-            let in_aside = aside_ranges
-                .iter()
-                .any(|&(s, e)| s <= line_start && line_end <= e.max(s));
-            let in_sidebar = sidebar_ranges
-                .iter()
-                .any(|&(s, e)| s <= line_start && line_end <= e.max(s));
+            let in_figure = figure.contains(line_start, line_end);
+            let in_aside = aside.contains(line_start, line_end);
+            let in_sidebar = sidebar.contains(line_start, line_end);
             let transformed = transformed_ranges
                 .iter()
                 .any(|&(s, e)| s < line_end && line_start < e);
@@ -682,7 +662,7 @@ fn derive_semantic_tag(
     if block_tag == "figcaption" {
         return Some("figcaption".to_string());
     }
-    if in_figure {
+    if block_tag == "caption" || in_figure {
         return Some("caption".to_string());
     }
     if let Some(level) = heading {
@@ -694,7 +674,7 @@ fn derive_semantic_tag(
     if block_tag == "aside" || in_aside {
         return Some("aside".to_string());
     }
-    if let Some(hint) = semantic_class_hint(classes) {
+    if let Some(hint) = classes.iter().find_map(|c| semantic_class_token(c)) {
         return Some(hint.to_string());
     }
     if block_tag == "li" {
@@ -706,40 +686,29 @@ fn derive_semantic_tag(
     None
 }
 
-/// Normalize meaningful publisher CSS class tokens into compact semantic hints.
-fn semantic_class_hint(classes: &[String]) -> Option<&'static str> {
-    for raw in classes {
-        let norm = raw.trim().to_ascii_lowercase().replace('_', "-");
-        let hint = match norm.as_str() {
-            "recipe-title" | "recipetitle" | "rt" | "rtitle" | "recipe-name" | "recipe-head"
-            | "recipe-heading" => Some("recipe-title"),
-            "ingredient" | "ingredients" | "ing" | "ingred" | "ril" | "rilf" | "il-item"
-            | "ing-list" | "recipe-ingredient" => Some("ingredient"),
-            "headnote" | "head-note" | "rhnf" | "rhn" | "recipe-intro" | "recipe-headnote" => {
-                Some("headnote")
-            }
-            "sidebar" | "side-bar" | "callout" | "tip-box" | "sidebar-box" => Some("sidebar"),
-            "yield" | "recipe-yield" | "ry" | "serves" | "servings" | "bullseye" => Some("yield"),
-            "step" | "steps" | "method" | "direction" | "directions" | "instruction"
-            | "instructions" | "rp" | "rpf" | "recipe-step" => Some("step"),
-            _ => None,
-        };
-        if hint.is_some() {
-            return hint;
+/// Normalize one publisher CSS class token into a compact semantic hint.
+fn semantic_class_token(raw: &str) -> Option<&'static str> {
+    let norm = raw.trim().to_ascii_lowercase().replace('_', "-");
+    match norm.as_str() {
+        "recipe-title" | "recipetitle" | "rt" | "rtitle" | "recipe-name" | "recipe-head"
+        | "recipe-heading" => Some("recipe-title"),
+        "ingredient" | "ingredients" | "ing" | "ingred" | "ril" | "rilf" | "il-item"
+        | "ing-list" | "recipe-ingredient" => Some("ingredient"),
+        "headnote" | "head-note" | "rhnf" | "rhn" | "recipe-intro" | "recipe-headnote" => {
+            Some("headnote")
         }
+        "sidebar" | "side-bar" | "callout" | "tip-box" | "sidebar-box" => Some("sidebar"),
+        "yield" | "recipe-yield" | "ry" | "serves" | "servings" | "bullseye" => Some("yield"),
+        "step" | "steps" | "method" | "direction" | "directions" | "instruction"
+        | "instructions" | "rp" | "rpf" | "recipe-step" => Some("step"),
+        _ => None,
     }
-    None
 }
 
 fn is_sidebar_container(e: &scraper::node::Element) -> bool {
-    e.attr("class").is_some_and(|classes| {
-        classes.split_whitespace().any(|c| {
-            let norm = c.to_ascii_lowercase().replace('_', "-");
-            matches!(
-                norm.as_str(),
-                "sidebar" | "side-bar" | "callout" | "tip-box" | "sidebar-box"
-            )
-        })
+    e.attr("class").is_some_and(|c| {
+        c.split_whitespace()
+            .any(|t| semantic_class_token(t) == Some("sidebar"))
     })
 }
 
@@ -1127,6 +1096,28 @@ struct TableState {
     headers: Vec<String>,
     in_thead: bool,
     seen_data_row: bool,
+    row_cells: Vec<(String, bool)>,
+    row_classes: Vec<String>,
+    in_cell: bool,
+    in_caption: bool,
+    // Links and images met inside the current table row; they attach to the
+    // row's rendered line once it exists.
+    row_links: Vec<(String, String)>,
+    row_images: Vec<ImageRef>,
+    row_open_anchor: Option<(String, String)>,
+}
+
+fn format_measure_row(name: &str, measures: &[&str], ratios: &[String], extras: &[&str]) -> String {
+    let mut out = format!("{name} ({})", measures.join(" | "));
+    if !ratios.is_empty() {
+        out.push_str(" | ");
+        out.push_str(&ratios.join(" | "));
+    }
+    if !extras.is_empty() {
+        out.push(' ');
+        out.push_str(&extras.join(" "));
+    }
+    out
 }
 
 /// Render one table row into a single line.
@@ -1138,7 +1129,7 @@ struct TableState {
 ///   along with their headers.
 /// - Single-batch dual-unit tables (e.g. `750 g` and `5¾ cups`) render as
 ///   `"{name} ({weight} | {volume})"`.
-fn render_table_row(raw_cells: &[(String, bool)], table: Option<&mut TableState>) -> String {
+fn render_table_row(raw_cells: &[(String, bool)], table: &mut TableState) -> String {
     let non_empty: Vec<(String, bool)> = raw_cells
         .iter()
         .map(|(c, is_th)| (normalize_ws(c), *is_th))
@@ -1159,101 +1150,89 @@ fn render_table_row(raw_cells: &[(String, bool)], table: Option<&mut TableState>
     // genuinely marked up as a header (`<thead>` / all-`<th>` cells) or when
     // every cell matches a known column-header vocabulary (never silently
     // discarding an ordinary ingredient row).
-    if let Some(table) = table {
-        if table.headers.is_empty() && (table.in_thead || !table.seen_data_row) {
-            let all_text = kinds.iter().all(|k| matches!(k, CellKind::Text));
-            let all_generic = all_text && cells.iter().all(|c| is_column_header(c));
-            let is_multi_batch_vocab = all_text
-                && is_column_header(&cells[0])
-                && is_multi_batch_headers(&cells)
-                && cells[1..].iter().all(|c| {
-                    is_column_header(c) || is_explicit_batch_header(c) || is_size_batch_header(c)
-                });
-            let is_bakers_pct_row = all_text
-                && cells.len() >= 3
-                && !looks_like_quantity_cell(&cells[0])
-                && cells[1..].iter().any(|c| is_bakers_pct_header(c))
-                && cells[1..]
+    if table.headers.is_empty() && (table.in_thead || !table.seen_data_row) {
+        let all_text = kinds.iter().all(|k| matches!(k, CellKind::Text));
+        let all_generic = all_text && cells.iter().all(|c| is_column_header(c));
+        let is_multi_batch_vocab = all_text
+            && is_column_header(&cells[0])
+            && is_multi_batch_headers(&cells)
+            && cells[1..].iter().all(|c| {
+                is_column_header(c) || is_explicit_batch_header(c) || is_size_batch_header(c)
+            });
+        let is_bakers_pct_row = all_text
+            && cells.len() >= 3
+            && !looks_like_quantity_cell(&cells[0])
+            && cells[1..].iter().any(|c| is_bakers_pct_header(c))
+            && cells[1..]
+                .iter()
+                .all(|c| is_column_header(c) || is_explicit_batch_header(c));
+        let markup_header = (table.in_thead || all_non_empty_th)
+            && (all_text
+                || cells
                     .iter()
-                    .all(|c| is_column_header(c) || is_explicit_batch_header(c));
-            let markup_header = (table.in_thead || all_non_empty_th)
-                && (all_text
-                    || cells
-                        .iter()
-                        .any(|c| is_column_header(c) || is_explicit_batch_header(c)));
-            let looks_like_header =
-                markup_header || all_generic || is_multi_batch_vocab || is_bakers_pct_row;
-            if looks_like_header {
-                table.headers = cells.clone();
-                if is_multi_batch_headers(&table.headers)
-                    || table.headers.iter().any(|h| is_bakers_pct_header(h))
-                {
-                    return cells.join(" | ");
+                    .any(|c| is_column_header(c) || is_explicit_batch_header(c)));
+        let looks_like_header =
+            markup_header || all_generic || is_multi_batch_vocab || is_bakers_pct_row;
+        if looks_like_header {
+            table.headers = cells.clone();
+            if is_multi_batch_headers(&table.headers)
+                || table.headers.iter().any(|h| is_bakers_pct_header(h))
+            {
+                return cells.join(" | ");
+            }
+            // Pure generic single-batch headers (`INGREDIENT | QUANTITY`,
+            // `INGREDIENT | WEIGHT | VOLUME`): carry no extra information.
+            return String::new();
+        }
+    }
+    table.seen_data_row = true;
+
+    let headers = &table.headers;
+    let has_multi_batch_headers = is_multi_batch_headers(headers);
+    let multi_batch = has_multi_batch_headers || has_duplicate_unit_columns(&kinds);
+    let pct_col = headers.iter().position(|h| is_bakers_pct_header(h));
+    let has_pct = pct_col.is_some() || kinds.iter().any(|k| matches!(k, CellKind::Percent));
+
+    if multi_batch {
+        if has_multi_batch_headers && headers.len() == cells.len() {
+            let labeled: Vec<String> = headers[1..]
+                .iter()
+                .zip(&cells[1..])
+                .map(|(h, v)| {
+                    let val = format_cell_for_header(v, h);
+                    format!("{h}: {val}")
+                })
+                .collect();
+            return format!("{} | {}", cells[0], labeled.join(" | "));
+        }
+        return cells.join(" | ");
+    }
+
+    if has_pct && matches!(kinds[0], CellKind::Text) {
+        let mut measures = Vec::new();
+        let mut pcts = Vec::new();
+        let mut extras = Vec::new();
+        for (idx, (cell, kind)) in cells.iter().zip(&kinds).enumerate().skip(1) {
+            let is_pct_idx = pct_col == Some(idx);
+            match kind {
+                CellKind::Measure(_) => measures.push(cell.as_str()),
+                CellKind::Percent => {
+                    let label = headers.get(idx).map(String::as_str).unwrap_or("Baker's %");
+                    pcts.push(format!("{label}: {cell}"));
                 }
-                // Pure generic single-batch headers (`INGREDIENT | QUANTITY`,
-                // `INGREDIENT | WEIGHT | VOLUME`): carry no extra information.
-                return String::new();
+                CellKind::Number if is_pct_idx => {
+                    let label = headers.get(idx).map(String::as_str).unwrap_or("Baker's %");
+                    pcts.push(format!("{label}: {cell}%"));
+                }
+                CellKind::Number => {
+                    pcts.push(format!("{cell}%"));
+                }
+                CellKind::Text => extras.push(cell.as_str()),
             }
         }
-        table.seen_data_row = true;
-
-        let headers = &table.headers;
-        let multi_batch = is_multi_batch_headers(headers) || has_duplicate_unit_columns(&kinds);
-        let pct_col = headers.iter().position(|h| is_bakers_pct_header(h));
-        let has_pct = pct_col.is_some() || kinds.iter().any(|k| matches!(k, CellKind::Percent));
-
-        if multi_batch {
-            if headers.len() == cells.len() {
-                let labeled: Vec<String> = headers[1..]
-                    .iter()
-                    .zip(&cells[1..])
-                    .map(|(h, v)| {
-                        let val = format_cell_for_header(v, h);
-                        format!("{h}: {val}")
-                    })
-                    .collect();
-                return format!("{} | {}", cells[0], labeled.join(" | "));
-            }
-            return cells.join(" | ");
+        if !measures.is_empty() {
+            return format_measure_row(&cells[0], &measures, &pcts, &extras);
         }
-
-        if has_pct && matches!(kinds[0], CellKind::Text) {
-            let mut measures = Vec::new();
-            let mut pcts = Vec::new();
-            let mut extras = Vec::new();
-            for (idx, (cell, kind)) in cells.iter().zip(&kinds).enumerate().skip(1) {
-                let is_pct_idx = pct_col == Some(idx);
-                match kind {
-                    CellKind::Measure(_) => measures.push(cell.as_str()),
-                    CellKind::Percent => {
-                        let label = headers.get(idx).map(String::as_str).unwrap_or("Baker's %");
-                        pcts.push(format!("{label}: {cell}"));
-                    }
-                    CellKind::Number if is_pct_idx => {
-                        let label = headers.get(idx).map(String::as_str).unwrap_or("Baker's %");
-                        pcts.push(format!("{label}: {cell}%"));
-                    }
-                    CellKind::Number => {
-                        pcts.push(format!("{cell}%"));
-                    }
-                    CellKind::Text => extras.push(cell.as_str()),
-                }
-            }
-            if !measures.is_empty() {
-                let mut out = format!("{} ({})", cells[0], measures.join(" | "));
-                if !pcts.is_empty() {
-                    out.push_str(" | ");
-                    out.push_str(&pcts.join(" | "));
-                }
-                if !extras.is_empty() {
-                    out.push(' ');
-                    out.push_str(&extras.join(" "));
-                }
-                return out;
-            }
-            return cells.join(" | ");
-        }
-    } else if has_duplicate_unit_columns(&kinds) {
         return cells.join(" | ");
     }
 
@@ -1268,11 +1247,8 @@ fn render_table_row(raw_cells: &[(String, bool)], table: Option<&mut TableState>
             .iter()
             .zip(&kinds)
             .skip(1)
-            .filter_map(|(c, k)| match k {
-                CellKind::Percent => Some(c.clone()),
-                CellKind::Number => Some(format!("{c}%")),
-                _ => None,
-            })
+            .filter(|(_, k)| matches!(k, CellKind::Number))
+            .map(|(c, _)| format!("{c}%"))
             .collect();
         let extra: Vec<&str> = cells
             .iter()
@@ -1281,16 +1257,7 @@ fn render_table_row(raw_cells: &[(String, bool)], table: Option<&mut TableState>
             .filter(|(_, k)| matches!(k, CellKind::Text))
             .map(|(c, _)| c.as_str())
             .collect();
-        let mut out = format!("{} ({})", cells[0], measures.join(" | "));
-        if !bare_ratios.is_empty() {
-            out.push_str(" | ");
-            out.push_str(&bare_ratios.join(" | "));
-        }
-        if !extra.is_empty() {
-            out.push(' ');
-            out.push_str(&extra.join(" "));
-        }
-        out
+        format_measure_row(&cells[0], &measures, &bare_ratios, &extra)
     } else {
         cells.join(" ")
     }
@@ -1355,7 +1322,7 @@ fn is_scale_number(tok: &str) -> bool {
     t.parse::<f64>().is_ok_and(|v| v > 0.0)
 }
 
-fn is_scale_adjective(tok: &str) -> bool {
+fn is_size_adjective(tok: &str) -> bool {
     matches!(
         tok,
         "half"
@@ -1369,14 +1336,15 @@ fn is_scale_adjective(tok: &str) -> bool {
             | "mini"
             | "standard"
             | "regular"
-            | "one"
-            | "two"
-            | "three"
-            | "four"
-            | "six"
-            | "eight"
-            | "dozen"
     )
+}
+
+fn is_scale_adjective(tok: &str) -> bool {
+    is_size_adjective(tok)
+        || matches!(
+            tok,
+            "one" | "two" | "three" | "four" | "six" | "eight" | "dozen"
+        )
 }
 
 fn is_batch_noun(tok: &str) -> bool {
@@ -1468,21 +1436,7 @@ fn is_explicit_batch_header(cell: &str) -> bool {
 /// Bare size/multiplier words (`Small`, `Large`, `Half`, `Full`, `Double`)
 /// that only act as batch headers when paired with another batch header.
 fn is_size_batch_header(cell: &str) -> bool {
-    let lower = normalize_header_label(cell);
-    matches!(
-        lower.as_str(),
-        "half"
-            | "full"
-            | "single"
-            | "double"
-            | "triple"
-            | "small"
-            | "medium"
-            | "large"
-            | "mini"
-            | "regular"
-            | "standard"
-    )
+    is_size_adjective(&normalize_header_label(cell))
 }
 
 /// True when 2+ headers after column 0 explicitly denote distinct batch/yield
@@ -2147,5 +2101,43 @@ mod tests {
             "Small",
             "Large"
         ])));
+    }
+
+    #[test]
+    fn table_caption_gets_own_block_tag_and_semantic_tag() {
+        let lines = clean_document(
+            "<h2>Dough Ratios</h2><table><caption class=\"tbl-cap\">Formula Weights</caption><tr><td>Flour</td><td>500 g</td></tr></table>",
+            "c.xhtml",
+        );
+        assert_eq!(lines[0].text, "Dough Ratios");
+        assert_eq!(lines[0].block_tag, "h2");
+        assert_eq!(lines[0].heading, Some(2));
+        assert_eq!(lines[1].text, "Formula Weights");
+        assert_eq!(lines[1].block_tag, "caption");
+        assert_eq!(lines[1].classes, ["tbl-cap"]);
+        assert_eq!(lines[1].heading, None);
+        assert_eq!(lines[1].tag.as_deref(), Some("caption"));
+        assert_eq!(lines[2].text, "Flour (500 g)");
+        assert_eq!(lines[2].block_tag, "tr");
+    }
+
+    #[test]
+    fn nested_table_preserves_outer_row_state() {
+        let html = "<table><tr><td><a href=\"c1.xhtml#p1\">Flour</a>\
+            <table><tr><td>Inner</td><td>50 g</td></tr></table>\
+            </td><td>500 g</td></tr></table>";
+        let lines = clean_document(html, "c.xhtml");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Inner (50 g)");
+        assert_eq!(lines[1].text, "Flour (500 g)");
+        assert_eq!(lines[1].links.len(), 1);
+        assert_eq!(lines[1].links[0].href, "c1.xhtml#p1");
+    }
+
+    #[test]
+    fn duplicate_units_in_non_multi_batch_table_do_not_apply_generic_headers() {
+        let html = "<table><tr><th>Ingredient</th><th>Weight</th><th>Notes</th></tr>\
+            <tr><td>Flour</td><td>500 g</td><td>100 g extra</td></tr></table>";
+        assert_eq!(clean_to_text(html), "Flour | 500 g | 100 g extra");
     }
 }

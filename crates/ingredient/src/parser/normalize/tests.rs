@@ -10,7 +10,7 @@ fn rewrite_ids_are_unique() {
 #[case::nbsp("1\u{a0}cup\u{a0}flour", "1 cup flour")]
 #[case::no_nbsp("1 cup flour", "1 cup flour")]
 fn test_strip_nbsp(#[case] input: &str, #[case] expected: &str) {
-    assert_eq!(strip_nbsp(input), expected);
+    assert_eq!(rewrite_text(RewriteId::Nbsp, input), expected);
 }
 
 #[rstest]
@@ -20,7 +20,7 @@ fn test_strip_nbsp(#[case] input: &str, #[case] expected: &str) {
 // No marker → passes through unchanged.
 #[case::clean("rye flour", "rye flour")]
 fn test_strip_footnote_markers(#[case] input: &str, #[case] expected: &str) {
-    assert_eq!(strip_footnote_markers(input), expected);
+    assert_eq!(rewrite_text(RewriteId::FootnoteMarkers, input), expected);
 }
 
 #[rstest]
@@ -33,7 +33,10 @@ fn test_strip_footnote_markers(#[case] input: &str, #[case] expected: &str) {
 // No marker → unchanged.
 #[case::clean("rye flour", "rye flour")]
 fn test_strip_trailing_footnote_markers(#[case] input: &str, #[case] expected: &str) {
-    assert_eq!(strip_trailing_footnote_markers(input), expected);
+    assert_eq!(
+        rewrite_text(RewriteId::TrailingFootnoteMarkers, input),
+        expected
+    );
 }
 
 #[rstest]
@@ -46,7 +49,7 @@ fn test_strip_trailing_footnote_markers(#[case] input: &str, #[case] expected: &
 #[case::hyphenated_name("all-purpose flour", "all-purpose flour")]
 fn test_strip_leading_bullet(#[case] input: &str, #[case] expected: &str) {
     assert_eq!(
-        strip_leading_bullet(input).as_ref(),
+        rewrite_text(RewriteId::LeadingBullet, input).as_ref(),
         expected,
         "input: {input}"
     );
@@ -68,7 +71,7 @@ fn test_strip_leading_bullet(#[case] input: &str, #[case] expected: &str) {
 #[case::empty_inner("flour (())", "flour ()")]
 fn test_collapse_doubled_parens(#[case] input: &str, #[case] expected: &str) {
     assert_eq!(
-        collapse_doubled_parens(input).as_ref(),
+        rewrite_text(RewriteId::CollapseDoubledParens, input).as_ref(),
         expected,
         "input: {input}"
     );
@@ -157,7 +160,7 @@ fn whitespace_collapse_does_not_reclaim_deleted_footnote() {
 #[case::only_column("| 50%", "| 50%")]
 fn test_strip_bakers_percent_columns(#[case] input: &str, #[case] expected: &str) {
     assert_eq!(
-        strip_bakers_percent_columns(input).as_ref(),
+        rewrite_text(RewriteId::BakersPercentColumns, input).as_ref(),
         expected,
         "input: {input}"
     );
@@ -206,7 +209,7 @@ fn test_strip_bakers_percent_columns(#[case] input: &str, #[case] expected: &str
 #[case::decimal_before("1.11/2 cups", "1.11/2 cups")]
 fn test_unglue_mixed_fractions(#[case] input: &str, #[case] expected: &str) {
     assert_eq!(
-        unglue_mixed_fractions(input).as_ref(),
+        rewrite_text(RewriteId::GluedMixedFractions, input).as_ref(),
         expected,
         "input: {input}"
     );

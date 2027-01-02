@@ -51,15 +51,9 @@ fn on_word_boundaries(name: &str, pos: usize, end: usize) -> bool {
 /// it doesn't get left behind in the name ("very thinly sliced chives" -> name
 /// "chives"; "diagonally sliced scallions" -> name "scallions", modifier
 /// "diagonally sliced"). Only the word directly abutting the adjective is
-/// consumed. Returns `(prep_phrase, cut)`: the modifier text and the byte offset
-/// in `name`/`name_lower` where the removed span starts. When no adverb folds in,
-/// returns the bare adjective and `pos` unchanged.
-fn extend_cut_over_adverb(
-    adjective: &str,
-    name: &str,
-    name_lower: &str,
-    pos: usize,
-) -> (String, usize) {
+/// consumed. Returns the byte offset in `name`/`name_lower` where the removed
+/// span starts, or `pos` unchanged when no adverb folds in.
+fn extend_cut_over_adverb(name: &str, name_lower: &str, pos: usize) -> usize {
     if let Some(prev) = name_lower[..pos].split_whitespace().next_back()
         && (crate::parser::vocab::INTENSIFIER_ADVERBS.contains(&prev)
             || crate::parser::vocab::MANNER_ADVERBS.contains(&prev))
@@ -71,10 +65,10 @@ fn extend_cut_over_adverb(
                 .next_back()
                 .is_none_or(char::is_whitespace);
         if boundary_ok {
-            return (format!("{prev} {adjective}"), wstart);
+            return wstart;
         }
     }
-    (adjective.to_string(), pos)
+    pos
 }
 
 /// Remove the `[pos, end)` span from `s`, rejoining the trimmed before/after
@@ -139,8 +133,7 @@ impl IngredientParser {
                         {
                             return None;
                         }
-                        let (_, cut) =
-                            extend_cut_over_adverb(adjective, &parsed.name, &name_lower, pos);
+                        let cut = extend_cut_over_adverb(&parsed.name, &name_lower, pos);
                         Some(core::range::Range { start: cut, end })
                     });
                 let Some(range) = selected else {
@@ -196,9 +189,7 @@ impl IngredientParser {
         let Some(start) = cut else {
             return;
         };
-        if start > 0 {
-            parsed.extract_name(start..parsed.name.len(), ModifierKind::Prep);
-        }
+        parsed.extract_name(start..parsed.name.len(), ModifierKind::Prep);
     }
 
     /// Move a trailing "for …" purpose clause out of the name into the modifier.
@@ -227,9 +218,7 @@ impl IngredientParser {
             .split_whitespace()
             .next()
             .unwrap_or("");
-        let is_gerund = next_word.len() >= 5
-            && next_word.to_lowercase().ends_with("ing")
-            && next_word.chars().all(char::is_alphabetic);
+        let is_gerund = crate::parser::token::is_gerund(next_word);
         let is_for_the = next_word.eq_ignore_ascii_case("the");
         if !is_gerund && !is_for_the {
             return;
@@ -310,20 +299,18 @@ mod adjective_guard_tests {
     /// Folds a preceding intensifier/manner adverb into the cut; leaves a plain
     /// preceding noun (or nothing) alone.
     #[rstest]
-    #[case::intensifier("very sliced chives", "sliced", "very sliced", 0)]
-    #[case::manner("diagonally sliced scallions", "sliced", "diagonally sliced", 0)]
-    #[case::no_adverb("baby sliced carrots", "sliced", "sliced", 5)]
-    #[case::at_start("sliced onion", "sliced", "sliced", 0)]
+    #[case::intensifier("very sliced chives", "sliced", 0)]
+    #[case::manner("diagonally sliced scallions", "sliced", 0)]
+    #[case::no_adverb("baby sliced carrots", "sliced", 5)]
+    #[case::at_start("sliced onion", "sliced", 0)]
     fn test_extend_cut_over_adverb(
         #[case] name: &str,
         #[case] adj: &str,
-        #[case] expected_prep: &str,
         #[case] expected_cut: usize,
     ) {
         let name_lower = name.to_lowercase();
         let pos = name_lower.find(adj).unwrap();
-        let (prep, cut) = extend_cut_over_adverb(adj, name, &name_lower, pos);
-        assert_eq!((prep.as_str(), cut), (expected_prep, expected_cut));
+        assert_eq!(extend_cut_over_adverb(name, &name_lower, pos), expected_cut);
     }
 
     /// Removes the span and rejoins the trimmed halves with one space; a

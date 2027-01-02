@@ -92,7 +92,6 @@ pub struct Recognizer {
 pub enum Grammar {
     Parsed { name: String },
     FellBack,
-    Skipped,
     Missing,
 }
 
@@ -235,7 +234,6 @@ fn stages(report: &StageReport) -> Stages {
         grammar: match &report.grammar {
             Some(GrammarOutcome::Parsed(name)) => Grammar::Parsed { name: name.clone() },
             Some(GrammarOutcome::FellBack) => Grammar::FellBack,
-            Some(GrammarOutcome::Skipped) => Grammar::Skipped,
             None => Grammar::Missing,
         },
         segment: rewrites(&report.segment),

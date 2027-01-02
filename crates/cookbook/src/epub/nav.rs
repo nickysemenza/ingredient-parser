@@ -2,22 +2,11 @@
 //! EPUB 2 `toc.ncx` (`navMap` and `pageList`). Entries carry the document and
 //! fragment they point at; mapping those to lines happens in `lines`.
 
-/// Publisher NCX and OPF files carry DOCTYPE declarations, which roxmltree
-/// rejects unless told otherwise.
-fn xml_options<'input>() -> roxmltree::ParsingOptions<'input> {
-    // Options are invariant in the input lifetime; construct them per parse.
-    roxmltree::ParsingOptions {
-        allow_dtd: true,
-        nodes_limit: u32::MAX,
-        entity_resolver: None,
-    }
-}
-
 use scraper::{ElementRef, Html};
 use serde::{Deserialize, Serialize};
 
 use super::clean::normalize_ws;
-use super::open::{Package, read_resource, resolve_href};
+use super::open::{Package, read_resource, resolve_href, xml_options};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NavEntry {
@@ -67,10 +56,6 @@ impl Nav {
             }
         }
         nav
-    }
-
-    pub fn max_depth(&self) -> u8 {
-        self.entries.iter().map(|e| e.depth).max().unwrap_or(0)
     }
 }
 
@@ -275,7 +260,6 @@ mod tests {
         );
         assert_eq!(nav.page_list.len(), 2);
         assert_eq!(nav.page_list[1].page, "79");
-        assert_eq!(nav.max_depth(), 2);
     }
 
     #[rstest::rstest]

@@ -46,7 +46,7 @@ pub struct OpenedRun {
 
 /// A book holds its whole archive, so only the two most recent stay resident.
 const RESIDENT: usize = 2;
-type Resident = Vec<(String, String, Arc<Book>)>;
+type Resident = Vec<(u64, String, String, Arc<Book>)>;
 static BOOKS: OnceLock<Mutex<Resident>> = OnceLock::new();
 
 fn file_stem(path: &str) -> String {
@@ -57,23 +57,30 @@ fn file_stem(path: &str) -> String {
 /// The opened book at `path`, reusing a resident handle while the file is
 /// unchanged. Returns the open time in milliseconds (0 when reused).
 pub fn book(host: &dyn Host, path: &str) -> AppResult<(Arc<Book>, u64)> {
+    let scope = host.cache_scope();
     let stamp = host.stamp(path)?;
     let cache = BOOKS.get_or_init(|| Mutex::new(Vec::new()));
     {
-        let books = cache.lock().map_err(|_| "Book cache is unavailable")?;
-        if let Some((_, _, book)) = books.iter().find(|(p, s, _)| p == path && *s == stamp) {
-            return Ok((book.clone(), 0));
+        let mut books = cache.lock().map_err(|_| "Book cache is unavailable")?;
+        if let Some(pos) = books
+            .iter()
+            .position(|(sc, p, s, _)| *sc == scope && p == path && *s == stamp)
+        {
+            let entry = books.remove(pos);
+            let book = entry.3.clone();
+            books.push(entry);
+            return Ok((book, 0));
         }
     }
     let started = web_time::Instant::now();
     let book = Arc::new(Book::open(host.read(path)?, file_stem(path)).map_err(|e| e.to_string())?);
     let open_ms = started.elapsed().as_millis() as u64;
     let mut books = cache.lock().map_err(|_| "Book cache is unavailable")?;
-    books.retain(|(p, _, _)| p != path);
-    if books.len() >= RESIDENT {
+    books.retain(|(sc, p, _, _)| !(*sc == scope && p == path));
+    while books.len() >= RESIDENT {
         books.remove(0);
     }
-    books.push((path.to_owned(), stamp, book.clone()));
+    books.push((scope, path.to_owned(), stamp, book.clone()));
     Ok((book, open_ms))
 }
 
@@ -151,8 +158,13 @@ mod tests {
     use super::*;
     use crate::test_host::MemoryHost;
 
+    /// Tests asserting on the process-global `RESIDENT = 2` cache serialize
+    /// so parallel test threads do not evict each other's entries.
+    static CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_book_opens_offline_reuses_its_handle_and_serves_source_lines() {
+        let _guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut host = MemoryHost::default();
         host.files.insert(
             "food-core-test-book.epub".into(),
@@ -170,7 +182,48 @@ mod tests {
         );
         assert!(source(&host, "food-core-test-book.epub", usize::MAX, usize::MAX).is_err());
         let cover = cover(&host, "food-core-test-book.epub").unwrap();
-        assert!(cover.is_none() || cover.unwrap().data_url.starts_with("data:image/"));
+        assert!(cover.is_some_and(|c| c.data_url.starts_with("data:image/")));
         assert!(open(&host, "missing.epub").is_err());
+    }
+
+    #[test]
+    fn resident_cache_evicts_least_recently_used_book() {
+        let _guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let epub = cookbook_fixtures::epub3_nav_pagebreaks().unwrap();
+        let mut host = MemoryHost::default();
+        host.files.insert("lru-a.epub".into(), epub.clone());
+        host.files.insert("lru-b.epub".into(), epub.clone());
+        host.files.insert("lru-c.epub".into(), epub);
+
+        let (a1, _) = book(&host, "lru-a.epub").unwrap();
+        let (b1, _) = book(&host, "lru-b.epub").unwrap();
+        // Promote A ahead of B.
+        let (a2, ms) = book(&host, "lru-a.epub").unwrap();
+        assert_eq!(ms, 0);
+        assert!(Arc::ptr_eq(&a1, &a2));
+
+        // Opening C must evict B (least recently used), keeping A resident.
+        let _ = book(&host, "lru-c.epub").unwrap();
+        let (a3, ms) = book(&host, "lru-a.epub").unwrap();
+        assert_eq!(ms, 0);
+        assert!(Arc::ptr_eq(&a1, &a3));
+
+        // B was evicted, so reopening it produces a fresh handle.
+        let (b2, _) = book(&host, "lru-b.epub").unwrap();
+        assert!(!Arc::ptr_eq(&b1, &b2));
+    }
+
+    #[test]
+    fn resident_cache_isolates_distinct_hosts() {
+        let _guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let epub = cookbook_fixtures::epub3_nav_pagebreaks().unwrap();
+        let mut host_one = MemoryHost::default();
+        let mut host_two = MemoryHost::default();
+        host_one.files.insert("shared.epub".into(), epub.clone());
+        host_two.files.insert("shared.epub".into(), epub);
+
+        let (one, _) = book(&host_one, "shared.epub").unwrap();
+        let (two, _) = book(&host_two, "shared.epub").unwrap();
+        assert!(!Arc::ptr_eq(&one, &two));
     }
 }

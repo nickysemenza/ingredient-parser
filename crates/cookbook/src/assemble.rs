@@ -45,7 +45,6 @@ pub fn assemble(
     let mut merged: Vec<Merged> = Vec::new();
     let mut ignored: BTreeSet<usize> = BTreeSet::new();
     let mut chapter_headings: BTreeSet<usize> = BTreeSet::new();
-    let mut captions: BTreeSet<usize> = BTreeSet::new();
     let mut previous_chunk_ok = false;
 
     for result in results {
@@ -53,7 +52,7 @@ pub fn assemble(
             previous_chunk_ok = false;
             continue;
         };
-        collect_outside(lowered, &mut ignored, &mut chapter_headings, &mut captions);
+        collect_outside(lowered, &mut ignored, &mut chapter_headings);
         for (index, item) in lowered.items.iter().enumerate() {
             let mut item = item.clone();
             drop_table_header_ingredients(&mut item);
@@ -314,11 +313,9 @@ fn collect_outside(
     lowered: &Lowered,
     ignored: &mut BTreeSet<usize>,
     headings: &mut BTreeSet<usize>,
-    captions: &mut BTreeSet<usize>,
 ) {
     ignored.extend(lowered.ignored.iter().copied());
     headings.extend(lowered.chapter_headings.iter().copied());
-    captions.extend(lowered.captions.iter().copied());
 }
 
 fn note_from(t: &Text) -> Note {
@@ -424,8 +421,6 @@ pub fn split_note_label(text: &str) -> (Option<String>, String) {
     (Some(label), words[caps..].join(" "))
 }
 
-/// The recipe a variation belongs to: the one whose title line it names,
-/// else the nearest preceding recipe.
 /// `<h1>Doughnuts</h1>` + two paragraphs + `<h2>Sugared Doughnuts</h2>` +
 /// ingredients: the model titled the recipe by the section heading. The
 /// heading one level down (or, without headings, the last title-like line
@@ -566,9 +561,15 @@ fn is_formula_table(book: &BookLines, item: &ChunkItem) -> bool {
             .sections
             .iter()
             .flat_map(|s| s.ingredients.iter())
-            .all(|t| book.lines.get(t.line).is_some_and(|l| l.clean.transformed))
+            .all(|t| {
+                book.lines
+                    .get(t.line)
+                    .is_some_and(|l| l.clean.is_table_row())
+            })
 }
 
+/// The recipe a variation belongs to: the one whose title line it names,
+/// else the nearest preceding recipe.
 fn parent_index(merged: &[Merged], item: &ChunkItem) -> Option<usize> {
     if let Some(&line) = item.variation_of.first()
         && let Some(p) = merged
@@ -748,11 +749,15 @@ fn bind_photos(
     out
 }
 
-fn caption_for(book: &BookLines, image_line: usize) -> Option<String> {
+pub(crate) fn caption_line_for(book: &BookLines, image_line: usize) -> Option<(usize, &str)> {
     (image_line..=(image_line + CAPTION_REACH).min(book.len().saturating_sub(1)))
-        .filter_map(|l| book.lines.get(l))
-        .find(|l| l.clean.in_figure && !l.text().is_empty())
-        .map(|l| l.text().to_string())
+        .filter_map(|l| book.lines.get(l).map(|line| (l, line)))
+        .find(|(_, l)| l.clean.in_figure && !l.text().is_empty())
+        .map(|(idx, l)| (idx, l.text()))
+}
+
+fn caption_for(book: &BookLines, image_line: usize) -> Option<String> {
+    caption_line_for(book, image_line).map(|(_, text)| text.to_string())
 }
 
 /// Group items into chapters from depth-1 nav entries. Items before the first
@@ -943,5 +948,64 @@ mod tests {
             .map(|t| t.line)
             .collect();
         assert_eq!(kept, [2, 4]);
+    }
+
+    #[test]
+    fn bullet_split_recipe_is_not_demoted_as_formula_table() {
+        use crate::chunk::{Boundary, Chunk};
+        use crate::epub::open::SpineDoc;
+        use serde_json::json;
+
+        let doc = SpineDoc {
+            index: 0,
+            path: "c.xhtml".into(),
+            xhtml: "<html><body>\
+                <h3>Salade de Figues</h3>\
+                <p>• 1 tbsp butter • 1 red onion, thinly sliced • 7 oz chicken livers • 2/3 cup walnuts</p>\
+                <p>Sauté the onion and livers in butter, then toss with walnuts.</p>\
+                </body></html>"
+                .into(),
+        };
+        let book = BookLines::build(&[doc], &Nav::default());
+        let chunk = Chunk {
+            id: "k000".into(),
+            index: 0,
+            start: 0,
+            end: book.len(),
+            chars: 0,
+            title_hint: None,
+            boundary: Boundary::Start,
+        };
+        let payload =
+            json!({"items":[{"title":[0],"sections":[{"ingredients":[1,2,3,4],"steps":[5]}]}]});
+        let lowered = crate::contract::lower(&chunk, &book, payload).unwrap();
+        assert!(!is_formula_table(&book, &lowered.items[0]));
+
+        // Contrast with an actual formula table (tr rows, no yield, <= 2 steps).
+        let table_doc = SpineDoc {
+            index: 0,
+            path: "t.xhtml".into(),
+            xhtml: "<html><body>\
+                <h3>Country Formula</h3>\
+                <table><tr><td>Flour</td><td>1000 g</td></tr><tr><td>Water</td><td>750 g</td></tr></table>\
+                <p>Compare hydration ratios.</p>\
+                </body></html>"
+                .into(),
+        };
+        let table_book = BookLines::build(&[table_doc], &Nav::default());
+        let table_chunk = Chunk {
+            id: "k000".into(),
+            index: 0,
+            start: 0,
+            end: table_book.len(),
+            chars: 0,
+            title_hint: None,
+            boundary: Boundary::Start,
+        };
+        let table_payload =
+            json!({"items":[{"title":[0],"sections":[{"ingredients":[1,2],"steps":[3]}]}]});
+        let table_lowered =
+            crate::contract::lower(&table_chunk, &table_book, table_payload).unwrap();
+        assert!(is_formula_table(&table_book, &table_lowered.items[0]));
     }
 }

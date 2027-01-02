@@ -39,9 +39,7 @@ fn name_variants(name: &str) -> Vec<String> {
     (0..toks.len()).map(|i| toks[i..].join(" ")).collect()
 }
 
-/// Is `c` an ASCII alphanumeric character? Word boundaries are defined by
-/// `char::is_alphanumeric` elsewhere; suffix/prefix folding only cares about the
-/// ASCII letter run, which is what cooking-prose plurals and casing live in.
+/// Whether `c` is a Unicode alphanumeric word character.
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric()
 }
@@ -71,6 +69,18 @@ fn is_imperative_continuation(tail: &str) -> bool {
         || tail.starts_with(" for ")
 }
 
+/// Return the end byte offset of `candidate` at `base_end`, consuming an
+/// optional trailing `"es"` or `"s"` plural suffix when followed by a word
+/// boundary. Checks `"es"` before `"s"` so `"tomato"` → `"tomatoes"` consumes
+/// the pair as a unit.
+fn trailing_match_end(haystack: &str, base_end: usize) -> Option<usize> {
+    let tail = &haystack[base_end..];
+    ["es", "s", ""].into_iter().find_map(|suffix| {
+        let end = base_end + suffix.len();
+        (tail.starts_with(suffix) && boundary_at(haystack, end)).then_some(end)
+    })
+}
+
 /// Case-insensitive match at the start of a text chunk only — catches
 /// sentence-initial capitalized mentions ("Parsley makes…") without folding case
 /// mid-sentence ("the best Parsley around") or on imperative openers ("Oil the
@@ -97,16 +107,7 @@ fn find_candidate_case_insensitive_at_start(
     if is_imperative_continuation(tail) {
         return None;
     }
-    if tail.starts_with("es") && boundary_at(haystack, base_end + 2) {
-        return Some((0, base_end + 2));
-    }
-    if tail.starts_with('s') && boundary_at(haystack, base_end + 1) {
-        return Some((0, base_end + 1));
-    }
-    if boundary_at(haystack, base_end) {
-        return Some((0, base_end));
-    }
-    None
+    trailing_match_end(haystack, base_end).map(|end| (0, end))
 }
 
 /// Locate `candidate` in `haystack`, returning the matched **surface span**
@@ -126,27 +127,16 @@ fn find_candidate_case_insensitive_at_start(
 /// mis-highlighting imperative step openers ("Oil the pan") or mid-sentence
 /// capitals ("the best Parsley around").
 fn find_candidate(haystack: &str, candidate: &str) -> Option<(usize, usize)> {
-    let clen = candidate.len();
     for (pos, m) in haystack.match_indices(candidate) {
         let base_end = pos + m.len();
-        debug_assert_eq!(m.len(), clen);
 
         // Leading boundary: char before `pos` must be a non-word char / edge.
         if !boundary_before(haystack, pos) {
             continue;
         }
 
-        // Trailing boundary, with optional plural suffix. Check "es" before "s"
-        // so "tomato"->"tomatoes" consumes the pair as a unit.
-        let tail = &haystack[base_end..];
-        if tail.starts_with("es") && boundary_at(haystack, base_end + 2) {
-            return Some((pos, base_end + 2));
-        }
-        if tail.starts_with('s') && boundary_at(haystack, base_end + 1) {
-            return Some((pos, base_end + 1));
-        }
-        if boundary_at(haystack, base_end) {
-            return Some((pos, base_end));
+        if let Some(end) = trailing_match_end(haystack, base_end) {
+            return Some((pos, end));
         }
         // Otherwise this occurrence fails the trailing guard; `match_indices`
         // keeps scanning for a later, boundary-valid one.
@@ -664,7 +654,7 @@ mod tests {
         let chunks = vec![Chunk::Text("some text".to_string())];
         let names = vec!["".to_string(), "flour".to_string()];
         let result = extract_ingredients(chunks, &names);
-        assert!(!result.is_empty());
+        assert_eq!(result, vec![Chunk::Text("some text".to_string())]);
     }
 
     /// Plural matching slices `haystack` by byte offsets (base match + optional
@@ -789,7 +779,7 @@ mod tests {
     fn test_oven_temperature_parsing() {
         let parser = RichParser::new(Vec::<String>::new());
         let result = parser.parse("Heat oven to 375. Combine flour").unwrap();
-        // "375" should be parsed as a Measure with Whole unit
+        // "375" should be parsed as a Measure (reclassified to Degree in heating context)
         let has_375 = result.iter().any(|c| match c {
             Chunk::Measure(measures) => measures.iter().any(|m| (m.value() - 375.0).abs() < 0.01),
             _ => false,

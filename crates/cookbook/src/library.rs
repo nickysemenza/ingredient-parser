@@ -181,23 +181,23 @@ pub fn scan(dir: &std::path::Path, shas: &mut ShaCache) -> LibraryScan {
     let paths = find_epubs(dir);
     let hashed: Vec<std::io::Result<String>> = {
         let known: Vec<Option<String>> = paths.iter().map(|p| shas.cached_sha(p)).collect();
-        let fresh: Vec<Option<std::io::Result<(u64, u128, String)>>> = paths
+        let computed: Vec<_> = paths
             .par_iter()
-            .zip(known.par_iter())
-            .map(|(path, known)| known.is_none().then(|| hash_file(path)))
+            .zip(known.into_par_iter())
+            .map(|(path, known)| match known {
+                Some(sha) => Ok((sha, None)),
+                None => hash_file(path).map(|(len, mtime, sha)| (sha, Some((len, mtime)))),
+            })
             .collect();
         paths
             .iter()
-            .zip(known)
-            .zip(fresh)
-            .map(|((path, known), fresh)| match (known, fresh) {
-                (Some(sha), _) => Ok(sha),
-                (None, Some(Ok((len, modified_ms, sha256)))) => {
+            .zip(computed)
+            .map(|(path, res)| {
+                let (sha256, fresh) = res?;
+                if let Some((len, modified_ms)) = fresh {
                     shas.remember(path, len, modified_ms, sha256.clone());
-                    Ok(sha256)
                 }
-                (None, Some(Err(e))) => Err(e),
-                (None, None) => Err(std::io::Error::other("unreachable: not cached, not hashed")),
+                Ok(sha256)
             })
             .collect()
     };

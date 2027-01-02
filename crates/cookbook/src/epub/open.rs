@@ -13,7 +13,7 @@ use zip::ZipArchive;
 
 /// Publisher NCX and OPF files carry DOCTYPE declarations, which roxmltree
 /// rejects unless told otherwise.
-fn xml_options<'input>() -> roxmltree::ParsingOptions<'input> {
+pub(super) fn xml_options<'input>() -> roxmltree::ParsingOptions<'input> {
     // Options are invariant in the input lifetime; construct them per parse.
     roxmltree::ParsingOptions {
         allow_dtd: true,
@@ -146,10 +146,20 @@ pub fn read_image(bytes: &[u8], path: &str) -> Option<(Vec<u8>, String)> {
     Some((data, mime))
 }
 
+/// Finalize a streaming SHA-256 hasher into a lowercase hex digest.
+pub(crate) fn finish_sha256_hex(hasher: Sha256) -> String {
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// Hex SHA-256 of the whole archive.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    finish_sha256_hex(hasher)
 }
 
 /// `image/*` mime from the path's extension, else `None`.
@@ -621,7 +631,7 @@ mod tests {
         );
         let package = Package::parse(&bytes).unwrap();
         assert_eq!(package.layout, BookLayout::FixedLayout);
-        let book = crate::Book::open_epub(bytes, "fxl").unwrap();
+        let book = crate::Book::open(bytes, "fxl").unwrap();
         assert_eq!(book.layout(), BookLayout::FixedLayout);
         assert_eq!(book.page_images().len(), 1);
         assert_eq!(book.page_images()[0].images[0].path, "OEBPS/images/p1.jpg");

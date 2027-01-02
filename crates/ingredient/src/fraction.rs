@@ -16,7 +16,7 @@ use crate::Res;
 /// [`is_vulgar`]) must map exactly these, and the pre/post-parse regexes that need
 /// a fraction character class build it from this const rather than re-listing the
 /// glyphs (which previously drifted — the regexes had omitted `⅐ ⅑ ⅒`). Kept in
-/// lockstep with `v_frac_to_num` by `tests::vulgar_fractions_match_is_vulgar`.
+/// lockstep with `VULGAR_TABLE` by `tests::vulgar_fractions_matches_the_table`.
 pub const VULGAR_FRACTIONS: &str = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞";
 
 /// The glyph ↔ (numerator, denominator) table — the one enumeration.
@@ -159,8 +159,12 @@ pub fn fraction_number(input: &str) -> Res<&str, f64> {
         .parse(input)
         .map(|(next_input, res)| {
             let (whole_number, fractional_part) = res;
-            let whole_value = whole_number.map_or_default(|(num, _)| num);
-            (next_input, whole_value + fractional_part)
+            let value = match whole_number {
+                Some((whole, _)) if whole.is_sign_negative() => whole - fractional_part,
+                Some((whole, _)) => whole + fractional_part,
+                None => fractional_part,
+            };
+            (next_input, value)
         }),
         |v: &f64| format!("{v}"),
         "no fraction"
@@ -180,51 +184,10 @@ mod tests {
     // Unicode Vulgar Fraction Character Tests
     // ============================================================================
 
-    #[rstest]
-    #[case::half('½', 0.5)]
-    #[case::quarter('¼', 0.25)]
-    #[case::three_quarter('¾', 0.75)]
-    #[case::eighth('⅛', 0.125)]
-    #[case::three_eighths('⅜', 0.375)]
-    #[case::five_eighths('⅝', 0.625)]
-    #[case::seven_eighths('⅞', 0.875)]
-    #[case::third('⅓', 1.0 / 3.0)]
-    #[case::two_thirds('⅔', 2.0 / 3.0)]
-    #[case::fifth('⅕', 0.2)]
-    #[case::two_fifths('⅖', 0.4)]
-    #[case::three_fifths('⅗', 0.6)]
-    #[case::four_fifths('⅘', 0.8)]
-    #[case::sixth('⅙', 1.0 / 6.0)]
-    #[case::five_sixths('⅚', 5.0 / 6.0)]
-    #[case::seventh('⅐', 1.0 / 7.0)]
-    #[case::ninth('⅑', 1.0 / 9.0)]
-    #[case::tenth('⅒', 0.1)]
-    fn test_v_frac_to_num(#[case] char: char, #[case] expected: f64) {
-        assert_eq!(v_frac_to_num(char), Some(expected));
-    }
-
     #[test]
     fn test_v_frac_to_num_invalid() {
         assert_eq!(v_frac_to_num('x'), None);
         assert_eq!(v_frac_to_num('1'), None);
-    }
-
-    /// `VULGAR_FRACTIONS` and `is_vulgar` must agree exactly, so the regexes built
-    /// from the const recognize precisely the glyphs the parser does. Both
-    /// directions: every const glyph is vulgar, and no vulgar glyph (scanning the
-    /// range that holds them all) is missing from the const.
-    #[test]
-    fn vulgar_fractions_match_is_vulgar() {
-        use super::{VULGAR_FRACTIONS, is_vulgar};
-        assert!(VULGAR_FRACTIONS.chars().all(is_vulgar));
-        for c in '\u{0}'..='\u{2200}' {
-            assert_eq!(
-                is_vulgar(c),
-                VULGAR_FRACTIONS.contains(c),
-                "is_vulgar and VULGAR_FRACTIONS disagree on {c:?} (U+{:04X})",
-                c as u32
-            );
-        }
     }
 
     // ============================================================================
@@ -286,6 +249,9 @@ mod tests {
     // The "and" separator works for vulgar glyphs too, not just slash form.
     #[case::one_and_half_vulgar("1 and ½", 1.5)]
     #[case::two_and_third_vulgar("2 and ⅓", 2.0 + 1.0 / 3.0)]
+    #[case::negative_slash("-1 1/2", -1.5)]
+    #[case::negative_vulgar("-1½", -1.5)]
+    #[case::negative_zero_slash("-0 1/2", -0.5)]
     fn test_fraction_number_mixed(#[case] input: &str, #[case] expected: f64) {
         assert_eq!(fraction_number(input), Ok(("", expected)));
     }

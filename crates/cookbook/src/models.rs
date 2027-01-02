@@ -93,11 +93,6 @@ impl Reasoning {
             Reasoning::High => Some("high"),
         }
     }
-
-    #[cfg(test)]
-    fn parses(s: &str) -> Option<Reasoning> {
-        s.parse().ok()
-    }
 }
 
 #[cfg(test)]
@@ -106,11 +101,11 @@ mod reasoning_tests {
 
     #[test]
     fn reasoning_parses_aliases_case_insensitively_and_prints_the_wire_value() {
-        assert_eq!(Reasoning::parses("none"), Some(Reasoning::Off));
-        assert_eq!(Reasoning::parses("OFF"), Some(Reasoning::Off));
-        assert_eq!(Reasoning::parses("Low"), Some(Reasoning::Low));
-        assert_eq!(Reasoning::parses("default"), Some(Reasoning::Default));
-        assert_eq!(Reasoning::parses("maximum"), None);
+        assert_eq!("none".parse(), Ok(Reasoning::Off));
+        assert_eq!("OFF".parse(), Ok(Reasoning::Off));
+        assert_eq!("Low".parse(), Ok(Reasoning::Low));
+        assert_eq!("default".parse(), Ok(Reasoning::Default));
+        assert!("maximum".parse::<Reasoning>().is_err());
         assert_eq!(Reasoning::Off.to_string(), "none");
         assert_eq!(Reasoning::Default.to_string(), "default");
         assert_eq!(Reasoning::High.to_string(), "high");

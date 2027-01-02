@@ -7,29 +7,50 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::crosscheck::titles_match;
+use crate::crosscheck::{normalize_title, pair_titles, titles_match};
+
+fn section_name_matches(g: &Option<String>, w: &Option<String>) -> bool {
+    match (g, w) {
+        (None, None) => true,
+        (Some(g), Some(w)) => g == w || g.starts_with(w) || w.starts_with(g),
+        _ => false,
+    }
+}
 
 /// Section names compare leniently: the key writes the group's name, the
 /// source may print it with a column heading ("final dough baker's formula").
+/// Uses bipartite matching so a prefix match cannot steal a slot needed by
+/// another section.
 fn sections_match(got: &[Option<String>], want: &[Option<String>]) -> bool {
     if got.len() != want.len() {
         return false;
     }
-    let mut used = vec![false; got.len()];
-    want.iter().all(|w| {
-        got.iter().enumerate().any(|(i, g)| {
-            let hit = !used[i]
-                && match (g, w) {
-                    (None, None) => true,
-                    (Some(g), Some(w)) => g == w || g.starts_with(w) || w.starts_with(g),
-                    _ => false,
-                };
-            if hit {
-                used[i] = true;
+    fn augment(
+        wi: usize,
+        want: &[Option<String>],
+        got: &[Option<String>],
+        seen: &mut [bool],
+        match_got: &mut [Option<usize>],
+    ) -> bool {
+        for (gi, g) in got.iter().enumerate() {
+            if !seen[gi] && section_name_matches(g, &want[wi]) {
+                seen[gi] = true;
+                if match_got[gi].is_none_or(|prev| augment(prev, want, got, seen, match_got)) {
+                    match_got[gi] = Some(wi);
+                    return true;
+                }
             }
-            hit
-        })
-    })
+        }
+        false
+    }
+    let mut match_got = vec![None; got.len()];
+    for wi in 0..want.len() {
+        let mut seen = vec![false; got.len()];
+        if !augment(wi, want, got, &mut seen, &mut match_got) {
+            return false;
+        }
+    }
+    true
 }
 use crate::model::{Item, RefKind, RefMethod};
 use crate::report::{ChunkStatus, Extraction};
@@ -132,39 +153,23 @@ pub fn score(expected: &Expectations, extraction: &Extraction) -> BookScore {
     let cookbook = &extraction.cookbook;
     let report = &extraction.report;
     let recipes: Vec<_> = cookbook.recipes().collect();
+    let pairs = pair_titles(&expected.titles, &recipes, String::as_str, |r| {
+        r.title.as_str()
+    });
     let mut used = vec![false; recipes.len()];
-    let mut matched = 0usize;
-    let mut missing = Vec::new();
-    // Exact titles pair off first so a lenient match never steals a recipe
-    // that another expected title names exactly.
-    let exact = |a: &str, b: &str| {
-        crate::crosscheck::normalize_title(a) == crate::crosscheck::normalize_title(b)
-    };
     let mut found = vec![false; expected.titles.len()];
-    for lenient in [false, true] {
-        for (ti, title) in expected.titles.iter().enumerate() {
-            if found[ti] {
-                continue;
-            }
-            if let Some((i, _)) = recipes.iter().enumerate().find(|(i, r)| {
-                !used[*i]
-                    && if lenient {
-                        titles_match(title, &r.title)
-                    } else {
-                        exact(title, &r.title)
-                    }
-            }) {
-                used[i] = true;
-                found[ti] = true;
-                matched += 1;
-            }
-        }
+    for (ti, ri) in pairs {
+        found[ti] = true;
+        used[ri] = true;
     }
-    for (ti, title) in expected.titles.iter().enumerate() {
-        if !found[ti] {
-            missing.push(title.clone());
-        }
-    }
+    let matched = found.iter().filter(|&&f| f).count();
+    let missing: Vec<String> = expected
+        .titles
+        .iter()
+        .enumerate()
+        .filter(|(ti, _)| !found[*ti])
+        .map(|(_, title)| title.clone())
+        .collect();
     let mut variant_hits = 0usize;
     for v in &expected.variants {
         if let Some((i, r)) = recipes
@@ -208,7 +213,12 @@ pub fn score(expected: &Expectations, extraction: &Extraction) -> BookScore {
     let mut sample_warnings = Vec::new();
     let mut sample_ok = 0usize;
     for s in &expected.samples {
-        let Some(r) = recipes.iter().find(|r| titles_match(&s.title, &r.title)) else {
+        let wanted = normalize_title(&s.title);
+        let Some(r) = recipes
+            .iter()
+            .find(|r| normalize_title(&r.title) == wanted)
+            .or_else(|| recipes.iter().find(|r| titles_match(&s.title, &r.title)))
+        else {
             sample_failures.push(format!("{}: not extracted", s.title));
             continue;
         };
@@ -441,16 +451,12 @@ pub fn skeleton_from_run(
     path: &str,
     extraction: &Extraction,
 ) -> crate::error::Result<Expectations> {
+    let short_sha = |s: &str| -> String { s.chars().take(8).collect() };
     if extraction.cookbook.source.sha256 != book.source().sha256 {
         return Err(crate::Error::Config(format!(
             "the run is of another file (sha256 {}…, the book is {}…)",
-            extraction
-                .cookbook
-                .source
-                .sha256
-                .get(..8)
-                .unwrap_or(&extraction.cookbook.source.sha256),
-            &book.source().sha256[..8]
+            short_sha(&extraction.cookbook.source.sha256),
+            short_sha(&book.source().sha256)
         )));
     }
     let mut key = skeleton(book, path);
@@ -501,5 +507,186 @@ mod section_tests {
             &[Some("poolish".to_string())],
             &[Some("levain".to_string())]
         ));
+        // Greedy matching would consume "a b" for "a", leaving "a b" unmatched
+        // against "a c"; bipartite matching pairs ("a", "a c") and ("a b", "a b").
+        assert!(sections_match(
+            &[Some("a b".into()), Some("a c".into())],
+            &[Some("a".into()), Some("a b".into())]
+        ));
+    }
+
+    fn dummy_report(book: crate::model::BookSource) -> crate::report::RunReport {
+        crate::report::RunReport {
+            run_id: "r".into(),
+            started_at: String::new(),
+            finished_at: String::new(),
+            book,
+            options: crate::report::ExtractOptions::default(),
+            catalog_id: None,
+            catalog_missing: vec![],
+            estimate: crate::report::Estimate {
+                chunks: 0,
+                lines: 0,
+                chars: 0,
+                cache_hits: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                calls_low: 0,
+                calls_high: 0,
+                wall_ms_low: 0,
+                wall_ms_high: 0,
+                cost_usd_low: 0.0,
+                cost_usd_high: 0.0,
+                ladder: vec![],
+                concurrency: 1,
+                assumptions: vec![],
+            },
+            stages: vec![],
+            calls: vec![],
+            chunks: vec![],
+            crosscheck: crate::report::CrossCheck {
+                nav_titles: 0,
+                matched: 0,
+                missing: vec![],
+                phantom: vec![],
+                recall: None,
+            },
+            escalation: None,
+            unresolved_refs: vec![],
+            usage_by_model: vec![],
+            total_cost_usd: 0.0,
+            cost_complete: true,
+            eta_trace: vec![],
+            wall_ms: 0,
+            incomplete: false,
+            cancelled: false,
+        }
+    }
+
+    #[test]
+    fn sample_lookup_prefers_exact_title_over_lenient_prefix() {
+        use crate::model::{
+            BookLayout, BookSource, Chapter, Cookbook, IngredientLine, Item, Recipe, RecipeMeta,
+            Section, Span,
+        };
+        use crate::parse::LineParser;
+
+        let parser = LineParser::new();
+        let make_ing = |raw: &str, line: usize| {
+            let (parsed, confidence) = parser.parse(raw);
+            IngredientLine {
+                raw: raw.into(),
+                line,
+                parsed,
+                confidence,
+                refs: vec![],
+            }
+        };
+        let make_recipe = |id: &str, title: &str, count: usize| {
+            Item::Recipe(Box::new(Recipe {
+                id: id.into(),
+                title: title.into(),
+                name: title.into(),
+                meta: RecipeMeta::default(),
+                sections: vec![Section {
+                    name: None,
+                    ingredients: (0..count).map(|i| make_ing("1 cup cornmeal", i)).collect(),
+                    steps: vec![],
+                }],
+                photos: vec![],
+                notes: vec![],
+                variant_of: None,
+                span: Span {
+                    start: 0,
+                    end: count,
+                    doc_path: "c.xhtml".into(),
+                    page: None,
+                },
+            }))
+        };
+        let source = BookSource {
+            label: "test".into(),
+            sha256: "0123456789abcdef".into(),
+            title: "Test".into(),
+            authors: vec![],
+            identifiers: vec![],
+            subjects: vec![],
+            spine_docs: 1,
+            lines: 10,
+            layout: BookLayout::Reflowable,
+        };
+        let extraction = crate::report::Extraction {
+            cookbook: Cookbook {
+                contract: crate::CONTRACT_VERSION.into(),
+                source: source.clone(),
+                cover: None,
+                chapters: vec![Chapter {
+                    id: "ch00".into(),
+                    title: None,
+                    span: Span {
+                        start: 0,
+                        end: 10,
+                        doc_path: "c.xhtml".into(),
+                        page: None,
+                    },
+                    intro: vec![],
+                    items: vec![
+                        make_recipe("000.0000", "Polenta with Fresh Corn", 6),
+                        make_recipe("000.0006", "Polenta", 2),
+                    ],
+                }],
+                edges: vec![],
+            },
+            report: dummy_report(source),
+        };
+        let expected = super::Expectations {
+            titles: vec!["Polenta with Fresh Corn".into(), "Polenta".into()],
+            samples: vec![super::Sample {
+                title: "Polenta".into(),
+                ingredients: Some(2),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let scored = super::score(&expected, &extraction);
+        assert_eq!(
+            scored.sample_pass,
+            Some(1.0),
+            "{:?}",
+            scored.sample_failures
+        );
+    }
+
+    #[test]
+    fn skeleton_from_run_handles_multibyte_sha256_mismatch_without_panicking() {
+        use crate::pages::{BookMetadataInput, PageInput};
+        let book = crate::Book::open_pages(
+            &[PageInput {
+                page_number: 1,
+                text: "Soup\n1 cup water\nBoil.".into(),
+                ..Default::default()
+            }],
+            BookMetadataInput {
+                label: "test".into(),
+                title: "Test".into(),
+                // 5 two-byte UTF-8 chars (10 bytes total; byte index 8 is mid-char).
+                sha256: Some("ééééé".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut ext = crate::report::Extraction {
+            cookbook: crate::model::Cookbook {
+                contract: crate::CONTRACT_VERSION.into(),
+                source: book.source().clone(),
+                cover: None,
+                chapters: vec![],
+                edges: vec![],
+            },
+            report: dummy_report(book.source().clone()),
+        };
+        ext.cookbook.source.sha256 = "other".into();
+        let err = super::skeleton_from_run(&book, "test.epub", &ext).unwrap_err();
+        assert!(err.to_string().contains("ééééé"));
     }
 }

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, can, isDesktop, message, openFiles, type BackendOptions, type Extraction, type LibraryBook, type OpenedBook, type Progress, type RunSummary } from "../../api";
 import { confirmAction, pickPath, revealFile } from "../../api/platform";
-import { OPEN_BOOK, useCommands } from "../../app/commands";
+import { consumeOpenBook, OPEN_BOOK, useCommands } from "../../app/commands";
 import { useReportStatus } from "../../app/status";
 import { Split } from "../../components/layout";
 import { ActionMenu, Badge, Button, EmptyState, IconButton, Tabs, type MenuEntry } from "../../components/ui";
@@ -103,8 +103,11 @@ export default function Cookbooks({ active }: { active: boolean }) {
     pickPath("epub").then((path) => path && openBook(path), fail);
   }, [openBook]);
   useEffect(() => {
-    const listener = () => openFile();
+    const listener = () => {
+      if (consumeOpenBook()) openFile();
+    };
     window.addEventListener(OPEN_BOOK, listener);
+    listener();
     return () => window.removeEventListener(OPEN_BOOK, listener);
   }, [openFile]);
 
@@ -275,6 +278,7 @@ export default function Cookbooks({ active }: { active: boolean }) {
         </div>
       ) : view.kind === "book" ? (
         <BookPanel
+          key={view.book.path}
           book={view.book}
           extracting={extracting}
           progress={progress}

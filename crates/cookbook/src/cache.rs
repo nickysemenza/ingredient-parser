@@ -37,11 +37,7 @@ pub fn cache_key(contract: &str, model: &str, route: &str, body: &serde_json::Va
         hasher.update(b"\0");
     }
     hasher.update(body.to_string().as_bytes());
-    hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    crate::epub::open::finish_sha256_hex(hasher)
 }
 
 pub trait ChunkCache {

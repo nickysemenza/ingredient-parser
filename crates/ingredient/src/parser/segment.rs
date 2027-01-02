@@ -217,14 +217,7 @@ fn is_purpose(_seg: &Segmenter<'_>, text: &str) -> bool {
         return false;
     }
     let next = words.next().unwrap_or("");
-    is_gerund(next) || next.eq_ignore_ascii_case("the")
-}
-
-/// A purpose gerund per `extract_purpose_gerund`: ≥5 chars, ends "ing", all
-/// alphabetic ("brushing", "serving" — but not "icing"… which is 5 chars and
-/// does qualify; the length guard only rejects short non-gerunds like "king").
-fn is_gerund(word: &str) -> bool {
-    word.len() >= 5 && word.ends_with("ing") && word.chars().all(char::is_alphabetic)
+    token::is_gerund(next) || next.eq_ignore_ascii_case("the")
 }
 
 /// An alternative clause: led by "or " or "and/or " (a comma-split tail of an
@@ -248,8 +241,7 @@ fn is_prose(_seg: &Segmenter<'_>, text: &str) -> bool {
         return false;
     };
     vocab::MODIFIER_STOPWORDS.contains(&token::norm(first).as_str())
-        || ((first.eq_ignore_ascii_case("or") || first.eq_ignore_ascii_case("and/or"))
-            && !is_alternative(_seg, text))
+        || (first.eq_ignore_ascii_case("and/or") && !is_alternative(_seg, text))
 }
 
 // --- Splitting ------------------------------------------------------------------
@@ -441,7 +433,7 @@ impl IngredientParser {
         // an unsupported amount expression, not the beginning of a food name.
         if rest
             .strip_prefix('+')
-            .is_some_and(|tail| starts_quantity(tail.trim_start()))
+            .is_some_and(|tail| crate::parser::starts_quantity(tail.trim_start()))
         {
             return Err(nom::Err::Error(nom_language::error::VerboseError {
                 errors: vec![(
@@ -541,7 +533,10 @@ impl IngredientParser {
             {
                 parsed.push_modifier(ModifierPart::raw(note.to_string()).at_range(note_range));
             }
-            if kind == ParenKind::MinusEquivalence && parsed.equivalents.is_empty() {
+            if kind == ParenKind::MinusEquivalence
+                && range.start < primary_limit
+                && parsed.equivalents.is_empty()
+            {
                 parsed.unresolved_quantity = true;
                 parsed.push_modifier(ModifierPart::raw(inner.trim().to_string()).at_range(range));
             }
@@ -582,8 +577,6 @@ impl IngredientParser {
                     parsed.sub_recipe_ref = Some(sub_ref);
                 }
                 match p.kind {
-                    ParenKind::CrossReference | ParenKind::NoteReference => {}
-                    ParenKind::Optional => parsed.optional = true,
                     ParenKind::Amount => {
                         parsed.equivalents.extend(p.equivalents.iter().cloned());
                         parsed.measure_spans.push(origin);
@@ -809,7 +802,6 @@ pub(crate) const SEGMENT_TRACE_NAMES: &[&str] = &[
     "minus_measure",
     "purpose",
     "alternative",
-    "parenthetical",
     "prose",
     "head_candidate",
 ];
@@ -847,13 +839,6 @@ pub(super) fn dimensional_spans(input: &str) -> Vec<Range<usize>> {
     spans
 }
 
-fn starts_quantity(text: &str) -> bool {
-    text.chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
-        || crate::parser::text_number(text).is_ok()
-}
-
 /// Locate an explicitly quantified alternative outside parenthetical details.
 /// Returns `(connector_start, branch_start)` where `connector_start` points to
 /// `"or"` / `"and/or"` and `branch_start` points to the start of the branch's
@@ -872,7 +857,9 @@ fn quantified_alternative(
         // before scanning parenthetical ranges or parsing the primary prefix.
         let after_word = &input[start + word.len()..];
         let tail = after_word.trim_start();
-        if !starts_quantity(tail) || parens.iter().any(|range| range.contains(&start)) {
+        if !crate::parser::starts_quantity(tail)
+            || parens.iter().any(|range| range.contains(&start))
+        {
             continue;
         }
         // A numeric range's first endpoint is not an ingredient branch.
@@ -1054,13 +1041,7 @@ fn leading_measure_view(input: &str) -> &str {
         return input;
     };
     let rest = rest.trim_start();
-    if word.eq_ignore_ascii_case("the")
-        && (rest
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
-            || crate::parser::text_number(rest).is_ok())
-    {
+    if word.eq_ignore_ascii_case("the") && crate::parser::starts_quantity(rest) {
         rest
     } else {
         input
@@ -1137,5 +1118,28 @@ mod tests {
             vec![AmountExpr::single(crate::unit::Measure::new("cup", 2.0))]
         );
         assert_eq!(p.range, Range { start: 9, end: 23 });
+    }
+
+    #[test]
+    fn alternative_minus_paren_does_not_leak_into_primary() {
+        let parser = IngredientParser::new();
+        let (_, parsed) = parser
+            .parse_ingredient_segmented("butter or 1 cup oil (1 cup minus 1 tbsp)")
+            .unwrap();
+        assert!(!parsed.unresolved_quantity);
+        assert!(parsed.modifier.is_empty());
+        assert_eq!(parsed.name, "butter");
+        assert_eq!(parsed.alternatives.len(), 1);
+    }
+
+    #[test]
+    fn uppercase_purpose_gerund_classifies_as_purpose_and_preserves_terminal_count() {
+        let parser = IngredientParser::new();
+        let clauses = parser.segmenter().segment("4 cloves, for BRUSHING");
+        assert_eq!(clauses[1].kind, ClauseKind::Purpose);
+
+        let ing = parser.from_str("4 cloves, for BRUSHING");
+        assert_eq!(ing.primary_name(), "cloves");
+        assert_eq!(ing.modifier.as_deref(), Some("for BRUSHING"));
     }
 }

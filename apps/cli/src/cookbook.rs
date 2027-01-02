@@ -262,15 +262,11 @@ impl RunFlags {
     fn options(&self, book: &Path, use_cache: bool) -> ExtractOptions {
         let default = ExtractOptions::default();
         let mut options = ExtractOptions {
-            label: self.label.clone().unwrap_or_else(|| {
-                book.file_stem()
-                    .map_or_default(|s| s.to_string_lossy().into_owned())
-            }),
+            label: self.label.clone().unwrap_or_else(|| label_for(book)),
             concurrency: self.concurrency.unwrap_or(default.concurrency),
             ladder: self.ladder.clone(),
             second_opinion: !self.no_second_opinion,
             whole_book_escalation: !self.no_escalation,
-            max_output_tokens: default.max_output_tokens,
             gateway_cache: use_cache,
             reasoning: self.reasoning,
             ..default
@@ -334,9 +330,25 @@ impl ModelExecutor for AnyTransport {
     }
 }
 
-fn open(path: &Path, label: &str) -> anyhow::Result<Book> {
+pub(crate) fn open(path: &Path, label: &str) -> anyhow::Result<Book> {
     let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
     Book::open(bytes, label).with_context(|| format!("open {}", path.display()))
+}
+
+fn write_dump_dir(dir: &Path, book_path: &Path, book: &Book) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::copy(book_path, dir.join("book.epub")).context("copy epub into dump")?;
+    let manifest = json!({
+        "book": book_path.display().to_string(),
+        "sha256": book.source().sha256,
+        "label": book.source().label,
+        "started_at": jiff::Timestamp::now().to_string(),
+    });
+    std::fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+    )?;
+    Ok(())
 }
 
 fn cache(no_cache: bool) -> anyhow::Result<Box<dyn ChunkCache>> {
@@ -347,7 +359,7 @@ fn cache(no_cache: bool) -> anyhow::Result<Box<dyn ChunkCache>> {
     }
 }
 
-fn label_for(path: &Path) -> String {
+pub(crate) fn label_for(path: &Path) -> String {
     path.file_stem()
         .map_or_default(|s| s.to_string_lossy().into_owned())
 }
@@ -489,18 +501,17 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
             };
             let cancel = CancelToken::new();
             let mut results = vec![];
-            for path in paths
-                .into_iter()
-                .filter(|p| {
-                    only.is_empty()
-                        || only.iter().any(|s| {
-                            p.to_string_lossy()
-                                .to_lowercase()
-                                .contains(&s.to_lowercase())
-                        })
-                })
-                .take(max_books.unwrap_or(usize::MAX))
-            {
+            for path in paths.into_iter().filter(|p| {
+                only.is_empty()
+                    || only.iter().any(|s| {
+                        p.to_string_lossy()
+                            .to_lowercase()
+                            .contains(&s.to_lowercase())
+                    })
+            }) {
+                if max_books.is_some_and(|max| results.len() >= max) {
+                    break;
+                }
                 let book = open(&path, &label_for(&path))?;
                 if is_library
                     && cookbook::classify::classify_structure(&book).classification
@@ -567,9 +578,10 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
             flags,
             no_cache,
         } => {
-            let b = flags.open(&book, &label_for(&book))?;
+            let options = flags.options(&book, !no_cache);
+            let b = flags.open(&book, &options.label)?;
             let cache = cache(no_cache)?;
-            let estimate = b.estimate(&flags.options(&book, !no_cache), &cache)?;
+            let estimate = b.estimate(&options, &cache)?;
             if json {
                 emit(&json!(estimate), true);
             } else {
@@ -584,19 +596,14 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
             no_cache,
             flags,
         } => {
-            let b = flags.open(&book, &label_for(&book))?;
-            let live = NativeExecutor::new(&flags.options(&book, !no_cache).ladder)
+            let options = flags.options(&book, !no_cache);
+            let b = flags.open(&book, &options.label)?;
+            let live = NativeExecutor::new(&options.ladder)
                 .await
                 .map_err(anyhow::Error::msg)?;
             let transport = match &dump {
                 Some(dir) => {
-                    std::fs::create_dir_all(dir)?;
-                    std::fs::copy(&book, dir.join("book.epub")).context("copy epub into dump")?;
-                    let manifest = json!({"book": book.display().to_string(), "sha256": b.source().sha256, "label": b.source().label, "started_at": jiff::Timestamp::now().to_string()});
-                    std::fs::write(
-                        dir.join("manifest.json"),
-                        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
-                    )?;
+                    write_dump_dir(dir, &book, &b)?;
                     AnyTransport::Dump(Recording {
                         inner: live,
                         directory: dir.clone(),
@@ -605,16 +612,19 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
                 None => AnyTransport::Live(live),
             };
             let cache = cache(no_cache)?;
-            let options = flags.options(&book, !no_cache);
             run_and_report(&b, &options, &transport, &cache, out.as_deref(), json).await
         }
         Command::Replay { dump, out, flags } => {
             let book = dump.join("book.epub");
-            let b = open(&book, &label_for(&dump))?;
+            let label = flags.label.clone().unwrap_or_else(|| label_for(&dump));
+            let b = flags.open(&book, &label)?;
             let transport = AnyTransport::Replay(Replay {
                 directory: dump.clone(),
             });
-            let options = flags.options(&book, true);
+            let options = ExtractOptions {
+                label,
+                ..flags.options(&book, true)
+            };
             run_and_report(&b, &options, &transport, &NoCache, out.as_deref(), json).await
         }
         Command::Explain {
@@ -722,15 +732,13 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
                 );
             }
             let transport = if dry_run {
-                AnyTransport::Replay(Replay {
-                    directory: PathBuf::new(),
-                })
+                None
             } else {
-                AnyTransport::Live(
+                Some(AnyTransport::Live(
                     NativeExecutor::new(&flags.options(&dir, true).ladder)
                         .await
                         .map_err(anyhow::Error::msg)?,
-                )
+                ))
             };
             let cache = FsChunkCache::open_default()?;
             let mut options = flags.options(&dir, true);
@@ -752,7 +760,7 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
                     options,
                     out: out.as_deref(),
                 },
-                &transport,
+                transport.as_ref(),
                 &cache,
             )
             .await?;
@@ -835,37 +843,33 @@ pub async fn execute(command: Command, json: bool) -> anyhow::Result<i32> {
                 );
             }
             let models = cookbook::models::catalog();
-            if json {
-                emit(&json!(models), true);
-            } else {
-                let rows: Vec<Vec<String>> = models
-                    .iter()
-                    .map(|m| {
-                        let r = m
-                            .rates
-                            .map(|r| format!("{:.2} / {:.2}", r.input, r.output))
-                            .unwrap_or_else(|| "-".into());
-                        vec![
-                            m.id.to_string(),
-                            m.provider.as_str().to_string(),
-                            m.reasoning.to_string(),
-                            r,
-                            m.status.to_string(),
-                        ]
-                    })
-                    .collect();
-                println!(
-                    "{}",
-                    terminal_table(
-                        &["model", "provider", "reasoning", "$/M in / out", "status"],
-                        &rows
-                    )
-                );
-                println!(
-                    "default ladder: {}",
-                    cookbook::models::DEFAULT_LADDER.join(" → ")
-                );
-            }
+            let rows: Vec<Vec<String>> = models
+                .iter()
+                .map(|m| {
+                    let r = m
+                        .rates
+                        .map(|r| format!("{:.2} / {:.2}", r.input, r.output))
+                        .unwrap_or_else(|| "-".into());
+                    vec![
+                        m.id.to_string(),
+                        m.provider.as_str().to_string(),
+                        m.reasoning.to_string(),
+                        r,
+                        m.status.to_string(),
+                    ]
+                })
+                .collect();
+            println!(
+                "{}",
+                terminal_table(
+                    &["model", "provider", "reasoning", "$/M in / out", "status"],
+                    &rows
+                )
+            );
+            println!(
+                "default ladder: {}",
+                cookbook::models::DEFAULT_LADDER.join(" → ")
+            );
             Ok(0)
         }
     }
@@ -1901,23 +1905,15 @@ async fn evaluate(args: EvaluateArgs<'_>) -> anyhow::Result<i32> {
             )
         );
         for b in &report.books {
+            let name = b.book.rsplit('/').next().unwrap_or(&b.book);
             for m in &b.missing {
-                println!(
-                    "  {}: missing {m:?}",
-                    b.book.rsplit('/').next().unwrap_or(&b.book)
-                );
+                println!("  {name}: missing {m:?}");
             }
             for p in &b.phantoms {
-                println!(
-                    "  {}: phantom {p:?}",
-                    b.book.rsplit('/').next().unwrap_or(&b.book)
-                );
+                println!("  {name}: phantom {p:?}");
             }
             for f in &b.sample_failures {
-                println!(
-                    "  {}: sample {f}",
-                    b.book.rsplit('/').next().unwrap_or(&b.book)
-                );
+                println!("  {name}: sample {f}");
             }
         }
         println!(
@@ -1979,5 +1975,48 @@ async fn extract_quiet(
         Ok(e) => Ok(e),
         Err(cookbook::Error::Cancelled(_)) => anyhow::bail!("cancelled"),
         Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_label_flows_into_book_and_dump_manifest() {
+        let dir = std::env::temp_dir().join(format!(
+            "food-cli-extract-label-test-{}",
+            std::process::id()
+        ));
+        let _cleanup = std::mem::DropGuard::new(dir.clone(), |path| {
+            let _ = std::fs::remove_dir_all(path);
+        });
+        std::fs::create_dir_all(&dir).unwrap();
+        let book_path = dir.join("original-stem.epub");
+        std::fs::write(&book_path, cookbook_fixtures::cookbook_epub().unwrap()).unwrap();
+
+        let flags = RunFlags {
+            label: Some("custom-label".into()),
+            ..RunFlags::default()
+        };
+        let options = flags.options(&book_path, true);
+        let book = flags.open(&book_path, &options.label).unwrap();
+        assert_eq!(options.label, "custom-label");
+        assert_eq!(book.source().label, "custom-label");
+
+        let dump_dir = dir.join("dump-custom");
+        write_dump_dir(&dump_dir, &book_path, &book).unwrap();
+        let manifest: Value =
+            serde_json::from_str(&std::fs::read_to_string(dump_dir.join("manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["label"], "custom-label");
+
+        let default_flags = RunFlags::default();
+        let default_options = default_flags.options(&book_path, true);
+        let default_book = default_flags
+            .open(&book_path, &default_options.label)
+            .unwrap();
+        assert_eq!(default_options.label, "original-stem");
+        assert_eq!(default_book.source().label, "original-stem");
     }
 }

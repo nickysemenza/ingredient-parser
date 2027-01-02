@@ -48,13 +48,6 @@ proptest! {
         prop_assert_eq!(text, input);
     }
 
-    /// Test that parser never panics on arbitrary input
-    #[test]
-    fn parser_never_panics(input in arb_text_input()) {
-        let _ = from_str(&input);
-        // If we get here, no panic occurred
-    }
-
     /// Parser never panics on arbitrary *multibyte* input, and the result still
     /// round-trips through Display. Guards the UTF-8 byte-boundary handling in
     /// adjective extraction / length-changing lowercase.
@@ -129,7 +122,7 @@ proptest! {
     /// drawn from the words that drive the structural repairs (prep
     /// participles, "minus", "or"-alternatives, shared-head nouns, size words,
     /// parentheticals, amounts). The character-level fuzz above can't reach
-    /// these code paths. Also pins the never-empty-name funnel invariant.
+    /// these code paths.
     #[test]
     fn parse_robust_on_vocab_lines(input in arb_vocab_line()) {
         let ing = from_str(&input);

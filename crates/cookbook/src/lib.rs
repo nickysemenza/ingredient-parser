@@ -88,6 +88,30 @@ use crate::models::Model;
 use crate::parse::LineParser;
 use crate::run::{RunInput, run_with_decision};
 
+/// Records per-stage wall times while opening a book.
+struct StageTimer {
+    mark: Timestamp,
+    stages: Vec<StageTiming>,
+}
+
+impl StageTimer {
+    fn new() -> Self {
+        Self {
+            mark: Timestamp::now(),
+            stages: Vec::new(),
+        }
+    }
+
+    fn record(&mut self, stage: Phase) {
+        let now = Timestamp::now();
+        self.stages.push(StageTiming {
+            stage,
+            ms: elapsed_ms(self.mark, now),
+        });
+        self.mark = now;
+    }
+}
+
 /// An opened cookbook (EPUB archive or pre-extracted page stream): source
 /// metadata plus everything derived without a model. Cheap to keep around;
 /// `read_image` reads EPUB archive bytes on demand.
@@ -113,32 +137,18 @@ impl Book {
         Self::open_with(bytes, label, &ChunkOptions::default())
     }
 
-    /// Open an EPUB from its raw bytes. Equivalent to [`Book::open`].
-    pub fn open_epub(bytes: Vec<u8>, label: impl Into<String>) -> Result<Book> {
-        Self::open(bytes, label)
-    }
-
     pub fn open_with(
         bytes: Vec<u8>,
         label: impl Into<String>,
         chunking: &ChunkOptions,
     ) -> Result<Book> {
-        let mut stages = Vec::new();
-        let mut mark = Timestamp::now();
-        let mut stage = |phase: Phase, stages: &mut Vec<StageTiming>| {
-            let now = Timestamp::now();
-            stages.push(StageTiming {
-                stage: phase,
-                ms: elapsed_ms(mark, now),
-            });
-            mark = now;
-        };
+        let mut timer = StageTimer::new();
         let package = Package::parse(&bytes)?;
         let docs = package.spine_docs(&bytes)?;
         let sha256 = sha256_hex(&bytes);
-        stage(Phase::Open, &mut stages);
+        timer.record(Phase::Open);
         let nav = Nav::read(&bytes, &package);
-        stage(Phase::Nav, &mut stages);
+        timer.record(Phase::Nav);
         let lines = BookLines::build(&docs, &nav);
         let page_images: Vec<PageImage> = docs
             .iter()
@@ -148,9 +158,9 @@ impl Book {
                 images: extract_document_images(&doc.xhtml, &doc.path),
             })
             .collect();
-        stage(Phase::Clean, &mut stages);
+        timer.record(Phase::Clean);
         let chunks = chunk::chunk(&lines, chunking);
-        stage(Phase::Chunk, &mut stages);
+        timer.record(Phase::Chunk);
         let source = BookSource {
             label: label.into(),
             sha256,
@@ -173,7 +183,7 @@ impl Book {
             chunking: *chunking,
             cover,
             page_images,
-            open_stages: stages,
+            open_stages: timer.stages,
             #[cfg(feature = "native")]
             catalog_entries: vec![],
             catalog_id: None,
@@ -194,28 +204,19 @@ impl Book {
         if pages.is_empty() {
             return Err(Error::Config("no pages provided".into()));
         }
-        let mut stages = Vec::new();
-        let mut mark = Timestamp::now();
-        let mut stage = |phase: Phase, stages: &mut Vec<StageTiming>| {
-            let now = Timestamp::now();
-            stages.push(StageTiming {
-                stage: phase,
-                ms: elapsed_ms(mark, now),
-            });
-            mark = now;
-        };
+        let mut timer = StageTimer::new();
         let sha256 = metadata
             .sha256
             .clone()
             .filter(|s| s.len() >= 8)
             .unwrap_or_else(|| pages::pages_sha256(pages, &metadata));
-        stage(Phase::Open, &mut stages);
+        timer.record(Phase::Open);
         let nav = Nav::default();
-        stage(Phase::Nav, &mut stages);
+        timer.record(Phase::Nav);
         let (lines, page_images) = BookLines::build_from_pages(pages);
-        stage(Phase::Clean, &mut stages);
+        timer.record(Phase::Clean);
         let chunks = chunk::chunk(&lines, chunking);
-        stage(Phase::Chunk, &mut stages);
+        timer.record(Phase::Chunk);
         let title = if metadata.title.is_empty() {
             metadata.label.clone()
         } else {
@@ -256,7 +257,7 @@ impl Book {
             chunking: *chunking,
             cover,
             page_images,
-            open_stages: stages,
+            open_stages: timer.stages,
             #[cfg(feature = "native")]
             catalog_entries: vec![],
             catalog_id: None,
@@ -431,11 +432,11 @@ impl Book {
         }
     }
 
-    fn catalog_hints(&self) -> BTreeMap<String, String> {
+    fn catalog_hints(&self, chunks: &[Chunk]) -> BTreeMap<String, String> {
         cfg_select! {
             feature = "native" => {{
                 let mut hints = BTreeMap::new();
-                for chunk in &self.chunks {
+                for chunk in chunks {
                     let entries: Vec<_> = self
                         .catalog_entries
                         .iter()
@@ -450,13 +451,17 @@ impl Book {
                 }
                 hints
             }}
-            _ => BTreeMap::new(),
+            _ => {
+                let _ = chunks;
+                BTreeMap::new()
+            }
         }
     }
 
     /// Chunks the cache already answers for the ladder's first model.
     fn cache_hits(
         &self,
+        chunks: &[Chunk],
         ladder: &[&'static Model],
         options: &ExtractOptions,
         cache: &impl ChunkCache,
@@ -464,8 +469,8 @@ impl Book {
         let Some(primary) = ladder.first() else {
             return 0;
         };
-        let hints = self.catalog_hints();
-        self.chunks
+        let hints = self.catalog_hints(chunks);
+        chunks
             .iter()
             .filter(|chunk| {
                 let mut request = build_request(chunk, &self.lines);
@@ -495,12 +500,32 @@ impl Book {
     /// Cost and time before spending anything.
     pub fn estimate(&self, options: &ExtractOptions, cache: &impl ChunkCache) -> Result<Estimate> {
         let ladder = models::resolve_ladder(&options.ladder)?;
-        let hits = self.cache_hits(&ladder, options, cache);
+        let hits = self.cache_hits(&self.chunks, &ladder, options, cache);
         Ok(with_reasoning_assumptions(
             eta::cold_estimate(&self.chunks, &ladder, options.concurrency, hits),
             &ladder,
             options,
         ))
+    }
+
+    async fn run_section_triage<D: DecisionTransport>(
+        &self,
+        decision: &D,
+        concurrency: usize,
+        started: Timestamp,
+        stages: &mut Vec<StageTiming>,
+        cancel: &CancelToken,
+        progress: ProgressSink<'_>,
+    ) -> Vec<Chunk> {
+        let triage_start = Timestamp::now();
+        let classes = self
+            .triage_sections_with_progress(decision, concurrency, started, cancel, progress)
+            .await;
+        stages.push(StageTiming {
+            stage: Phase::Triage,
+            ms: elapsed_ms(triage_start, Timestamp::now()),
+        });
+        decision::chunk_triaged_sections(&self.lines, &classes, &self.chunking)
     }
 
     /// Run the whole pipeline. `progress` is called after every settled chunk
@@ -514,21 +539,6 @@ impl Book {
         progress: impl FnMut(Progress) + report::MaybeSend,
     ) -> Result<Extraction> {
         self.extract_with_executor(options, transport, cache, cancel, progress)
-            .await
-    }
-
-    /// Run extraction with an HTTP [`Transport`] and a pluggable
-    /// [`DecisionTransport`] (spine triage, image triage, and post-extraction QA).
-    pub async fn extract_with_decision<T: Transport, D: DecisionTransport, C: ChunkCache>(
-        &self,
-        options: &ExtractOptions,
-        transport: &T,
-        decision: &D,
-        cache: &C,
-        cancel: &CancelToken,
-        progress: impl FnMut(Progress) + report::MaybeSend,
-    ) -> Result<Extraction> {
-        self.extract_full(options, transport, Some(decision), cache, cancel, progress)
             .await
     }
 
@@ -587,42 +597,30 @@ impl Book {
         // Optional spine/section triage before chunk extraction.
         let triage_concurrency = decision::triage_concurrency(options.concurrency);
         let active_chunks: Vec<Chunk> = if let Some(dec) = decision {
-            let triage_start = Timestamp::now();
-            let classes = self
-                .triage_sections_with_progress(
-                    dec,
-                    triage_concurrency,
-                    started,
-                    cancel,
-                    &mut progress,
-                )
-                .await;
-            stages.push(StageTiming {
-                stage: Phase::Triage,
-                ms: elapsed_ms(triage_start, Timestamp::now()),
-            });
-            decision::chunk_triaged_sections(&self.lines, &classes, &self.chunking)
+            self.run_section_triage(
+                dec,
+                triage_concurrency,
+                started,
+                &mut stages,
+                cancel,
+                &mut progress,
+            )
+            .await
         } else if options.triage_sections {
-            let triage_start = Timestamp::now();
-            let classes = self
-                .triage_sections_with_progress(
-                    &HeuristicDecisionTransport,
-                    triage_concurrency,
-                    started,
-                    cancel,
-                    &mut progress,
-                )
-                .await;
-            stages.push(StageTiming {
-                stage: Phase::Triage,
-                ms: elapsed_ms(triage_start, Timestamp::now()),
-            });
-            decision::chunk_triaged_sections(&self.lines, &classes, &self.chunking)
+            self.run_section_triage(
+                &HeuristicDecisionTransport,
+                triage_concurrency,
+                started,
+                &mut stages,
+                cancel,
+                &mut progress,
+            )
+            .await
         } else {
             self.chunks.clone()
         };
 
-        let hits = self.cache_hits(&ladder, options, cache);
+        let hits = self.cache_hits(&active_chunks, &ladder, options, cache);
         let estimate = with_reasoning_assumptions(
             eta::cold_estimate(&active_chunks, &ladder, options.concurrency, hits),
             &ladder,
@@ -652,7 +650,7 @@ impl Book {
                 ladder: ladder.clone(),
                 options,
                 started,
-                catalog_hints: self.catalog_hints(),
+                catalog_hints: self.catalog_hints(&active_chunks),
             };
             run_with_decision(&input, transport, decision, cache, cancel, &mut progress).await
         };
@@ -680,41 +678,33 @@ impl Book {
         });
         mark = now;
         let (edges, unresolved_refs) = refs::resolve(&mut chapters, &self.lines, orphan_photos);
-        let mut image_triage_cancelled = false;
-        if !output.cancelled && !cancel.is_cancelled() {
-            let recipes_so_far = chapters
-                .iter()
-                .flat_map(|c| &c.items)
-                .filter(|item| matches!(item, Item::Recipe(_)))
-                .count();
-            let cost_so_far_usd: f64 = output.calls.iter().filter_map(|c| c.cost_usd).sum();
-            let progress_ctx = decision::ImageFilterProgress {
+        let image_triage_cancelled = if output.cancelled || cancel.is_cancelled() {
+            false
+        } else if let Some(dec) = decision {
+            run_image_triage(
+                &mut chapters,
+                dec,
+                triage_concurrency,
                 started,
-                recipes_so_far,
-                cost_so_far_usd,
-            };
-            if let Some(dec) = decision {
-                image_triage_cancelled = decision::filter_chapter_images_with_progress(
-                    &mut chapters,
-                    dec,
-                    triage_concurrency,
-                    progress_ctx,
-                    cancel,
-                    &mut progress,
-                )
-                .await;
-            } else if options.triage_images {
-                image_triage_cancelled = decision::filter_chapter_images_with_progress(
-                    &mut chapters,
-                    &HeuristicDecisionTransport,
-                    triage_concurrency,
-                    progress_ctx,
-                    cancel,
-                    &mut progress,
-                )
-                .await;
-            }
-        }
+                &output,
+                cancel,
+                &mut progress,
+            )
+            .await
+        } else if options.triage_images {
+            run_image_triage(
+                &mut chapters,
+                &HeuristicDecisionTransport,
+                triage_concurrency,
+                started,
+                &output,
+                cancel,
+                &mut progress,
+            )
+            .await
+        } else {
+            false
+        };
         let now = Timestamp::now();
         stages.push(StageTiming {
             stage: Phase::Refs,
@@ -784,8 +774,9 @@ impl Book {
         let cancelled = output.cancelled || image_triage_cancelled;
         let incomplete = output.incomplete || image_triage_cancelled;
         let finished = Timestamp::now();
+        let short_sha: String = self.source.sha256.chars().take(8).collect();
         let report = RunReport {
-            run_id: format!("{}-{}", started.compact(), &self.source.sha256[..8]),
+            run_id: format!("{}-{short_sha}", started.compact()),
             started_at: started.to_string(),
             finished_at: finished.to_string(),
             book: self.source.clone(),
@@ -850,6 +841,37 @@ mod typescript_tests {
     }
 }
 
+async fn run_image_triage<D: DecisionTransport>(
+    chapters: &mut [Chapter],
+    decision: &D,
+    concurrency: usize,
+    started: Timestamp,
+    output: &run::RunOutput,
+    cancel: &CancelToken,
+    progress: ProgressSink<'_>,
+) -> bool {
+    let recipes_so_far = chapters
+        .iter()
+        .flat_map(|c| &c.items)
+        .filter(|item| matches!(item, Item::Recipe(_)))
+        .count();
+    let cost_so_far_usd: f64 = output.calls.iter().filter_map(|c| c.cost_usd).sum();
+    let progress_ctx = decision::ImageFilterProgress {
+        started,
+        recipes_so_far,
+        cost_so_far_usd,
+    };
+    decision::filter_chapter_images_with_progress(
+        chapters,
+        decision,
+        concurrency,
+        progress_ctx,
+        cancel,
+        progress,
+    )
+    .await
+}
+
 /// Name each model's non-default reasoning setting in the estimate, so the
 /// run report records how much thinking a run allowed.
 fn with_reasoning_assumptions(
@@ -866,4 +888,129 @@ fn with_reasoning_assumptions(
         }
     }
     estimate
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod triage_cache_tests {
+    use super::*;
+    use crate::cache::MemoryCache;
+    use crate::gateway::Route;
+    use crate::test_support::{ScriptedTransport, tool_response};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn extract_full_counts_cache_hits_over_post_triage_active_chunks() {
+        // Page 1 is front matter (dropped by triage), Page 2 is a recipe.
+        // Force a tiny chunk budget so pre-triage has 2 chunks while post-triage
+        // has only 1 active chunk.
+        let pages = vec![
+            PageInput {
+                page_number: 1,
+                text: "Copyright\nAll rights reserved by Synthetic Press.".into(),
+                headings: vec!["Copyright".into()],
+                images: vec![],
+            },
+            PageInput {
+                page_number: 2,
+                text:
+                    "Tomato Soup\nServes 4\n2 cups tomatoes\n1 tbsp olive oil\nSimmer until rich."
+                        .into(),
+                headings: vec!["Tomato Soup".into()],
+                images: vec![],
+            },
+        ];
+        let book = Book::open_pages_with(
+            &pages,
+            BookMetadataInput {
+                label: "triage-cache".into(),
+                title: "Triage Cache".into(),
+                ..Default::default()
+            },
+            &ChunkOptions {
+                budget: 80,
+                slack: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(book.chunks().len(), 2, "pre-triage has 2 chunks");
+
+        let cache = MemoryCache::default();
+        let options = ExtractOptions {
+            ladder: vec!["gemini-2.5-flash".into()],
+            triage_sections: true,
+            second_opinion: false,
+            whole_book_escalation: false,
+            ..Default::default()
+        };
+        // Pre-populate cache for BOTH pre-triage chunks so the old code (counting
+        // over self.chunks) would report cache_hits = 2 > active_chunks.len() = 1.
+        let ladder = models::resolve_ladder(&options.ladder).unwrap();
+        let primary = ladder[0];
+        let fake_resp = tool_response(
+            Route::CompatChat,
+            &json!({"items":[{"title":[[0,0]],"recipe_yield":[[1,1]],"sections":[{"ingredients":[[2,3]],"steps":[[4,4]]}]}]}),
+            Usage::default(),
+            false,
+        );
+        for chunk in book.chunks() {
+            let req = build_request(chunk, book.lines());
+            let call = ModelCall {
+                model: primary,
+                request: &req,
+                max_tokens: options.max_output_tokens,
+                meta: CallMeta {
+                    cookbook: &options.label,
+                    chunk: &chunk.id,
+                    purpose: "extract",
+                    gateway_cache: options.gateway_cache,
+                },
+                reasoning: models::effective_reasoning(primary, &options),
+            };
+            let key = call.cache_key(CONTRACT_VERSION);
+            cache.put(
+                &key,
+                &cache::CachedCall {
+                    key: key.clone(),
+                    model: primary.id.into(),
+                    contract: CONTRACT_VERSION.into(),
+                    response: fake_resp.clone().into(),
+                    usage: Usage::default(),
+                    recorded_at: "now".into(),
+                },
+            );
+        }
+
+        let transport = ScriptedTransport::new(move |_, _| Ok(fake_resp.clone()));
+        let ext = book
+            .extract_full::<_, HeuristicDecisionTransport, _>(
+                &options,
+                &transport,
+                None,
+                &cache,
+                &CancelToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(ext.report.estimate.chunks, 1);
+        assert_eq!(
+            ext.report.estimate.cache_hits, 0,
+            "re-chunked post-triage chunk k000 has different lines than pre-triage k000/k001"
+        );
+
+        // Second run hits the cache for the 1 post-triage active chunk (never 2).
+        let ext2 = book
+            .extract_full::<_, HeuristicDecisionTransport, _>(
+                &options,
+                &transport,
+                None,
+                &cache,
+                &CancelToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(ext2.report.estimate.chunks, 1);
+        assert_eq!(ext2.report.estimate.cache_hits, 1);
+    }
 }

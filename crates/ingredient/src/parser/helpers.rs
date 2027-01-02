@@ -26,6 +26,36 @@ pub(crate) fn byte_aligned_lowercase(s: &str) -> Option<String> {
     (lower.len() == s.len()).then_some(lower)
 }
 
+/// Whether `text` begins with a quantity: an ASCII digit, a vulgar fraction,
+/// or a spelled-out number word/article recognized by [`text_number`].
+pub(crate) fn starts_quantity(text: &str) -> bool {
+    text.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || crate::fraction::is_vulgar(c))
+        || text_number(text).is_ok()
+}
+
+/// Strip a leading approximation word (case-insensitive, byte-safe for
+/// multibyte UTF-8) and any whitespace following it.
+pub(crate) fn strip_approx_prefix(input: &str) -> &str {
+    for prefix in [
+        "approximately ",
+        "approx. ",
+        "approx ",
+        "about ",
+        "roughly ",
+        "around ",
+    ] {
+        if input
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        {
+            return input[prefix.len()..].trim_start();
+        }
+    }
+    input
+}
+
 /// Parse a simple amount string like "4 lb", "$5", "120g", "1/2 cup"
 ///
 /// Crate-internal utility for parsing standalone amount strings without full

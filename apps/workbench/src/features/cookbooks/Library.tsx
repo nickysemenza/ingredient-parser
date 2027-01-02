@@ -109,7 +109,12 @@ export function DropZone({ onFiles, compact }: { onFiles: (files: File[]) => voi
       tabIndex={0}
       aria-label="Open EPUB or run files"
       onClick={() => input.current?.click()}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          input.current?.click();
+        }
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         setOver(true);

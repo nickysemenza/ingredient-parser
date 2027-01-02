@@ -112,7 +112,7 @@ fn json() {
     )
     .unwrap();
     assert_eq!(r.ingredients().count(), 11);
-    assert_eq!(r.instructions().count(), 9); // todo
+    assert_eq!(r.instructions().count(), 9);
 
     let r = ld_json::scrape_from_ld_json(
         include_testdata!("thewoksoflife_vietnamese-rice-noodle-salad-chicken.json"),

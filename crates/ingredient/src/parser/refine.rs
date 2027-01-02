@@ -16,10 +16,7 @@ use crate::IngredientParser;
 use crate::unit::{self, Measure};
 
 impl IngredientParser {
-    /// Run the ordered refinement passes in place, without lowering. Split out so
-    /// a caller that needs to append more modifier text *after* refinement (the
-    /// inline-descriptive-paren path) can do so through the IR before lowering,
-    /// rather than hand-joining the public modifier string.
+    /// Run the ordered refinement passes in place, without lowering.
     pub(super) fn refine(&self, parsed: &mut ParsedIngredient) {
         for pass in REFINE_PIPELINE {
             self.run_refine_pass(pass, parsed);

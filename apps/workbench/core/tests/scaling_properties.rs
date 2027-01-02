@@ -49,7 +49,7 @@ impl GenAmount {
         };
         match forms[usize::from(self.form) % forms.len()] {
             "glyph" => {
-                let glyph = fraction_glyph(rem, d).unwrap_or("");
+                let glyph = fraction_glyph(rem, d);
                 if whole == 0 {
                     glyph.to_string()
                 } else {
@@ -77,18 +77,18 @@ const fn gcd(mut a: u32, mut b: u32) -> u32 {
     a
 }
 
-fn fraction_glyph(n: u32, d: u32) -> Option<&'static str> {
+fn fraction_glyph(n: u32, d: u32) -> &'static str {
     match (n, d) {
-        (1, 2) => Some("½"),
-        (1, 3) => Some("⅓"),
-        (2, 3) => Some("⅔"),
-        (1, 4) => Some("¼"),
-        (3, 4) => Some("¾"),
-        (1, 8) => Some("⅛"),
-        (3, 8) => Some("⅜"),
-        (5, 8) => Some("⅝"),
-        (7, 8) => Some("⅞"),
-        _ => None,
+        (1, 2) => "½",
+        (1, 3) => "⅓",
+        (2, 3) => "⅔",
+        (1, 4) => "¼",
+        (3, 4) => "¾",
+        (1, 8) => "⅛",
+        (3, 8) => "⅜",
+        (5, 8) => "⅝",
+        (7, 8) => "⅞",
+        _ => unreachable!("generated fraction {n}/{d} has no glyph"),
     }
 }
 
@@ -801,7 +801,7 @@ fn resolve_step(step: &GenStep) -> StepPlan {
             let (temp_val, suffix, unit) = match scale {
                 TempScale::Celsius => (
                     f64::from(120 + 5 * t_step),
-                    CELSIUS_SPELLINGS[spelling % CELSIUS_SPELLINGS.len()],
+                    CELSIUS_SPELLINGS[spelling],
                     "celsius",
                 ),
                 TempScale::Fahrenheit => (
@@ -877,7 +877,7 @@ fn resolve_step(step: &GenStep) -> StepPlan {
         },
         GenStep::HeatCupTrap { template, amt } => {
             let qty = amt.spell();
-            let text = match template % 5 {
+            let text = match template {
                 0 => format!("Heat {qty} c milk."),
                 1 => format!("Fry in {qty} c oil."),
                 2 => format!("Roast with {qty} c stock."),
@@ -1053,32 +1053,40 @@ fn step_measure_texts(chunks: &[RichChunk]) -> Vec<&str> {
         .collect()
 }
 
-const GLYPH_VALUES: &[f64] = &[
-    1.0 / 2.0,
-    1.0 / 3.0,
-    2.0 / 3.0,
-    1.0 / 4.0,
-    3.0 / 4.0,
-    1.0 / 5.0,
-    2.0 / 5.0,
-    3.0 / 5.0,
-    4.0 / 5.0,
-    1.0 / 6.0,
-    5.0 / 6.0,
-    1.0 / 7.0,
-    1.0 / 8.0,
-    3.0 / 8.0,
-    5.0 / 8.0,
-    7.0 / 8.0,
-    1.0 / 9.0,
-    1.0 / 10.0,
+const GLYPHS: &[(&str, f64)] = &[
+    ("½", 1.0 / 2.0),
+    ("⅓", 1.0 / 3.0),
+    ("⅔", 2.0 / 3.0),
+    ("¼", 1.0 / 4.0),
+    ("¾", 3.0 / 4.0),
+    ("⅕", 1.0 / 5.0),
+    ("⅖", 2.0 / 5.0),
+    ("⅗", 3.0 / 5.0),
+    ("⅘", 4.0 / 5.0),
+    ("⅙", 1.0 / 6.0),
+    ("⅚", 5.0 / 6.0),
+    ("⅐", 1.0 / 7.0),
+    ("⅛", 1.0 / 8.0),
+    ("⅜", 3.0 / 8.0),
+    ("⅝", 5.0 / 8.0),
+    ("⅞", 7.0 / 8.0),
+    ("⅑", 1.0 / 9.0),
+    ("⅒", 1.0 / 10.0),
 ];
 
 fn is_printable(t: f64) -> bool {
     let frac = t.abs() - t.abs().floor();
     (t * 100.0 - (t * 100.0).round()).abs() < 1e-6
         || frac < 1e-6
-        || GLYPH_VALUES.iter().any(|g| (frac - g).abs() < 1e-6)
+        || GLYPHS.iter().any(|&(_, g)| (frac - g).abs() < 1e-6)
+}
+
+fn near(actual: f64, target: f64) -> bool {
+    if is_printable(target) {
+        (actual - target).abs() <= 1e-6 * target.abs().max(1.0)
+    } else {
+        (actual - target).abs() <= 0.005 + 1e-9
+    }
 }
 
 fn base_unit(unit: &str) -> Option<(&'static str, f64)> {
@@ -1108,13 +1116,6 @@ fn stands_for(shown: &Measure, owed: &ExpectedMeasure) -> bool {
     } else {
         return false;
     };
-    let near = |actual: f64, target: f64| {
-        if is_printable(target) {
-            (actual - target).abs() <= 1e-6 * target.abs().max(1.0)
-        } else {
-            (actual - target).abs() <= 0.005 + 1e-9
-        }
-    };
     let upper_ok = match (shown.upper_value(), owed.upper) {
         (None, None) => true,
         (Some(su), Some(ou)) => near(su, ou * ratio),
@@ -1134,27 +1135,7 @@ fn read_displayed_instruction_amount(text: &str) -> Vec<Measure> {
 }
 
 fn parse_yield_number(s: &str) -> Option<f64> {
-    let glyphs: &[(&str, f64)] = &[
-        ("½", 1.0 / 2.0),
-        ("⅓", 1.0 / 3.0),
-        ("⅔", 2.0 / 3.0),
-        ("¼", 1.0 / 4.0),
-        ("¾", 3.0 / 4.0),
-        ("⅕", 1.0 / 5.0),
-        ("⅖", 2.0 / 5.0),
-        ("⅗", 3.0 / 5.0),
-        ("⅘", 4.0 / 5.0),
-        ("⅙", 1.0 / 6.0),
-        ("⅚", 5.0 / 6.0),
-        ("⅐", 1.0 / 7.0),
-        ("⅛", 1.0 / 8.0),
-        ("⅜", 3.0 / 8.0),
-        ("⅝", 5.0 / 8.0),
-        ("⅞", 7.0 / 8.0),
-        ("⅑", 1.0 / 9.0),
-        ("⅒", 1.0 / 10.0),
-    ];
-    for &(g, val) in glyphs {
+    for &(g, val) in GLYPHS {
         if let Some(prefix) = s.strip_suffix(g) {
             let whole = if prefix.is_empty() {
                 0.0
@@ -1226,7 +1207,7 @@ fn record_states(recipe: &GenRecipe, plan: &RecipePlan, states: &mut BTreeSet<&'
                 scale, spelling, ..
             } => match scale {
                 TempScale::Celsius => {
-                    let sp = CELSIUS_SPELLINGS[spelling % CELSIUS_SPELLINGS.len()];
+                    let sp = CELSIUS_SPELLINGS[*spelling];
                     if sp.contains('º') {
                         states.insert("step:celsius_ordinal");
                     } else if sp.contains('°') || sp.contains("degrees") {
@@ -1585,13 +1566,6 @@ proptest! {
                     };
                     let exp_lo = yp.lo * factor;
                     let exp_hi = yp.hi.map(|h| h * factor);
-                    let near = |actual: f64, target: f64| {
-                        if is_printable(target) {
-                            (actual - target).abs() <= 1e-6 * target.abs().max(1.0)
-                        } else {
-                            (actual - target).abs() <= 0.005 + 1e-9
-                        }
-                    };
                     prop_assert!(
                         near(lo, exp_lo),
                         "x{factor}: yield {printed:?} lower {lo} != {exp_lo} (source {:?})",

@@ -571,90 +571,79 @@ fn doc_stem_phrase(doc_path: &str) -> String {
     words.join(" ")
 }
 
+const TOC_OR_INDEX_PHRASES: &[&str] = &[
+    "toc",
+    "contents",
+    "table of contents",
+    "index",
+    "recipe index",
+    "subject index",
+    "general index",
+    "alphabetical index",
+    "index of recipes",
+    "navigation",
+];
+
 fn is_toc_or_index_stem(stem: &str) -> bool {
-    matches!(
-        stem,
-        "toc"
-            | "contents"
-            | "table of contents"
-            | "index"
-            | "recipe index"
-            | "subject index"
-            | "general index"
-            | "alphabetical index"
-            | "index of recipes"
-            | "nav"
-            | "navigation"
-            | "front toc"
-            | "back index"
-            | "book index"
-    )
+    TOC_OR_INDEX_PHRASES.contains(&stem)
+        || matches!(stem, "nav" | "front toc" | "back index" | "book index")
 }
 
 fn is_toc_or_index_heading(heading: &str) -> bool {
-    let norm = normalize_words(heading);
-    matches!(
-        norm.as_str(),
-        "toc"
-            | "contents"
-            | "table of contents"
-            | "index"
-            | "recipe index"
-            | "subject index"
-            | "general index"
-            | "alphabetical index"
-            | "index of recipes"
-            | "navigation"
-    )
+    TOC_OR_INDEX_PHRASES.contains(&normalize_words(heading).as_str())
 }
 
+const FRONT_OR_BACK_PHRASES: &[&str] = &[
+    "cover",
+    "front cover",
+    "back cover",
+    "title page",
+    "half title",
+    "copyright",
+    "copyright page",
+    "colophon",
+    "dedication",
+    "acknowledgment",
+    "acknowledgments",
+    "acknowledgement",
+    "acknowledgements",
+    "about the author",
+    "about the authors",
+    "also by",
+    "praise",
+    "epigraph",
+    "bibliography",
+    "credits",
+    "photo credits",
+    "image credits",
+    "permissions",
+    "imprint",
+    "front matter",
+    "back matter",
+];
+
 fn is_front_or_back_stem(stem: &str) -> bool {
-    matches!(
-        stem,
-        "cover"
-            | "front cover"
-            | "back cover"
-            | "frontcover"
-            | "backcover"
-            | "cover page"
-            | "coverpage"
-            | "title"
-            | "title page"
-            | "titlepage"
-            | "half title"
-            | "halftitle"
-            | "copyright"
-            | "copyright page"
-            | "colophon"
-            | "dedication"
-            | "acknowledgment"
-            | "acknowledgments"
-            | "acknowledgement"
-            | "acknowledgements"
-            | "about the author"
-            | "about the authors"
-            | "about author"
-            | "also by"
-            | "praise"
-            | "praise for"
-            | "epigraph"
-            | "bibliography"
-            | "credits"
-            | "photo credits"
-            | "image credits"
-            | "permissions"
-            | "imprint"
-            | "front matter"
-            | "frontmatter"
-            | "back matter"
-            | "backmatter"
-            | "end matter"
-            | "endmatter"
-            | "next reads"
-            | "newsletter"
-            | "adcard"
-            | "ad card"
-    )
+    FRONT_OR_BACK_PHRASES.contains(&stem)
+        || matches!(
+            stem,
+            "frontcover"
+                | "backcover"
+                | "cover page"
+                | "coverpage"
+                | "title"
+                | "titlepage"
+                | "halftitle"
+                | "about author"
+                | "praise for"
+                | "frontmatter"
+                | "backmatter"
+                | "end matter"
+                | "endmatter"
+                | "next reads"
+                | "newsletter"
+                | "adcard"
+                | "ad card"
+        )
 }
 
 fn starts_with_whole_phrase(text: &str, prefix: &str) -> bool {
@@ -664,39 +653,12 @@ fn starts_with_whole_phrase(text: &str, prefix: &str) -> bool {
 
 fn is_front_or_back_heading(heading: &str) -> bool {
     let norm = normalize_words(heading);
-    if matches!(
-        norm.as_str(),
-        "cover"
-            | "front cover"
-            | "back cover"
-            | "title page"
-            | "half title"
-            | "copyright"
-            | "copyright notice"
-            | "copyright page"
-            | "colophon"
-            | "dedication"
-            | "acknowledgment"
-            | "acknowledgments"
-            | "acknowledgement"
-            | "acknowledgements"
-            | "about the author"
-            | "about the authors"
-            | "about the chef"
-            | "about this book"
-            | "also by"
-            | "praise"
-            | "epigraph"
-            | "bibliography"
-            | "credits"
-            | "photo credits"
-            | "image credits"
-            | "illustration credits"
-            | "permissions"
-            | "imprint"
-            | "front matter"
-            | "back matter"
-    ) {
+    if FRONT_OR_BACK_PHRASES.contains(&norm.as_str())
+        || matches!(
+            norm.as_str(),
+            "copyright notice" | "about the chef" | "about this book" | "illustration credits"
+        )
+    {
         return true;
     }
     const PREFIXES: &[&str] = &[
@@ -912,73 +874,12 @@ pub fn chunk_triaged_sections(
     out
 }
 
-/// Filter pre-built chunks according to spine section triage: drop chunks whose
-/// lines belong exclusively to skipped sections (`FrontOrBackMatter`,
-/// `TocOrIndex`, `EssayOrTechnique`).
-pub fn filter_chunks_by_triage(
-    chunks: &[Chunk],
-    book: &BookLines,
-    classifications: &[(usize, SectionClass)],
-) -> Vec<Chunk> {
-    let doc_by_index: HashMap<usize, &crate::lines::DocSpan> =
-        book.docs.iter().map(|d| (d.index, d)).collect();
-    let kept_docs: HashSet<usize> = classifications
-        .iter()
-        .filter(|(doc, class)| {
-            class.has_recipes()
-                || doc_by_index
-                    .get(doc)
-                    .is_some_and(|span| doc_has_strong_recipe_signals(book, span))
-        })
-        .map(|(doc, _)| *doc)
-        .collect();
-    chunks
-        .iter()
-        .filter(|chunk| {
-            (chunk.start..chunk.end).any(|idx| {
-                book.lines
-                    .get(idx)
-                    .is_some_and(|line| kept_docs.contains(&line.doc))
-            })
-        })
-        .enumerate()
-        .map(|(new_index, chunk)| {
-            let mut c = chunk.clone();
-            c.index = new_index;
-            c
-        })
-        .collect()
-}
-
 /// Progress context reported while filtering chapter images.
 #[derive(Debug, Clone, Copy)]
 pub struct ImageFilterProgress {
     pub started: Timestamp,
     pub recipes_so_far: usize,
     pub cost_so_far_usd: f64,
-}
-
-/// Run image triage across every assembled item with bounded concurrency,
-/// dropping `DecorativeOrLogo` images and keeping multiple `FinishedDish` /
-/// `ProcessStep` photos per item.
-pub async fn filter_chapter_images<D: DecisionTransport>(
-    chapters: &mut [Chapter],
-    decision: &D,
-    cancel: &CancelToken,
-) {
-    let _ = filter_chapter_images_with_progress(
-        chapters,
-        decision,
-        DEFAULT_TRIAGE_CONCURRENCY,
-        ImageFilterProgress {
-            started: Timestamp::now(),
-            recipes_so_far: 0,
-            cost_so_far_usd: 0.0,
-        },
-        cancel,
-        &mut |_| {},
-    )
-    .await;
 }
 
 /// Run image triage across every assembled item with bounded concurrency and

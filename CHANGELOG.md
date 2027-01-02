@@ -9,6 +9,8 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 ### Removed
 
 - `serde-derive` feature: this no-op feature was deprecated and is no longer supported.
+- **Breaking:** `trace::GrammarOutcome::Skipped`: this legacy variant was never constructed by the parser pipeline.
+- **Breaking:** `util::truncate_3_decimals`: unused helper removed from the public API.
 
 ### Added
 
@@ -128,6 +130,12 @@ project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Fixed
 
+- `Measure::add` now converts cross-system operands of the same kind instead of summing mismatched base units (`1 cup + 240 ml` bridges via `TSP_TO_ML`, `in`/`cm`/`mm` convert into the left operand's unit, and `°F + °C` converts the right operand as a temperature delta; unbridgeable pairs such as `°F + Degree` return `MeasureError`).
+- `AmountExpr::effective_measures` folds `per_unit` totals with compatible additive terms, and `QuantityTerm`'s `Display` preserves range upper bounds and `0..=U` formatting when `per_unit` is set on non-`Whole` units.
+- `MeasureConversions::failure_for` and `ConversionTarget::Unit` now account for `pinch`/`dash` bridging and qualified portion nodes, `explain_with_qualifier` labels synthetic `pinch`/`dash → tsp` hops `Fixed`, and `print_graph` renders one-way `NonInvertibleBound` edges as directed.
+- `canonical` brand-plus-food alternatives (`"Kerrygold butter or olive oil"`) no longer graft the right-hand head noun onto the left alternative.
+- `fraction_number` subtracts the fractional part on negative mixed numbers (including `-0`).
+- Parser hardening: `matching_close_paren` enforces a leading `(`, `extract_postfix_produce_unit` uses byte-aligned lowercasing, `CROSS_REF_OPTIONAL`/`MINUS_PAREN` match whole parentheticals, `MinusEquivalence` respects `primary_limit`, `is_gerund` is case-insensitive, `starts_with_yield_number` rejects `"a couple"`, and `IngredientParser::parse_amount`'s rustdoc/doctest is attached to `parse_amount`.
 - `plus_extra` skips filler words between the count and the unit
   (`"plus an extra sprig to garnish"` is `1 sprig`, not `1 whole`;
   `"plus 1 to 2 more tbsp"` is `1-2 tbsp`) and reads `"plus another sprig"` as

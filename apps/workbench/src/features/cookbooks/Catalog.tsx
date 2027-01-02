@@ -1,43 +1,15 @@
 import { ChevronRight, Map as MapIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, message, type Catalog, type CatalogProgress, type Entry, type SourceLine } from "../../api";
+import { api, message, type Catalog, type CatalogProgress } from "../../api";
 import { Badge, Button, Select, type Tone } from "../../components/ui";
 import { cn } from "../../lib/cn";
-import { Card, Notes, plural } from "./parts";
+import { formatLineRange } from "./format";
+import { Card, CLI_MODELS, Notes, plural, SourceLines } from "./parts";
 
-const READERS = [
-  ["claude-cli/opus", "Opus · Claude Code"],
-  ["codex-cli/gpt-5.6-sol", "Sol · Codex"],
-  ["codex-cli/gpt-6-astra", "Astra · Codex"],
-] as const;
+const READERS = CLI_MODELS.map((m) => [`${m.backend}/${m.id}`, `${m.label} · ${m.backendLabel}`] as const);
 const AUDITOR = "codex-cli/gpt-5.6-sol";
 const STATUS_TONE: Record<string, Tone> = { complete: "ok", uncertain: "warn", failed: "bad", stale: "warn", building: "accent" };
-
-function SourceRange({ path, entry }: { path: string; entry: Entry }) {
-  const [lines, setLines] = useState<SourceLine[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.source(path, entry.start, entry.end).then(
-      (value) => live && setLines(value),
-      (error: unknown) => toast.error(message(error)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [path, entry.start, entry.end]);
-  if (!lines) return <p className="p-3 text-muted">Reading the source…</p>;
-  return (
-    <pre aria-label="Catalog source" className="max-h-72 overflow-auto bg-mantle p-3 font-mono text-[11.5px] leading-relaxed">
-      {lines.map((line) => (
-        <div key={line.line} className={cn(line.line === entry.title_line && "font-semibold text-accent")}>
-          <span className="mr-3 inline-block w-12 text-right text-faint select-none">{line.line}</span>
-          {line.text}
-        </div>
-      ))}
-    </pre>
-  );
-}
 
 /** Map a book's structure once (recipes, variations, continuations) so
  *  extraction can be guided by it. Experimental; desktop only. */
@@ -157,11 +129,21 @@ export function CatalogPanel({ paths, disabled = false, onBusy }: { paths: strin
                     <MapIcon className="size-3.5 text-muted" />
                     <span className="font-medium">{entry.kind}</span>
                     <span className="text-muted tabular-nums">
-                      lines {entry.start}–{entry.end - 1}
+                      {entry.end <= entry.start + 1 ? "line" : "lines"} {formatLineRange(entry.start, entry.end)}
                     </span>
                     {entry.uncertain && <Badge tone="warn">uncertain</Badge>}
                   </button>
-                  {open === index && <SourceRange path={path} entry={entry} />}
+                  {open === index && (
+                    <SourceLines
+                      path={path}
+                      start={entry.start}
+                      end={entry.end}
+                      label="Catalog source"
+                      highlightLine={entry.title_line}
+                      loading={<p className="p-3 text-muted">Reading the source…</p>}
+                      className="max-h-72 overflow-auto bg-mantle p-3 font-mono text-[11.5px] leading-relaxed"
+                    />
+                  )}
                 </li>
               ))}
             </ul>

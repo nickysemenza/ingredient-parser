@@ -68,6 +68,26 @@ async fn js_sleep(ms: u64) {
     let _ = JsFuture::from(promise).await;
 }
 
+async fn call_js<Req: Serialize + ?Sized, Res: for<'de> Deserialize<'de>>(
+    func: &js_sys::Function,
+    request: &Req,
+    label: &str,
+    cancel: &CancelToken,
+) -> Result<Res, TransportError> {
+    let js_req = to_js(request)
+        .map_err(|_| TransportError::Other(format!("cannot serialize {label} request")))?;
+    let promise = func
+        .call1(&JsValue::NULL, &js_req)
+        .map_err(|e| TransportError::Other(js_message(&e)))?;
+    let promise = js_sys::Promise::resolve(&promise);
+    let response = futures::select_biased! {
+        _ = cancel.cancelled().fuse() => return Err(TransportError::Cancelled),
+        r = JsFuture::from(promise).fuse() => r.map_err(|e| TransportError::Other(js_message(&e)))?,
+    };
+    serde_wasm_bindgen::from_value::<Res>(response)
+        .map_err(|e| TransportError::Other(format!("{label} response shape: {e}")))
+}
+
 /// Carries requests through a JavaScript `send(request) => Promise<response>`.
 struct JsTransport {
     send: js_sys::Function,
@@ -79,19 +99,7 @@ impl Transport for JsTransport {
         request: HttpRequest,
         cancel: &CancelToken,
     ) -> Result<HttpResponse, TransportError> {
-        let request = to_js(&request)
-            .map_err(|_| TransportError::Other("cannot serialize request".into()))?;
-        let promise = self
-            .send
-            .call1(&JsValue::NULL, &request)
-            .map_err(|e| TransportError::Other(js_message(&e)))?;
-        let promise = js_sys::Promise::resolve(&promise);
-        let response = futures::select_biased! {
-            _ = cancel.cancelled().fuse() => return Err(TransportError::Cancelled),
-            r = JsFuture::from(promise).fuse() => r.map_err(|e| TransportError::Other(js_message(&e)))?,
-        };
-        serde_wasm_bindgen::from_value::<HttpResponse>(response)
-            .map_err(|e| TransportError::Other(format!("response shape: {e}")))
+        call_js(&self.send, &request, "gateway", cancel).await
     }
 
     async fn sleep(&self, ms: u64) {
@@ -111,19 +119,7 @@ impl JsDecisionTransport {
         request: &DecisionRequest,
         cancel: &CancelToken,
     ) -> Result<DecisionResponse, TransportError> {
-        let js_req = to_js(request)
-            .map_err(|_| TransportError::Other("cannot serialize decision request".into()))?;
-        let promise = self
-            .decide
-            .call1(&JsValue::NULL, &js_req)
-            .map_err(|e| TransportError::Other(js_message(&e)))?;
-        let promise = js_sys::Promise::resolve(&promise);
-        let response = futures::select_biased! {
-            _ = cancel.cancelled().fuse() => return Err(TransportError::Cancelled),
-            r = JsFuture::from(promise).fuse() => r.map_err(|e| TransportError::Other(js_message(&e)))?,
-        };
-        serde_wasm_bindgen::from_value::<DecisionResponse>(response)
-            .map_err(|e| TransportError::Other(format!("decision response shape: {e}")))
+        call_js(&self.decide, request, "decision", cancel).await
     }
 }
 
@@ -201,19 +197,8 @@ impl StructuredModelTransport for JsStructuredTransport {
             max_tokens,
             reasoning,
         };
-        let js_req = to_js(&payload)
-            .map_err(|_| TransportError::Other("cannot serialize structured request".into()))?;
-        let promise = self
-            .call
-            .call1(&JsValue::NULL, &js_req)
-            .map_err(|e| TransportError::Other(js_message(&e)))?;
-        let promise = js_sys::Promise::resolve(&promise);
-        let response = futures::select_biased! {
-            _ = cancel.cancelled().fuse() => return Err(TransportError::Cancelled),
-            r = JsFuture::from(promise).fuse() => r.map_err(|e| TransportError::Other(js_message(&e)))?,
-        };
-        let decoded = serde_wasm_bindgen::from_value::<StructuredCallResponse>(response)
-            .map_err(|e| TransportError::Other(format!("structured response shape: {e}")))?;
+        let decoded: StructuredCallResponse =
+            call_js(&self.call, &payload, "structured", cancel).await?;
         Ok((
             CallResult {
                 input: decoded.input,
@@ -248,7 +233,7 @@ pub fn open_book(bytes: Vec<u8>, label: String) -> Result<Book, JsError> {
 /// Open an EPUB from its bytes.
 #[wasm_bindgen]
 pub fn open_epub(bytes: Vec<u8>, label: String) -> Result<Book, JsError> {
-    let inner = crate::Book::open_epub(bytes, label).map_err(|e| JsError::new(&e.to_string()))?;
+    let inner = crate::Book::open(bytes, label).map_err(|e| JsError::new(&e.to_string()))?;
     Ok(Book {
         inner: Rc::new(inner),
         cancel: CancelToken::new(),
@@ -325,32 +310,7 @@ impl Book {
         decide: Option<js_sys::Function>,
         on_progress: js_sys::Function,
     ) -> js_sys::Promise {
-        let book = Rc::clone(&self.inner);
-        let cancel = self.cancel.clone();
-        future_to_promise(async move {
-            let transport = JsTransport { send };
-            let decision = decide.map(|decide| JsDecisionTransport { decide });
-            let progress = |p: Progress| {
-                if let Ok(value) = to_js(&p) {
-                    let _ = on_progress.call1(&JsValue::NULL, &value);
-                }
-            };
-            match book
-                .extract_full(
-                    &options,
-                    &transport,
-                    decision.as_ref(),
-                    &NoCache,
-                    &cancel,
-                    progress,
-                )
-                .await
-            {
-                Ok(extraction) => to_js(&extraction).map_err(JsValue::from),
-                Err(Error::Cancelled(_)) => Err(JsValue::from_str("cancelled")),
-                Err(e) => Err(JsValue::from_str(&e.to_string())),
-            }
-        })
+        self.run_extract_promise(options, JsTransport { send }, decide, on_progress)
     }
 
     /// Run extraction using a direct JS structured model callback
@@ -364,34 +324,14 @@ impl Book {
         decide: Option<js_sys::Function>,
         on_progress: js_sys::Function,
     ) -> js_sys::Promise {
-        let book = Rc::clone(&self.inner);
-        let cancel = self.cancel.clone();
-        future_to_promise(async move {
-            let transport = JsStructuredTransport {
+        self.run_extract_promise(
+            options,
+            crate::executor::StructuredExecutor(JsStructuredTransport {
                 call: call_structured,
-            };
-            let decision = decide.map(|decide| JsDecisionTransport { decide });
-            let progress = |p: Progress| {
-                if let Ok(value) = to_js(&p) {
-                    let _ = on_progress.call1(&JsValue::NULL, &value);
-                }
-            };
-            match book
-                .extract_structured(
-                    &options,
-                    transport,
-                    decision.as_ref(),
-                    &NoCache,
-                    &cancel,
-                    progress,
-                )
-                .await
-            {
-                Ok(extraction) => to_js(&extraction).map_err(JsValue::from),
-                Err(Error::Cancelled(_)) => Err(JsValue::from_str("cancelled")),
-                Err(e) => Err(JsValue::from_str(&e.to_string())),
-            }
-        })
+            }),
+            decide,
+            on_progress,
+        )
     }
 
     /// Stop an extraction in flight. The pending promise rejects with
@@ -416,6 +356,42 @@ impl Book {
 
     pub fn sha256(&self) -> String {
         self.inner.source().sha256.clone()
+    }
+}
+
+impl Book {
+    fn run_extract_promise<T: crate::executor::ModelExecutor + 'static>(
+        &self,
+        options: ExtractOptions,
+        executor: T,
+        decide: Option<js_sys::Function>,
+        on_progress: js_sys::Function,
+    ) -> js_sys::Promise {
+        let book = Rc::clone(&self.inner);
+        let cancel = self.cancel.clone();
+        future_to_promise(async move {
+            let decision = decide.map(|decide| JsDecisionTransport { decide });
+            let progress = |p: Progress| {
+                if let Ok(value) = to_js(&p) {
+                    let _ = on_progress.call1(&JsValue::NULL, &value);
+                }
+            };
+            match book
+                .extract_full(
+                    &options,
+                    &executor,
+                    decision.as_ref(),
+                    &NoCache,
+                    &cancel,
+                    progress,
+                )
+                .await
+            {
+                Ok(extraction) => to_js(&extraction).map_err(JsValue::from),
+                Err(Error::Cancelled(_)) => Err(JsValue::from_str("cancelled")),
+                Err(e) => Err(JsValue::from_str(&e.to_string())),
+            }
+        })
     }
 }
 

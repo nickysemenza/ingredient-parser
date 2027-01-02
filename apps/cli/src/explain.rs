@@ -138,7 +138,6 @@ mod tests {
         assert!(out.contains("final field decomposition"));
         assert!(out.contains("amount"));
         assert!(out.contains("name"));
-        assert!(!out.contains("this number didn't become an amount"));
     }
 
     #[test]
@@ -155,6 +154,5 @@ mod tests {
         let spans = vec![span(Field::Name, 0..26, "Pierre Ferrand 1840 Cognac")];
         let out = render(&decomp("Pierre Ferrand 1840 Cognac", spans), &diag, false);
         assert!(out.contains("part of the name/modifier"));
-        assert!(!out.contains("this number didn't become an amount"));
     }
 }

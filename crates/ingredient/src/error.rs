@@ -3,8 +3,8 @@ use thiserror::Error;
 /// Error types for ingredient parsing operations.
 ///
 /// Note: `from_str` is infallible by design (see lib.rs "Design Decisions"), so
-/// the only variants here are the ones actually produced — by `parse_amount` and
-/// measure arithmetic.
+/// the only variants here are the ones actually produced — by `parse_amount`,
+/// `parse_unit_mapping`, and measure arithmetic.
 #[derive(Error, Debug, Clone, PartialEq)]
 pub enum IngredientError {
     /// Failed to parse measurement/amount

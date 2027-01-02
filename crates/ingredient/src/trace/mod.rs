@@ -274,9 +274,9 @@ impl ParseTrace {
         format::format_stages(&self.stages(), colored)
     }
 
-    /// Bucket the trace into a structured stage-level report (the data behind
-    /// [`format_stages`](Self::format_stages)) — normalize rewrites, recognizer
-    /// attempts, grammar outcome, refine passes, and the result preview.
+    /// Return the structured stage-level report recorded during parsing (the data
+    /// behind [`format_stages`](Self::format_stages)) — normalize rewrites,
+    /// recognizer attempts, grammar outcome, refine passes, and the result preview.
     pub fn stages(&self) -> StageReport {
         // Recorded during the parse; a hand-built `ParseTrace` has none.
         self.stage_report

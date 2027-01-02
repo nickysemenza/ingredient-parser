@@ -28,6 +28,10 @@ pub trait Host {
     fn stamp(&self, path: &str) -> AppResult<String>;
     /// Saved runs of the book with this content hash, newest first.
     fn runs_for(&self, sha256: &str) -> AppResult<Vec<RunSummary>>;
+    /// Discriminates independent host instances in process-global caches.
+    fn cache_scope(&self) -> u64 {
+        0
+    }
 }
 
 fn args<T: DeserializeOwned>(command: &str, value: Value) -> AppResult<T> {
@@ -148,11 +152,24 @@ pub fn dispatch(host: &dyn Host, command: &str, value: Value) -> AppResult<Value
 pub(crate) mod test_host {
     use super::*;
     use std::collections::HashMap;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
 
     /// Files in memory, as the browser host keeps them.
-    #[derive(Default)]
     pub struct MemoryHost {
+        scope: u64,
         pub files: HashMap<String, Vec<u8>>,
+    }
+
+    impl Default for MemoryHost {
+        fn default() -> Self {
+            Self {
+                scope: NEXT_SCOPE.fetch_add(1, Ordering::Relaxed),
+                files: HashMap::new(),
+            }
+        }
     }
 
     impl Host for MemoryHost {
@@ -163,10 +180,17 @@ pub(crate) mod test_host {
                 .ok_or_else(|| format!("{path} is not open"))
         }
         fn stamp(&self, path: &str) -> AppResult<String> {
-            self.read(path).map(|b| b.len().to_string())
+            self.read(path).map(|b| {
+                let mut hasher = DefaultHasher::new();
+                b.hash(&mut hasher);
+                format!("{}:{:x}", b.len(), hasher.finish())
+            })
         }
         fn runs_for(&self, _: &str) -> AppResult<Vec<RunSummary>> {
             Ok(vec![])
+        }
+        fn cache_scope(&self) -> u64 {
+            self.scope
         }
     }
 }

@@ -16,6 +16,8 @@ import {
   formatDuration,
   formatDurationRange,
   formatEta,
+  formatLineRange,
+  formatMeasure,
   formatPercent,
   formatQuantity,
   formatSpan,
@@ -87,6 +89,12 @@ describe("money and duration", () => {
   });
   it("chooses the coarsest unit that still carries information", () => {
     expect(formatDuration(29)).toBe("29 ms");
+    expect(formatDuration(999.6)).toBe("1.0 s");
+    expect(formatDuration(59_949)).toBe("59.9 s");
+    expect(formatDuration(59_950)).toBe("1 m");
+    expect(formatDuration(119_499)).toBe("1 m 59 s");
+    expect(formatDuration(119_500)).toBe("2 m");
+    expect(formatDuration(119_600)).toBe("2 m");
     expect(formatDuration(120000)).toBe("2 m");
     expect(formatDuration(-1)).toBe("—");
     expect(formatDurationRange(0, 0)).toBe("0 ms");
@@ -160,10 +168,21 @@ describe("money and duration", () => {
       }),
     ).toBe("1 cup + 2 tbsp, plus more for dusting");
   });
-  it("names the source document, page and line range", () => {
-    expect(formatSpan(span)).toBe("OEBPS/c01.xhtml · page 7 · lines 0–4");
+  it("omits trailing spaces when formatting unitless measures", () => {
+    expect(formatMeasure({ unit: "", value: 2 })).toBe("2");
+    expect(formatMeasure({ unit: "", value: 2, upper_value: 3 })).toBe("2–3");
+    expect(formatMeasure({ unit: "cup", value: 1.5 })).toBe("1.5 cup");
+  });
+  it("names the source document, page and inclusive line range", () => {
+    expect(formatLineRange(0, 4)).toBe("0–3");
+    expect(formatLineRange(5, 6)).toBe("5");
+    expect(formatLineRange(5, 5)).toBe("5");
+    expect(formatSpan(span)).toBe("OEBPS/c01.xhtml · page 7 · lines 0–3");
     expect(formatSpan({ ...span, page: null })).toBe(
-      "OEBPS/c01.xhtml · lines 0–4",
+      "OEBPS/c01.xhtml · lines 0–3",
+    );
+    expect(formatSpan({ ...span, start: 5, end: 6, page: null })).toBe(
+      "OEBPS/c01.xhtml · line 5",
     );
   });
 });

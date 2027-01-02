@@ -2,13 +2,12 @@
 //! unique within the book: a variation qualifier first, then the chapter,
 //! then a counter.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::crosscheck::normalize_title;
 use crate::model::{Chapter, Item};
 
 pub fn assign_names(chapters: &mut [Chapter]) {
-    // Pass 0: everything starts as its title.
     let mut counts: HashMap<String, usize> = HashMap::new();
     for item in chapters.iter().flat_map(|c| c.items.iter()) {
         *counts.entry(normalize_title(item.title())).or_default() += 1;
@@ -18,7 +17,7 @@ pub fn assign_names(chapters: &mut [Chapter]) {
         .flat_map(|c| c.items.iter())
         .map(|i| (i.id().to_string(), i.title().to_string()))
         .collect();
-    let mut taken: HashMap<String, usize> = HashMap::new();
+    let mut taken: HashSet<String> = HashSet::new();
     for chapter in chapters.iter_mut() {
         let chapter_title = chapter.title.clone();
         for item in &mut chapter.items {
@@ -37,7 +36,7 @@ pub fn assign_names(chapters: &mut [Chapter]) {
             let mut chosen = None;
             for candidate in &candidates {
                 let key = normalize_title(candidate);
-                if !taken.contains_key(&key) {
+                if !taken.contains(&key) {
                     chosen = Some(candidate.clone());
                     break;
                 }
@@ -46,14 +45,13 @@ pub fn assign_names(chapters: &mut [Chapter]) {
                 let mut n = 2;
                 loop {
                     let candidate = format!("{title} ({n})");
-                    if !taken.contains_key(&normalize_title(&candidate)) {
+                    if !taken.contains(&normalize_title(&candidate)) {
                         break candidate;
                     }
                     n += 1;
                 }
             });
-            *taken.entry(normalize_title(&name)).or_default() += 1;
-            *taken.entry(normalize_title(&title)).or_default() += 1;
+            taken.insert(normalize_title(&name));
             set_name(item, name);
         }
     }

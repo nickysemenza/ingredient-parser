@@ -159,3 +159,17 @@ fn spans_unbalanced_stops() {
     let s = "flour (no close here";
     assert_eq!(spans(s).count(), 0);
 }
+
+#[test]
+fn nested_substrings_do_not_misclassify_outer_paren() {
+    assert!(!is_optional("foo (page 12, optional) bar"));
+    assert_eq!(extract_sub_recipe_ref("foo (page 12, optional) bar"), None);
+
+    assert!(!is_optional("foo (this page, optional) bar"));
+    assert_eq!(
+        extract_sub_recipe_ref("foo (this page, optional) bar"),
+        None
+    );
+
+    assert!(!is_minus_equivalence("foo (bar) (baz minus qux)"));
+}

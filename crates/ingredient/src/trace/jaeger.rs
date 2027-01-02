@@ -38,10 +38,8 @@ fn random_hex(len: usize) -> String {
 
 /// Export trace to Jaeger-compatible JSON format
 pub(super) fn to_jaeger_json(trace: &ParseTrace) -> String {
-    // Generate trace ID (16 bytes as hex = 32 chars)
     let trace_id = random_hex(32);
 
-    // Collect spans from tree
     let mut spans = Vec::new();
     let mut span_counter = 0u64;
     collect_spans(
@@ -53,7 +51,6 @@ pub(super) fn to_jaeger_json(trace: &ParseTrace) -> String {
         &mut span_counter,
     );
 
-    // Build Jaeger JSON structure
     let json = serde_json::json!({
         "data": [{
             "traceID": trace_id,
@@ -70,7 +67,6 @@ pub(super) fn to_jaeger_json(trace: &ParseTrace) -> String {
     serde_json::to_string_pretty(&json).unwrap_or_else(|_| "{}".to_string())
 }
 
-/// Recursively collect spans from the trace tree
 fn collect_spans(
     trace: &ParseTrace,
     node: &TraceNode,
@@ -79,10 +75,8 @@ fn collect_spans(
     spans: &mut Vec<serde_json::Value>,
     span_counter: &mut u64,
 ) {
-    // Generate span ID
     let span_id = random_hex(16);
 
-    // Calculate start time in unix microseconds
     let start_time =
         if let (Some(baseline), Some(node_start)) = (trace.baseline_instant, node.start_time) {
             let offset = node_start.duration_since(baseline).as_micros() as u64;
@@ -91,10 +85,8 @@ fn collect_spans(
             trace.baseline_unix_micros + *span_counter
         };
 
-    // Calculate duration
     let duration = node.duration_micros().unwrap_or(1);
 
-    // Build references (parent relationship)
     let references: Vec<serde_json::Value> = parent_span_id
         .map(|parent_id| {
             vec![serde_json::json!({
@@ -105,7 +97,6 @@ fn collect_spans(
         })
         .unwrap_or_default();
 
-    // Build tags
     let mut tags = vec![serde_json::json!({"key": "input", "type": "string", "value": node.input})];
 
     match &node.outcome {
@@ -135,7 +126,6 @@ fn collect_spans(
         }
     }
 
-    // Create span
     let span = serde_json::json!({
         "traceID": trace_id,
         "spanID": span_id,
@@ -151,7 +141,6 @@ fn collect_spans(
     spans.push(span);
     *span_counter += 1;
 
-    // Process children
     for child in &node.children {
         collect_spans(trace, child, trace_id, Some(&span_id), spans, span_counter);
     }

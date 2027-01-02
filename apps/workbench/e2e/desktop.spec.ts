@@ -166,6 +166,7 @@ test("a saved run: items, photos, inspector, references, source and diagnostics"
   await tree.getByRole("button", { name: new RegExp(recipe.title) }).click();
   await expect(page.getByRole("heading", { level: 2, name: recipe.title })).toBeVisible();
   await expect(page.getByRole("article", { name: recipe.title })).toContainText(recipe.sections![0].steps[0].text);
+  expect(recipe.photos.length).toBeGreaterThan(0);
   await expect(page.getByRole("article", { name: recipe.title }).locator('img[src^="data:image/"]')).toHaveCount(recipe.photos.length);
   await page.getByRole("article", { name: recipe.title }).getByRole("button", { name: new RegExp(escape(ingredient)) }).first().click();
   await expect(page.getByRole("region", { name: "Ingredient inspector" })).toContainText(ingredient);
@@ -178,13 +179,12 @@ test("a saved run: items, photos, inspector, references, source and diagnostics"
   await page.getByRole("tab", { name: "Extracted" }).click();
 
   const linked = items.find((i) => i.kind === "recipe" && i.sections?.some((s) => s.ingredients.some((l) => l.refs.length > 0)));
-  if (linked) {
-    await tree.getByRole("button", { name: new RegExp(linked.title) }).click();
-    const chip = page.getByRole("article", { name: linked.title }).locator("button.rounded-full").first();
-    const target = (await chip.innerText()).trim();
-    await chip.click();
-    await expect(page.getByRole("heading", { level: 2, name: target })).toBeVisible();
-  }
+  expect(linked).toBeDefined();
+  await tree.getByRole("button", { name: new RegExp(linked!.title) }).click();
+  const chip = page.getByRole("article", { name: linked!.title }).locator("button.rounded-full").first();
+  const target = (await chip.innerText()).trim();
+  await chip.click();
+  await expect(page.getByRole("heading", { level: 2, name: target })).toBeVisible();
 
   await page.getByRole("tab", { name: "Diagnostics" }).click();
   await expect(page.getByRole("region", { name: "Run summary" })).toContainText(extraction.report.run_id);
@@ -209,6 +209,7 @@ test("export and delete go through the native commands", async ({ page }) => {
 
 test("the command palette navigates and opens a book", async ({ page }) => {
   await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Parser" })).toBeVisible();
   await page.keyboard.press("Meta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox").fill("cookbooks");

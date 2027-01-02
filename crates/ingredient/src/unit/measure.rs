@@ -119,10 +119,7 @@ fn rational_as_fraction_str(value: Rational64) -> Option<String> {
     }
 }
 
-// Re-export conversion types and functions for backward compatibility
-pub use super::conversion::{MeasureGraph, make_graph, print_graph};
-// Crate-internal: the public entry point is the `Measure::convert_measure_via_mappings` method.
-use super::conversion::convert_measure_via_mappings;
+use super::conversion::{ConversionTarget, MeasureConversions};
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -575,7 +572,28 @@ impl Measure {
             });
         }
         let left = self.normalize();
-        let right = b.normalize();
+        let mut right = b.normalize();
+
+        if left.unit != right.unit {
+            let Some(factor) = add_bridge_factor(&right.unit, &left.unit) else {
+                return Err(IngredientError::MeasureError {
+                    operation: "add".to_string(),
+                    reason: format!(
+                        "Cannot add measures with incompatible base units: {} and {}",
+                        left.unit, right.unit
+                    ),
+                });
+            };
+            let scale = |a: Rational64| -> Rational64 {
+                a.checked_mul(&factor)
+                    .unwrap_or_else(|| to_rational(to_f64(a) * to_f64(factor)))
+            };
+            right.value = scale(right.value);
+            if let Some(upper) = right.upper_value {
+                right.upper_value = Some(scale(upper));
+            }
+            right.unit = left.unit.clone();
+        }
 
         // Exact rational add, but fall back to f64 if the i64 numerator/denominator
         // math would overflow. `num_rational`'s `+` panics (debug) / wraps (release)
@@ -819,14 +837,31 @@ impl Measure {
     }
 
     /// Convert this measure to a target kind using user-provided mappings.
-    ///
-    /// This is a convenience wrapper around `convert_measure_via_mappings`.
     pub fn convert_measure_via_mappings(
         &self,
         target: MeasureKind,
         mappings: &[(Measure, Measure)],
     ) -> Option<Measure> {
-        convert_measure_via_mappings(self, target, mappings)
+        MeasureConversions::new(mappings).convert(self, ConversionTarget::Kind(target))
+    }
+    /// Write just the numeric value or range (`"2"`, `"2 - 3"`, or `"3"` for
+    /// `0..=3`), without any unit suffix. Shared between [`Measure::fmt`] and
+    /// [`crate::quantity::QuantityTerm::fmt`].
+    pub(crate) fn write_numeric_range(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.value();
+        if let Some(u) = self.upper_value()
+            && u != 0.0
+        {
+            if value == 0.0 {
+                // "up to X" case - just show the upper bound
+                write!(f, "{}", format_quantity(u))
+            } else {
+                // Normal range "X - Y"
+                write!(f, "{} - {}", format_quantity(value), format_quantity(u))
+            }
+        } else {
+            write!(f, "{}", format_quantity(value))
+        }
     }
     /// Get the unit as a display string, pluralized when appropriate.
     ///
@@ -877,25 +912,36 @@ impl fmt::Display for Measure {
         } else {
             format!(" {unit}")
         };
-        if let Some(u) = measure.upper_value()
-            && u != 0.0
-        {
-            if value == 0.0 {
-                // "up to X" case - just show the upper bound
-                write!(f, "{}{}", format_quantity(u), suffix)
-            } else {
-                // Normal range "X - Y"
-                write!(
-                    f,
-                    "{} - {}{}",
-                    format_quantity(value),
-                    format_quantity(u),
-                    suffix
-                )
-            }
-        } else {
-            write!(f, "{}{}", format_quantity(value), suffix)
-        }
+        measure.write_numeric_range(f)?;
+        f.write_str(&suffix)
+    }
+}
+
+/// Exact length in millimeters for length units supported by [`Measure::add`].
+fn length_in_mm(unit: &Unit) -> Option<Rational64> {
+    match unit {
+        Unit::Inch => Some(Rational64::new(127, 5)), // 1 in = 25.4 mm
+        Unit::Other(s) => match singular(s).as_ref() {
+            "in" | "inch" => Some(Rational64::new(127, 5)),
+            "cm" | "centimeter" | "centimetre" => Some(Rational64::from_integer(10)),
+            "mm" | "millimeter" | "millimetre" => Some(Rational64::from_integer(1)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Conversion factor to bridge `from` into `to` for [`Measure::add`] when two
+/// same-kind measures normalize to different base units.
+fn add_bridge_factor(from: &Unit, to: &Unit) -> Option<Rational64> {
+    match (from, to) {
+        // Exact rational representation of `TSP_TO_ML` (4.92892 = 123223 / 25000).
+        (Unit::Teaspoon, Unit::Milliliter) => Some(Rational64::new(123_223, 25_000)),
+        (Unit::Milliliter, Unit::Teaspoon) => Some(Rational64::new(25_000, 123_223)),
+        // Temperature delta scaling: Δ1°C = 9/5 °F, Δ1°F = 5/9 °C.
+        (Unit::Celsius, Unit::Fahrenheit) => Some(Rational64::new(9, 5)),
+        (Unit::Fahrenheit, Unit::Celsius) => Some(Rational64::new(5, 9)),
+        _ => Some(length_in_mm(from)? / length_in_mm(to)?),
     }
 }
 
@@ -1566,6 +1612,84 @@ mod tests {
         } else {
             assert_eq!(scaled, m, "{unit} must not scale");
         }
+    }
+
+    #[test]
+    fn add_bridges_us_and_metric_volumes() {
+        let sum = Measure::new("cup", 1.0)
+            .add(Measure::new("ml", 240.0))
+            .unwrap();
+        assert_eq!(sum.unit(), &Unit::Teaspoon);
+        let expected_tsp = 48.0 + 240.0 / TSP_TO_ML;
+        assert!(
+            (sum.value() - expected_tsp).abs() < 1e-3,
+            "got {}, expected {expected_tsp}",
+            sum.value()
+        );
+
+        let sum_metric = Measure::new("ml", 240.0)
+            .add(Measure::new("cup", 1.0))
+            .unwrap();
+        assert_eq!(sum_metric.unit(), &Unit::Milliliter);
+        let expected_ml = 240.0 + 48.0 * TSP_TO_ML;
+        assert!(
+            (sum_metric.value() - expected_ml).abs() < 1e-3,
+            "got {}, expected {expected_ml}",
+            sum_metric.value()
+        );
+    }
+
+    #[test]
+    fn add_bridges_length_units() {
+        let in_plus_cm = Measure::new("inch", 1.0)
+            .add(Measure::new("cm", 2.54))
+            .unwrap();
+        assert_eq!(in_plus_cm.unit(), &Unit::Inch);
+        assert!((in_plus_cm.value() - 2.0).abs() < 1e-9);
+
+        let cm_plus_mm = Measure::new("cm", 1.0)
+            .add(Measure::new("mm", 5.0))
+            .unwrap();
+        assert_eq!(cm_plus_mm.unit(), &Unit::Other("cm".to_string()));
+        assert!((cm_plus_mm.value() - 1.5).abs() < 1e-9);
+
+        let mm_plus_in = Measure::new("mm", 10.0)
+            .add(Measure::new("inch", 1.0))
+            .unwrap();
+        assert_eq!(mm_plus_in.unit(), &Unit::Other("mm".to_string()));
+        assert!((mm_plus_in.value() - 35.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn add_bridges_temperature_deltas_and_rejects_mixed_degree() {
+        let f_plus_c = Measure::new("fahrenheit", 350.0)
+            .add(Measure::new("celsius", 10.0))
+            .unwrap();
+        assert_eq!(f_plus_c.unit(), &Unit::Fahrenheit);
+        assert!((f_plus_c.value() - 368.0).abs() < 1e-9);
+
+        let c_plus_f = Measure::new("celsius", 180.0)
+            .add(Measure::new("fahrenheit", 18.0))
+            .unwrap();
+        assert_eq!(c_plus_f.unit(), &Unit::Celsius);
+        assert!((c_plus_f.value() - 190.0).abs() < 1e-9);
+
+        let deg_plus_deg = Measure::new("degree", 300.0)
+            .add(Measure::new("degree", 50.0))
+            .unwrap();
+        assert_eq!(deg_plus_deg.unit(), &Unit::Degree);
+        assert!((deg_plus_deg.value() - 350.0).abs() < 1e-9);
+
+        assert!(
+            Measure::new("fahrenheit", 350.0)
+                .add(Measure::new("degree", 10.0))
+                .is_err()
+        );
+        assert!(
+            Measure::new("degree", 350.0)
+                .add(Measure::new("celsius", 10.0))
+                .is_err()
+        );
     }
 }
 

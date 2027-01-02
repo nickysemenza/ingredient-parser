@@ -55,9 +55,5 @@ export function useAction() {
       if (id === generation.current) setBusy(false);
     }
   }, []);
-  const cancel = useCallback(() => {
-    generation.current++;
-    setBusy(false);
-  }, []);
-  return { run, busy, cancel };
+  return { run, busy };
 }

@@ -6,7 +6,7 @@
 //! with reqwest; the browser host hands the request to cubby's server, which
 //! signs and forwards it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
@@ -102,7 +102,8 @@ pub struct CancelToken(Arc<Inner>);
 #[derive(Debug, Default)]
 struct Inner {
     cancelled: AtomicBool,
-    wakers: Mutex<Vec<Waker>>,
+    next_id: AtomicU64,
+    wakers: Mutex<Vec<(u64, Waker)>>,
     failure: Mutex<Option<String>>,
 }
 
@@ -112,9 +113,12 @@ impl CancelToken {
     }
 
     pub fn cancel(&self) {
-        self.0.cancelled.store(true, Ordering::SeqCst);
-        let wakers = std::mem::take(&mut *self.0.wakers.lock().unwrap_or_else(|e| e.into_inner()));
-        for waker in wakers {
+        let wakers = {
+            let mut guard = self.0.wakers.lock().unwrap_or_else(|e| e.into_inner());
+            self.0.cancelled.store(true, Ordering::SeqCst);
+            std::mem::take(&mut *guard)
+        };
+        for (_, waker) in wakers {
             waker.wake();
         }
     }
@@ -142,32 +146,60 @@ impl CancelToken {
 
     /// Resolves when the token is cancelled.
     pub fn cancelled(&self) -> Cancelled {
-        Cancelled(self.clone())
+        Cancelled {
+            token: self.clone(),
+            id: None,
+        }
     }
 }
 
-pub struct Cancelled(CancelToken);
+pub struct Cancelled {
+    token: CancelToken,
+    id: Option<u64>,
+}
+
+impl Drop for Cancelled {
+    fn drop(&mut self) {
+        if let Some(id) = self.id.take() {
+            self.token
+                .0
+                .wakers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|(entry_id, _)| *entry_id != id);
+        }
+    }
+}
 
 impl Future for Cancelled {
     type Output = ();
 
     fn poll(self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        if self.0.is_cancelled() {
+        let this = self.get_mut();
+        if this.token.is_cancelled() {
             return Poll::Ready(());
         }
-        self.0
+        let mut wakers = this
+            .token
             .0
             .wakers
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(cx.waker().clone());
-        // Re-check after registering so a cancel between the check and the
-        // registration is not missed.
-        if self.0.is_cancelled() {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
+            .unwrap_or_else(|e| e.into_inner());
+        if this.token.is_cancelled() {
+            return Poll::Ready(());
         }
+        if let Some(id) = this.id {
+            if let Some((_, slot)) = wakers.iter_mut().find(|(entry_id, _)| *entry_id == id) {
+                slot.clone_from(cx.waker());
+            } else {
+                wakers.push((id, cx.waker().clone()));
+            }
+        } else {
+            let id = this.token.0.next_id.fetch_add(1, Ordering::Relaxed);
+            this.id = Some(id);
+            wakers.push((id, cx.waker().clone()));
+        }
+        Poll::Pending
     }
 }
 
@@ -198,5 +230,24 @@ mod tests {
         token.cancel();
         assert!(token.is_cancelled());
         assert!(waiter.as_mut().poll(&mut cx).is_ready());
+    }
+
+    #[test]
+    fn dropped_and_repolled_cancelled_futures_do_not_leak_wakers() {
+        let token = CancelToken::new();
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+
+        // Simulating repeated select_biased! iterations creating and dropping Cancelled.
+        for _ in 0..50 {
+            let mut waiter = Box::pin(token.cancelled());
+            assert!(waiter.as_mut().poll(&mut cx).is_pending());
+            assert!(waiter.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(token.0.wakers.lock().unwrap().len(), 1);
+        }
+        assert!(
+            token.0.wakers.lock().unwrap().is_empty(),
+            "dropping Cancelled removes its registered waker"
+        );
     }
 }
